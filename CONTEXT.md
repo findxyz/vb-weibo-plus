@@ -37,7 +37,7 @@ The first persisted version of a Blogger Blog entry or Group Message. Fetching t
 _Avoid_: latest state, synchronized copy, revision history
 
 **Background Capture**:
-The automatic process that pulls new Weibo content into the local database without being initiated by the browser UI. It can be triggered by a schedule or by a Weibo push event.
+The automatic process that pulls new Weibo content into the local database without being manually refreshed from the browser UI. It can be triggered by a schedule, by a Weibo push event, or immediately when enabled for a group; for **Group Messages**, participation is opt-in per group.
 _Avoid_: page refresh, UI sync, polling
 
 **Historical Capture**:
