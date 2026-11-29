@@ -184,7 +184,7 @@ impl Config {
             "springdoc.swagger-ui.enabled" => {
                 self.swagger_ui_enabled = value.parse().map_err(|_| invalid())?
             }
-            _ => return Err(format!("未知配置项：{key}。")),
+            _ => {}
         }
         Ok(())
     }
@@ -239,5 +239,18 @@ mod tests {
         .unwrap();
         let error = Config::default().load_file(directory.path()).unwrap_err();
         assert!(error.ends_with("weibo-plus.properties 第 2 行：配置值格式错误：server.port。"));
+    }
+
+    #[test]
+    fn ignores_unknown_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join(CONFIG_FILE),
+            "server.port=18082\nweibo.unknown.option=anything\n",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.load_file(directory.path()).unwrap();
+        assert_eq!(config.bind.port(), 18082);
     }
 }
