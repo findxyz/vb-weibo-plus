@@ -43,6 +43,9 @@ public class GroupEntity {
     @Column(name = "max_mid", nullable = false)
     private long maxMid;
 
+    @Column(name = "auto_capture", nullable = false)
+    private int autoCapture;
+
     @Column(name = "created_at", nullable = false)
     private long createdAt;
 
@@ -134,6 +137,14 @@ public class GroupEntity {
 
     public long getMaxMid() {
         return maxMid;
+    }
+
+    public int getAutoCapture() {
+        return autoCapture;
+    }
+
+    public boolean isAutoCapture() {
+        return autoCapture != 0;
     }
 
     public long getCreatedAt() {

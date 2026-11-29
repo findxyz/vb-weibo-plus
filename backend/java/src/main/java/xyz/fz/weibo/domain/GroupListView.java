@@ -12,6 +12,7 @@ public record GroupListView(
         List<Long> admins,
         String summary,
         int groupType,
+        boolean autoCapture,
         String latestSenderName,
         String latestMessage,
         long messageCount) {}

@@ -74,6 +74,25 @@ class GroupRepositoryTest {
         assertThat(group.getMaxMid()).isEqualTo(20);
         assertThat(group.getCreatedAt()).isEqualTo(100);
         assertThat(group.getUpdatedAt()).isEqualTo(300);
+        assertThat(group.isAutoCapture()).isFalse();
+    }
+
+    @Test
+    void updates_auto_capture_and_preserves_it_across_metadata_upserts() {
+        groupRepository.upsertMetadata(group(11, "开启群", 0, 0, 100, 100));
+        assertThat(groupRepository.updateAutoCapture(11, 1)).isEqualTo(1);
+        assertThat(groupRepository.updateAutoCapture(999, 1)).isZero();
+
+        groupRepository.upsertMetadata(group(11, "改名群", 0, 0, 200, 300));
+        groupRepository.upsertMetadata(group(12, "新群", 0, 0, 200, 300));
+        entityManager.flush();
+        entityManager.clear();
+
+        GroupEntity existing = groupRepository.findById(11L).orElseThrow();
+        GroupEntity added = groupRepository.findById(12L).orElseThrow();
+        assertThat(existing.getName()).isEqualTo("改名群");
+        assertThat(existing.isAutoCapture()).isTrue();
+        assertThat(added.isAutoCapture()).isFalse();
     }
 
     @Test

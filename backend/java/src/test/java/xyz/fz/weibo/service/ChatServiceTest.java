@@ -51,6 +51,7 @@ import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
@@ -190,8 +191,25 @@ class ChatServiceTest {
         assertThat(result)
                 .containsExactly(
                         new GroupListView(
-                                1, "群", "", 1, 500, 10, List.of(), "", 1, "发送者", "消息", 7));
+                                1, "群", "", 1, 500, 10, List.of(), "", 1, false, "发送者", "消息", 7));
         verifyNoInteractions(groupListApi);
+    }
+
+    @Test
+    void sets_group_auto_capture_and_rejects_invalid_or_missing_groups() {
+        when(groupRepository.updateAutoCapture(1, 1)).thenReturn(1);
+        when(groupRepository.updateAutoCapture(2, 0)).thenReturn(0);
+
+        assertThat(chatService.setGroupAutoCapture(1, true))
+                .isEqualTo(new GroupAutoCaptureState(1, true));
+        assertThatThrownBy(() -> chatService.setGroupAutoCapture(2, false))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> chatService.setGroupAutoCapture(0, true))
+                .isInstanceOf(InvalidRequestException.class);
+
+        verify(groupRepository).updateAutoCapture(1, 1);
+        verify(groupRepository).updateAutoCapture(2, 0);
+        verifyNoInteractions(groupListApi, groupMessagesApi, groupMediaApi);
     }
 
     @Test

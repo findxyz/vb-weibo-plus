@@ -94,3 +94,96 @@ async fn reopens_an_existing_database_and_credential() {
         .unwrap();
     assert_eq!(journal_mode, "wal");
 }
+
+#[tokio::test]
+async fn upgrades_legacy_groups_table_idempotently_and_matches_java_schema() {
+    let directory = tempfile::tempdir().unwrap();
+    let database_path = directory.path().join("legacy.db");
+    let cookie_file = directory.path().join(".weibo_cookie.txt");
+    {
+        let connection = rusqlite::Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE groups (
+                    gid           BIGINT PRIMARY KEY,
+                    name          VARCHAR NOT NULL DEFAULT '',
+                    avatar        VARCHAR DEFAULT '',
+                    member_count  INT DEFAULT 0,
+                    max_member    INT DEFAULT 0,
+                    owner_id      BIGINT DEFAULT 0,
+                    admins        TEXT DEFAULT '[]',
+                    summary       VARCHAR DEFAULT '',
+                    group_type    INT DEFAULT 0,
+                    min_mid       BIGINT DEFAULT 0,
+                    max_mid       BIGINT DEFAULT 0,
+                    created_at    BIGINT DEFAULT 0,
+                    updated_at    BIGINT DEFAULT 0
+                );
+                INSERT INTO groups (gid, name, created_at, updated_at)
+                VALUES (101, '历史老群', 1000, 2000);",
+            )
+            .unwrap();
+    }
+
+    let config = Config {
+        database_path: database_path.clone(),
+        cookie_file,
+        ..Config::default()
+    };
+    let state = AppState::new(config.clone()).await.unwrap();
+    drop(state);
+
+    let state = AppState::new(config).await.unwrap();
+    let (columns, auto_capture) = state
+        .db
+        .run(|connection| {
+            let mut stmt = connection.prepare("PRAGMA table_info(groups)")?;
+            let cols = stmt
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let flag: i64 = connection.query_row(
+                "SELECT auto_capture FROM groups WHERE gid = 101",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((cols, flag))
+        })
+        .await
+        .unwrap();
+    assert!(columns.iter().any(|name| name == "auto_capture"));
+    assert_eq!(auto_capture, 0);
+
+    let java_db_path = directory.path().join("java-schema.db");
+    {
+        let connection = rusqlite::Connection::open(&java_db_path).unwrap();
+        connection
+            .execute_batch(include_str!("../../java/src/main/resources/schema.sql"))
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO groups (gid, name, auto_capture, created_at, updated_at)
+                 VALUES (202, 'Java 写入群', 1, 1000, 2000)",
+                [],
+            )
+            .unwrap();
+    }
+    let java_state = AppState::new(Config {
+        database_path: java_db_path,
+        cookie_file: directory.path().join(".weibo_cookie_java.txt"),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    let router = app(java_state);
+    let response = router
+        .oneshot(Request::get("/chat/groups").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 32 * 1024)
+        .await
+        .unwrap();
+    let groups: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(groups[0]["gid"], 202);
+    assert_eq!(groups[0]["autoCapture"], true);
+}

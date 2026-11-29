@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import xyz.fz.weibo.client.exception.WeiboException;
+import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
@@ -65,6 +66,12 @@ public class ChatController {
     @GetMapping("/groups")
     public List<GroupListView> queryGroups() {
         return chatService.queryGroupList();
+    }
+
+    @PostMapping("/groups/autoCapture")
+    public GroupAutoCaptureState setGroupAutoCapture(
+            @RequestParam long gid, @RequestParam boolean enabled) {
+        return chatService.setGroupAutoCapture(gid, enabled);
     }
 
     @PostMapping("/incremental")

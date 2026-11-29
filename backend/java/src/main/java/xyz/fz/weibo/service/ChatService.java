@@ -38,6 +38,7 @@ import xyz.fz.weibo.client.DigestUtils;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
@@ -176,6 +177,15 @@ public class ChatService {
                                 latestMessages.get(group.getMaxMid()),
                                 messageCounts.getOrDefault(group.getGid(), 0L)))
                 .toList();
+    }
+
+    public GroupAutoCaptureState setGroupAutoCapture(long gid, boolean enabled) {
+        validateGid(gid);
+        int updated = groupRepository.updateAutoCapture(gid, enabled ? 1 : 0);
+        if (updated == 0) {
+            throw new ResourceNotFoundException("本地群聊不存在。");
+        }
+        return new GroupAutoCaptureState(gid, enabled);
     }
 
     public SaveResult saveIncremental(long gid) {
@@ -758,6 +768,7 @@ public class ChatService {
                 group.admins(),
                 group.summary(),
                 group.groupType(),
+                entity.isAutoCapture(),
                 senderName == null ? "" : senderName,
                 message,
                 messageCount);

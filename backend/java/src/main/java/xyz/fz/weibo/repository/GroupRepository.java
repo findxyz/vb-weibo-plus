@@ -75,6 +75,13 @@ public interface GroupRepository extends JpaRepository<GroupEntity, Long> {
                 incoming.getUpdatedAt());
     }
 
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query(
+            value = "update groups set auto_capture = :autoCapture where gid = :gid",
+            nativeQuery = true)
+    int updateAutoCapture(@Param("gid") long gid, @Param("autoCapture") int autoCapture);
+
     @Transactional
     default void ensurePlaceholderExists(long gid, long capturedAt) {
         if (findById(gid).isPresent()) {

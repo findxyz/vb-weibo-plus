@@ -22,6 +22,7 @@ use crate::{AppState, DbError, shanghai, weibo::WeiboError};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/chat/groups", get(groups))
+        .route("/chat/groups/autoCapture", post(set_group_auto_capture))
         .route("/chat/groups/sync", post(capture::sync_group_route))
         .route("/chat/messages", get(messages))
         .route("/chat/messages/cursor", get(cursor))
@@ -62,9 +63,34 @@ struct CursorQuery {
     size: i64,
 }
 
+#[derive(Deserialize)]
+struct AutoCaptureParams {
+    gid: i64,
+    enabled: bool,
+}
+
 async fn groups(State(state): State<AppState>) -> Result<Json<Value>, WeiboError> {
     let groups = state.db.run(store::list_groups).await.map_err(database)?;
     Ok(Json(Value::Array(groups)))
+}
+
+async fn set_group_auto_capture(
+    State(state): State<AppState>,
+    request: Request,
+) -> Result<Json<Value>, WeiboError> {
+    let params: AutoCaptureParams = post_parameters(request).await?;
+    validate_gid(params.gid)?;
+    let updated = state
+        .db
+        .run(move |connection| store::set_auto_capture(connection, params.gid, params.enabled))
+        .await
+        .map_err(database)?;
+    if updated == 0 {
+        return Err(WeiboError::new(StatusCode::NOT_FOUND, "本地群聊不存在。"));
+    }
+    Ok(Json(
+        json!({"gid": params.gid, "autoCapture": params.enabled}),
+    ))
 }
 
 async fn messages(

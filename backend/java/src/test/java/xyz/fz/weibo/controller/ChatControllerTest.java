@@ -44,6 +44,7 @@ import org.springframework.web.server.ResponseStatusException;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
@@ -155,7 +156,8 @@ class ChatControllerTest {
                 .thenReturn(
                         List.of(
                                 new GroupListView(
-                                        3, "", "", 0, 500, 0, List.of(), "", 0, "发送者", "最新消息", 0)));
+                                        3, "", "", 0, 500, 0, List.of(), "", 0, true, "发送者", "最新消息",
+                                        0)));
 
         mockMvc.perform(get("/chat/groups"))
                 .andExpect(status().isOk())
@@ -163,10 +165,38 @@ class ChatControllerTest {
                 .andExpect(jsonPath("$[0].name").value(""))
                 .andExpect(jsonPath("$[0].maxMember").value(500))
                 .andExpect(jsonPath("$[0].admins").isEmpty())
+                .andExpect(jsonPath("$[0].autoCapture").value(true))
                 .andExpect(jsonPath("$[0].latestSenderName").value("发送者"))
                 .andExpect(jsonPath("$[0].latestMessage").value("最新消息"));
 
         verify(chatService).queryGroupList();
+    }
+
+    @Test
+    void toggles_group_auto_capture_and_maps_missing_group_to_not_found() throws Exception {
+        when(chatService.setGroupAutoCapture(101, true))
+                .thenReturn(new GroupAutoCaptureState(101, true));
+        when(chatService.setGroupAutoCapture(404, false))
+                .thenThrow(new ResourceNotFoundException("本地群聊不存在。"));
+
+        mockMvc.perform(
+                        post("/chat/groups/autoCapture")
+                                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                                .param("gid", "101")
+                                .param("enabled", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gid").value(101))
+                .andExpect(jsonPath("$.autoCapture").value(true));
+
+        mockMvc.perform(
+                        post("/chat/groups/autoCapture")
+                                .param("gid", "404")
+                                .param("enabled", "false"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+
+        verify(chatService).setGroupAutoCapture(101, true);
+        verify(chatService).setGroupAutoCapture(404, false);
     }
 
     @Test

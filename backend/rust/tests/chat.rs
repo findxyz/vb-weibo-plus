@@ -127,11 +127,174 @@ async fn preserved_messages_are_paginated_in_both_directions_without_duplicate_b
     let groups = response(&router, "/chat/groups").await;
     assert_eq!(
         (
+            groups[0]["autoCapture"].clone(),
             groups[0]["latestSenderName"].clone(),
             groups[0]["messageCount"].clone()
         ),
-        (json!("B"), json!(4))
+        (json!(false), json!("B"), json!(4))
     );
+}
+
+#[tokio::test]
+async fn group_auto_capture_toggle_persists_validates_and_survives_group_sync() {
+    let upstream = Router::new().route(
+        "/webim/2/direct_messages/contacts.json",
+        get(|| async {
+            Json(json!({
+                "totalNumber": 2,
+                "contacts": [
+                    {
+                        "user": {
+                            "id": 101,
+                            "type": 2,
+                            "name": "改名后的群",
+                            "member_count": 15,
+                            "max_member_count": 500,
+                            "avatar_large": "https://example.test/101.jpg",
+                            "creator": 9,
+                            "admins": [9],
+                            "description": "新简介",
+                            "group_type": 3
+                        }
+                    },
+                    {
+                        "user": {
+                            "id": 202,
+                            "type": 2,
+                            "name": "新同步群",
+                            "member_count": 5,
+                            "max_member_count": 200,
+                            "avatar_large": "",
+                            "creator": 8,
+                            "admins": [8],
+                            "description": "",
+                            "group_type": 1
+                        }
+                    }
+                ]
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let state = AppState::new(Config {
+        database_path: directory.path().join("weibo.db"),
+        cookie_file: directory.path().join(".weibo_cookie.txt"),
+        weibo_origin: Some(origin),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    state.credential.set(Some("SUB=fixture".into())).unwrap();
+    state
+        .db
+        .run(|db| {
+            db.execute(
+                "INSERT INTO groups (gid, name, created_at, updated_at) VALUES (101, '老群', 100, 200)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let router = app(state.clone());
+
+    let enable = router
+        .clone()
+        .oneshot(
+            Request::post("/chat/groups/autoCapture")
+                .header(
+                    axum::http::header::CONTENT_TYPE,
+                    "application/x-www-form-urlencoded",
+                )
+                .body(Body::from("gid=101&enabled=true"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(enable.status(), StatusCode::OK);
+    let enable_body: Value =
+        serde_json::from_slice(&to_bytes(enable.into_body(), 32 * 1024).await.unwrap()).unwrap();
+    assert_eq!(enable_body, json!({"gid": 101, "autoCapture": true}));
+
+    let sync = router
+        .clone()
+        .oneshot(
+            Request::post("/chat/groups/sync")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sync.status(), StatusCode::OK);
+
+    let groups = response(&router, "/chat/groups").await;
+    let first = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["gid"] == 101)
+        .unwrap();
+    let second = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["gid"] == 202)
+        .unwrap();
+    assert_eq!(first["name"], "改名后的群");
+    assert_eq!(first["autoCapture"], true);
+    assert_eq!(second["name"], "新同步群");
+    assert_eq!(second["autoCapture"], false);
+
+    let disable = router
+        .clone()
+        .oneshot(
+            Request::post("/chat/groups/autoCapture?gid=101&enabled=false")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(disable.status(), StatusCode::OK);
+    let disable_body: Value =
+        serde_json::from_slice(&to_bytes(disable.into_body(), 32 * 1024).await.unwrap()).unwrap();
+    assert_eq!(disable_body, json!({"gid": 101, "autoCapture": false}));
+
+    let missing = router
+        .clone()
+        .oneshot(
+            Request::post("/chat/groups/autoCapture?gid=999999&enabled=true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let invalid = router
+        .oneshot(
+            Request::post("/chat/groups/autoCapture?gid=0&enabled=true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+    let persisted: i64 = state
+        .db
+        .run(|db| {
+            db.query_row(
+                "SELECT auto_capture FROM groups WHERE gid = 101",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(persisted, 0);
+    server.abort();
 }
 
 async fn response(router: &axum::Router, uri: &str) -> Value {

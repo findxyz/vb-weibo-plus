@@ -8,7 +8,7 @@ const GROUP_COLUMNS: &str = "g.gid, g.name, g.avatar, g.member_count, g.max_memb
 
 pub(super) fn list_groups(connection: &mut Connection) -> rusqlite::Result<Vec<Value>> {
     let sql = format!(
-        "SELECT {GROUP_COLUMNS}, m.mid, m.sender_name, m.text, m.msg_type_name,
+        "SELECT {GROUP_COLUMNS}, g.auto_capture, m.mid, m.sender_name, m.text, m.msg_type_name,
           (SELECT COUNT(*) FROM messages WHERE gid = g.gid)
           FROM groups g LEFT JOIN messages m ON m.mid = g.max_mid
           ORDER BY g.updated_at DESC, g.gid DESC"
@@ -17,19 +17,32 @@ pub(super) fn list_groups(connection: &mut Connection) -> rusqlite::Result<Vec<V
     statement
         .query_map([], |row| {
             let mut group = group_record(row)?;
-            let latest_mid = row.get::<_, Option<i64>>(9)?;
-            let latest_text = row_string(row, 11)?;
+            let auto_capture = row_number(row, 9)? != 0;
+            let latest_mid = row.get::<_, Option<i64>>(10)?;
+            let latest_text = row_string(row, 12)?;
             let latest_text = if latest_mid.is_some() && latest_text.trim().is_empty() {
-                format!("[{}]", row_string(row, 12)?)
+                format!("[{}]", row_string(row, 13)?)
             } else {
                 latest_text
             };
-            group["latestSenderName"] = json!(row_string(row, 10)?);
+            group["autoCapture"] = json!(auto_capture);
+            group["latestSenderName"] = json!(row_string(row, 11)?);
             group["latestMessage"] = json!(latest_text);
-            group["messageCount"] = json!(row.get::<_, i64>(13)?);
+            group["messageCount"] = json!(row.get::<_, i64>(14)?);
             Ok(group)
         })?
         .collect()
+}
+
+pub(super) fn set_auto_capture(
+    connection: &mut Connection,
+    gid: i64,
+    enabled: bool,
+) -> rusqlite::Result<usize> {
+    connection.execute(
+        "UPDATE groups SET auto_capture = ?2 WHERE gid = ?1",
+        params![gid, i64::from(enabled)],
+    )
 }
 
 pub(super) fn group_records(connection: &mut Connection) -> rusqlite::Result<Vec<Value>> {
