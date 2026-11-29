@@ -291,6 +291,11 @@ select:focus-visible,
   font-size: 13px;
 }
 
+.search-box-group [data-slot="input"]:focus,
+.search-box-group [data-slot="input"]:focus-visible {
+  outline: none;
+}
+
 .search-box-group [data-slot="input"]::placeholder {
   color: var(--placeholder);
 }
@@ -1747,7 +1752,9 @@ select:focus-visible,
   color: var(--placeholder);
 }
 
-.search-overlay-body [data-slot="input"]:focus {
+.search-overlay-body [data-slot="input"]:focus,
+.search-overlay-body [data-slot="input"]:focus-visible {
+  outline: none;
   border-color: var(--ring);
   box-shadow: 0 0 0 3px var(--ring-soft);
 }

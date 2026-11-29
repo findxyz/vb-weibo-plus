@@ -2704,9 +2704,10 @@ test('blogger_name_filter_keyboard_skips_hidden_rows_and_keeps_failed_avatar_sta
   const mediaRequests = requests.filter((value) => value.startsWith('GET /chat/image'));
   expect(mediaRequests).toHaveLength(1);
   const search = page.getByRole('searchbox', { name: '搜索博主' });
+  const searchGroup = page.locator('.search-box-group');
   await search.fill('第二');
-  await expect(search).toHaveCSS('outline-width', '2px');
-  await expect(search).toHaveCSS('outline-offset', '2px');
+  await expect(search).toHaveCSS('outline-style', 'none');
+  await expect(searchGroup).toHaveCSS('box-shadow', /0px 0px 0px 3px/);
   await search.press('Tab');
   await expect(page.getByRole('button', { name: '添加博主', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
