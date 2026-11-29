@@ -41,11 +41,10 @@
 - Java 与 Rust 两个后端均仅通过 `schema.sql` 的 `CREATE TABLE IF NOT EXISTS groups_sync` 自动建表，无需任何代码级表结构迁移逻辑，老版本数据库开箱即用。
 - 刷新群列表元数据仅操作 `groups` 表，与 `groups_sync` 完全解耦，天然保留已有开启状态；新群默认不在 `groups_sync` 中（即默认关闭）。
 
-### 旧配置项清理与向后兼容
+### 旧配置项清理
 
-- 彻底移除 `weibo.chat.auto-sync-gids` 与环境变量 `WEIBO_AUTO_SYNC_GIDS` 的业务语义及代码中的硬编码默认群号，SQLite 为群级 **Background Capture** 名单的唯一真相源，不执行从配置文件到数据库的自动迁移。
+- 彻底移除 `weibo.chat.auto-sync-gids` 与环境变量 `WEIBO_AUTO_SYNC_GIDS` 的业务语义、兼容分支及代码中的硬编码默认群号，SQLite 为群级 **Background Capture** 名单的唯一真相源。
 - 从默认配置、发布包配置模板、启动脚本与说明文档中移除 `weibo.chat.auto-sync-gids`。
-- 后端解析外部配置文件时对残留的 `weibo.chat.auto-sync-gids` 键显式忽略（特别是 Rust 配置解析器原本对未知配置项会报错中止启动，需改为显式吞掉该旧键）并打印一条弃用警告日志，避免老配置文件升级后启动失败。
 
 ### HTTP 接口契约与双后端一致性
 

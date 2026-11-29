@@ -103,11 +103,6 @@ impl Config {
             }
             config.load_file(directory)?;
         }
-        if env::var_os("WEIBO_AUTO_SYNC_GIDS").is_some() {
-            eprintln!(
-                "环境变量 WEIBO_AUTO_SYNC_GIDS 已弃用并被忽略，请在群聊界面切换群的自动同步开关。"
-            );
-        }
         for (variable, key) in ENV_OPTIONS {
             if let Ok(value) = env::var(variable) {
                 config.apply(key, &value)?;
@@ -125,7 +120,7 @@ impl Config {
         Ok(config)
     }
 
-    pub fn load_file(&mut self, directory: &Path) -> Result<(), String> {
+    fn load_file(&mut self, directory: &Path) -> Result<(), String> {
         let path = directory.join(CONFIG_FILE);
         let content = match fs::read_to_string(&path) {
             Ok(content) => content,
@@ -168,11 +163,6 @@ impl Config {
             "weibo.open-browser" => self.open_browser = value.parse().map_err(|_| invalid())?,
             "weibo.qr-timeout-seconds" => {
                 self.qr_timeout = Duration::from_secs(value.parse().map_err(|_| invalid())?)
-            }
-            "weibo.chat.auto-sync-gids" => {
-                eprintln!(
-                    "配置项 weibo.chat.auto-sync-gids 已弃用并被忽略，请在群聊界面切换群的自动同步开关。"
-                );
             }
             "weibo.chat.sync-group-fixed-delay" => {
                 self.sync_group_fixed_delay = parse_duration(value).ok_or_else(invalid)?;
@@ -249,18 +239,5 @@ mod tests {
         .unwrap();
         let error = Config::default().load_file(directory.path()).unwrap_err();
         assert!(error.ends_with("weibo-plus.properties 第 2 行：配置值格式错误：server.port。"));
-    }
-
-    #[test]
-    fn ignores_deprecated_auto_sync_gids_without_error() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::write(
-            directory.path().join(CONFIG_FILE),
-            "server.port=18082\nweibo.chat.auto-sync-gids=4761715839862414,legacy-value\n",
-        )
-        .unwrap();
-        let mut config = Config::default();
-        config.load_file(directory.path()).unwrap();
-        assert_eq!(config.bind.port(), 18082);
     }
 }

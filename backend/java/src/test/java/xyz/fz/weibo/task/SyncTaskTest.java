@@ -17,9 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import xyz.fz.weibo.WeiboApplication;
@@ -30,7 +27,7 @@ import xyz.fz.weibo.domain.BloggerRecord;
 import xyz.fz.weibo.service.ChatService;
 import xyz.fz.weibo.service.PostService;
 
-@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
+@ExtendWith(MockitoExtension.class)
 class SyncTaskTest {
 
     @Mock private ChatService chatService;
@@ -41,16 +38,14 @@ class SyncTaskTest {
 
     @BeforeEach
     void set_up() {
-        syncTask = new SyncTask(chatService, postService, new MockEnvironment());
+        syncTask = new SyncTask(chatService, postService);
     }
 
     @Test
-    void application_start_syncs_groups_once(CapturedOutput output) {
+    void application_start_syncs_groups_once() {
         syncTask.run();
 
         verify(chatService).syncGroups();
-        assertThat(output.getOut()).doesNotContain("weibo.chat.auto-sync-gids");
-        assertThat(output.getOut()).doesNotContain("WEIBO_AUTO_SYNC_GIDS");
     }
 
     @Test
@@ -58,31 +53,6 @@ class SyncTaskTest {
         doThrow(new WeiboCookieExpiredException("未登录。")).when(chatService).syncGroups();
 
         assertThatCode(syncTask::run).doesNotThrowAnyException();
-    }
-
-    @Test
-    void application_start_warns_and_ignores_legacy_auto_sync_property(CapturedOutput output) {
-        MockEnvironment environment =
-                new MockEnvironment().withProperty("weibo.chat.auto-sync-gids", "101,invalid");
-        SyncTask legacyTask = new SyncTask(chatService, postService, environment);
-        when(chatService.queryAutoCaptureGroupIds()).thenReturn(List.of());
-
-        legacyTask.run();
-        legacyTask.syncGroupMessages();
-
-        assertThat(output.getOut()).contains("weibo.chat.auto-sync-gids").contains("弃用");
-        verify(chatService, never()).saveIncremental(anyLong());
-    }
-
-    @Test
-    void application_start_warns_and_ignores_legacy_auto_sync_env(CapturedOutput output) {
-        MockEnvironment environment =
-                new MockEnvironment().withProperty("WEIBO_AUTO_SYNC_GIDS", "101,202");
-        SyncTask legacyTask = new SyncTask(chatService, postService, environment);
-
-        legacyTask.run();
-
-        assertThat(output.getOut()).contains("WEIBO_AUTO_SYNC_GIDS").contains("弃用");
     }
 
     @Test

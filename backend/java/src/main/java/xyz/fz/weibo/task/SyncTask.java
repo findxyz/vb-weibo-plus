@@ -5,7 +5,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -17,22 +16,17 @@ import xyz.fz.weibo.service.PostService;
 public class SyncTask implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(SyncTask.class);
-    private static final String LEGACY_AUTO_SYNC_PROPERTY = "weibo.chat.auto-sync-gids";
-    private static final String LEGACY_AUTO_SYNC_ENV = "WEIBO_AUTO_SYNC_GIDS";
 
     private final ChatService chatService;
     private final PostService postService;
-    private final Environment environment;
 
-    public SyncTask(ChatService chatService, PostService postService, Environment environment) {
+    public SyncTask(ChatService chatService, PostService postService) {
         this.chatService = chatService;
         this.postService = postService;
-        this.environment = environment;
     }
 
     @Override
     public void run(String... args) {
-        warnIfLegacyAutoSyncConfigured();
         runSafely("启动时同步群列表", chatService::syncGroups);
     }
 
@@ -81,15 +75,6 @@ public class SyncTask implements CommandLineRunner {
                         postService.saveIncremental(blogger.uid());
                     }
                 });
-    }
-
-    private void warnIfLegacyAutoSyncConfigured() {
-        if (environment.containsProperty(LEGACY_AUTO_SYNC_PROPERTY)) {
-            log.warn("检测到已弃用的配置项 weibo.chat.auto-sync-gids，该配置已忽略，请改在群聊页面管理各群的自动同步开关。");
-        }
-        if (environment.containsProperty(LEGACY_AUTO_SYNC_ENV)) {
-            log.warn("检测到已弃用的环境变量 WEIBO_AUTO_SYNC_GIDS，该配置已忽略，请改在群聊页面管理各群的自动同步开关。");
-        }
     }
 
     private void runSafely(String taskName, Runnable task) {
