@@ -13,6 +13,7 @@ export type ChatGroup = {
   latestSenderName: string;
   latestMessage: string;
   messageCount: number;
+  autoCapture: boolean;
 };
 
 export type ChatMessage = {
@@ -111,6 +112,28 @@ export function sendVideo(gid: number, file: File) {
 
 export function fetchGroups(signal: AbortSignal) {
   return getJson<ChatGroup[]>('/chat/groups', signal);
+}
+
+export type GroupAutoCaptureState = {
+  gid: number;
+  autoCapture: boolean;
+};
+
+export async function setGroupAutoCapture(
+  gid: number,
+  enabled: boolean,
+): Promise<GroupAutoCaptureState> {
+  const response = await fetch('/chat/groups/autoCapture', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ gid: String(gid), enabled: String(enabled) }),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+  const body = (await response.json()) as Partial<GroupAutoCaptureState>;
+  if (typeof body.gid !== 'number' || typeof body.autoCapture !== 'boolean') {
+    throw new HttpError('自动同步响应格式异常', response.status);
+  }
+  return { gid: body.gid, autoCapture: body.autoCapture };
 }
 
 export function fetchLatestMessages(gid: number, size: number, signal: AbortSignal) {

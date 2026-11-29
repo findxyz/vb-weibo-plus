@@ -43,6 +43,8 @@ let mediaSendStatus: number;
 let attitudesPayload: Record<string, { name?: string; count?: number; selected?: boolean }[]>;
 let attitudesStatus: number;
 let syncStatus: number;
+let autoCaptureBodies: string[];
+let autoCaptureStatus: number;
 let loginValid: boolean;
 let qrStatus: number;
 let qrHold: boolean;
@@ -74,6 +76,7 @@ function makeGroup(gid: number, name: string, extra: Partial<ChatGroup> = {}): C
     latestSenderName: '',
     latestMessage: '',
     messageCount: 0,
+    autoCapture: false,
     ...extra,
   };
 }
@@ -205,6 +208,36 @@ test.beforeAll(async () => {
     const url = new URL(request.url!, 'http://fixture');
     const path = url.pathname;
     requests.push(`${request.method} ${request.url}`);
+    if (request.method === 'POST' && path === '/chat/groups/autoCapture') {
+      let body = '';
+      request.on('data', (chunk) => {
+        body += chunk;
+      });
+      request.on('end', () => {
+        autoCaptureBodies.push(body);
+        const params = new URLSearchParams(body);
+        const gid = Number(params.get('gid'));
+        const enabled = params.get('enabled') === 'true';
+        const send = () => {
+          if (autoCaptureStatus !== 200) {
+            sendJson(response, autoCaptureStatus, {
+              msg: autoCaptureStatus === 404 ? '本地群聊不存在。' : '自动同步设置失败',
+            });
+            return;
+          }
+          groups = groups.map((group) =>
+            group.gid === gid ? { ...group, autoCapture: enabled } : group,
+          );
+          sendJson(response, 200, { gid, autoCapture: enabled });
+        };
+        if (holdPredicate?.(url)) {
+          held.push({ url, send });
+          return;
+        }
+        send();
+      });
+      return;
+    }
     if (path === '/chat/groups') {
       const send = () =>
         sendJson(
@@ -488,6 +521,8 @@ test.beforeEach(({ page }) => {
   attitudesPayload = {};
   attitudesStatus = 200;
   syncStatus = 204;
+  autoCaptureBodies = [];
+  autoCaptureStatus = 200;
   loginValid = true;
   qrStatus = 200;
   qrHold = false;
@@ -514,6 +549,7 @@ test.beforeEach(({ page }) => {
     if (request.method() === 'POST' && request.url().includes('/chat/since')) return;
     if (request.method() === 'POST' && request.url().includes('/weibo/login/qr')) return;
     if (request.method() === 'POST' && request.url().includes('/chat/analyses')) return;
+    if (request.method() === 'POST' && request.url().includes('/chat/groups/autoCapture')) return;
     writeRequests.push(`${request.method()} ${request.url()}`);
   });
 });
@@ -3887,4 +3923,149 @@ test('chat_acceptance_shows_the_current_group_number_after_switching', async ({ 
   await page.locator('.group-row').filter({ hasText: '第二群' }).click();
   await expect(page.locator('.group-number')).toContainText('群号：2');
   await expect(page.locator('.group-number')).not.toContainText('群号：1');
+});
+
+test('chat_auto_capture_renders_header_switch_sidebar_count_and_badges', async ({ page }) => {
+  groups = [
+    makeGroup(1, '第一群', { autoCapture: false }),
+    makeGroup(2, '第二群', { autoCapture: true }),
+  ];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  messagesByGid.set(2, makeMessages(2, 2, '群二消息'));
+  await openChat(page);
+
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 1 个自动同步');
+  await expect(page.locator('.group-row .group-name')).toHaveText(['第一群', '第二群']);
+  await expect(page.locator('.group-row').getByRole('switch')).toHaveCount(0);
+
+  const firstRow = page.locator('.group-row').nth(0);
+  const secondRow = page.locator('.group-row').nth(1);
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveCount(0);
+  await expect(secondRow.locator('.group-auto-capture-badge')).toHaveText('自动同步');
+  await expect(secondRow.locator('.group-auto-capture-dot')).toHaveCount(1);
+
+  const toggle = page.locator('.group-header').getByRole('switch', { name: '自动同步' });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(toggle).toHaveAttribute('title', '开启后后台自动拉取新消息');
+
+  await secondRow.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+});
+
+test('chat_auto_capture_shows_zero_enabled_count_when_groups_exist', async ({ page }) => {
+  groups = [
+    makeGroup(1, '第一群', { autoCapture: false }),
+    makeGroup(2, '第二群', { autoCapture: false }),
+  ];
+  await openChat(page);
+
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 0 个自动同步');
+  await expect(page.locator('.group-auto-capture-badge')).toHaveCount(0);
+});
+
+test('chat_auto_capture_toggles_on_and_off_and_disables_while_in_flight', async ({ page }) => {
+  groups = [
+    makeGroup(1, '第一群', { autoCapture: false }),
+    makeGroup(2, '第二群', { autoCapture: true }),
+  ];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  await openChat(page);
+
+  const toggle = page.locator('.group-header').getByRole('switch', { name: '自动同步' });
+  const firstRow = page.locator('.group-row').nth(0);
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+  // 拦住切换请求与后续群列表轮询，验证请求中禁用且成功后直接更新缓存。
+  holdPredicate = (url) =>
+    url.pathname === '/chat/groups/autoCapture' || url.pathname === '/chat/groups';
+  await toggle.click();
+  await expect
+    .poll(() => held.filter((item) => item.url.pathname === '/chat/groups/autoCapture').length)
+    .toBe(1);
+  await expect(toggle).toBeDisabled();
+  await toggle.click({ force: true });
+  await page.waitForTimeout(100);
+  expect(autoCaptureBodies).toEqual(['gid=1&enabled=true']);
+
+  for (let index = held.length - 1; index >= 0; index -= 1) {
+    if (held[index].url.pathname === '/chat/groups/autoCapture') {
+      held.splice(index, 1)[0].send();
+    }
+  }
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 2 个自动同步');
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveText('自动同步');
+
+  holdPredicate = null;
+  releaseHeld();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 1 个自动同步');
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveCount(0);
+  expect(autoCaptureBodies).toEqual(['gid=1&enabled=true', 'gid=1&enabled=false']);
+});
+
+test('chat_auto_capture_keeps_state_on_failure_and_clears_error_on_retry_or_switch', async ({
+  page,
+}) => {
+  groups = [
+    makeGroup(1, '第一群', { autoCapture: false }),
+    makeGroup(2, '第二群', { autoCapture: true }),
+  ];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  messagesByGid.set(2, makeMessages(2, 2, '群二消息'));
+  autoCaptureStatus = 500;
+  await openChat(page);
+
+  const toggle = page.locator('.group-header').getByRole('switch', { name: '自动同步' });
+  const error = page.locator('.group-header-actions').getByRole('alert');
+  await toggle.click();
+
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 1 个自动同步');
+  await expect(page.locator('.group-row').nth(0).locator('.group-auto-capture-badge')).toHaveCount(
+    0,
+  );
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('自动同步设置失败');
+
+  // 切换群聊后清除当前错误提示。
+  await page.locator('.group-row').nth(1).click();
+  await expect(error).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+  // 切回后再次失败，再重试成功时清除错误并更新状态。
+  await page.locator('.group-row').nth(0).click();
+  await expect(error).toHaveCount(0);
+  autoCaptureStatus = 404;
+  await toggle.click();
+  await expect(error).toContainText('本地群聊不存在');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+  autoCaptureStatus = 200;
+  await toggle.click();
+  await expect(error).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 2 个自动同步');
+});
+
+test('chat_auto_capture_switch_hides_in_immersive_mode', async ({ page }) => {
+  groups = [makeGroup(1, '第一群', { autoCapture: true })];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  await openChat(page);
+
+  const toggle = page.locator('.group-header').getByRole('switch', { name: '自动同步' });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+  await page.getByRole('button', { name: '进入沉浸阅读' }).click();
+  await expect(page.locator('.group-header')).toBeHidden();
+  await expect(toggle).toBeHidden();
+
+  await page.getByRole('button', { name: '退出沉浸阅读' }).click();
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
 });
