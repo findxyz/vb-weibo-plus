@@ -333,7 +333,32 @@ export default function ChatPage() {
                 <div className="group-title-line">
                   <h2>{groupName(selectedGroup)}</h2>
                 </div>
-                <p className="group-number">群号：{selectedGroup.gid}</p>
+                <div className="group-number-line">
+                  <p className="group-number">群号：{selectedGroup.gid}</p>
+                  <div className="group-header-actions">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={selectedGroup.autoCapture}
+                      title="开启后后台自动拉取新消息"
+                      className="auto-capture-switch"
+                      disabled={pendingAutoCaptureGids.has(selectedGroup.gid)}
+                      onClick={() => {
+                        void toggleAutoCapture(selectedGroup.gid, !selectedGroup.autoCapture);
+                      }}
+                    >
+                      <span className="auto-capture-label">自动同步</span>
+                      <span className="auto-capture-track" aria-hidden="true">
+                        <span className="auto-capture-thumb" />
+                      </span>
+                    </button>
+                    {autoCaptureError?.gid === selectedGroup.gid && (
+                      <p className="auto-capture-error" role="alert">
+                        {autoCaptureError.message}
+                      </p>
+                    )}
+                  </div>
+                </div>
                 <p className="group-size">
                   {memberMeta}
                   {messageCount != null && (
@@ -349,29 +374,6 @@ export default function ChatPage() {
                     </>
                   )}
                 </p>
-              </div>
-              <div className="group-header-actions">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={selectedGroup.autoCapture}
-                  title="开启后后台自动拉取新消息"
-                  className="auto-capture-switch"
-                  disabled={pendingAutoCaptureGids.has(selectedGroup.gid)}
-                  onClick={() => {
-                    void toggleAutoCapture(selectedGroup.gid, !selectedGroup.autoCapture);
-                  }}
-                >
-                  <span className="auto-capture-label">自动同步</span>
-                  <span className="auto-capture-track" aria-hidden="true">
-                    <span className="auto-capture-thumb" />
-                  </span>
-                </button>
-                {autoCaptureError?.gid === selectedGroup.gid && (
-                  <p className="auto-capture-error" role="alert">
-                    {autoCaptureError.message}
-                  </p>
-                )}
               </div>
             </header>
           ) : (

@@ -701,7 +701,7 @@ h1 {
 .group-header {
   min-width: 0;
   display: grid;
-  grid-template-columns: 66px minmax(0, 1fr) auto;
+  grid-template-columns: 66px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
@@ -709,23 +709,29 @@ h1 {
   background: linear-gradient(var(--heading-from), var(--heading-alt-to));
 }
 
-.group-header-actions {
+.group-number-line {
+  min-width: 0;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.group-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex: none;
 }
 
 .auto-capture-switch {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 2px;
+  gap: 6px;
+  padding: 0;
   border: 0;
   background: transparent;
-  color: var(--sidebar-text);
+  color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -741,8 +747,8 @@ h1 {
 
 .auto-capture-track {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 34px;
+  height: 18px;
   border: 1px solid var(--tool-border);
   border-radius: 999px;
   background: linear-gradient(var(--row-line), var(--surface-subtle));
@@ -762,8 +768,8 @@ h1 {
   position: absolute;
   top: 1px;
   left: 1px;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   background: linear-gradient(var(--surface), var(--tool-to));
@@ -781,11 +787,9 @@ h1 {
 
 .auto-capture-error {
   margin: 0;
-  max-width: 240px;
   color: var(--danger);
   font-size: 12px;
   line-height: 1.3;
-  text-align: right;
 }
 
 .empty-header {
