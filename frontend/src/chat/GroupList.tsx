@@ -24,6 +24,7 @@ export default function GroupList({
 }: Props) {
   const [keyword, setKeyword] = useState('');
   const normalized = keyword.trim().toLowerCase();
+  const autoCaptureCount = groups.filter((group) => group.autoCapture).length;
   const matches = (group: ChatGroup) =>
     !normalized || `${groupName(group)} ${groupPreview(group)}`.toLowerCase().includes(normalized);
 
@@ -31,7 +32,9 @@ export default function GroupList({
     <aside className="groups-panel" aria-label="群聊列表">
       <div className="groups-heading">
         <h2>群聊列表</h2>
-        <span>{groups.length ? `${groups.length} 个群聊` : '暂无群聊'}</span>
+        <span>
+          {groups.length ? `${groups.length} 个群聊 · ${autoCaptureCount} 个自动同步` : '暂无群聊'}
+        </span>
       </div>
       <label className="search-box">
         <span className="visually-hidden">搜索群聊</span>
@@ -76,7 +79,15 @@ export default function GroupList({
             >
               <Avatar className="group-avatar" name={group.name} avatar={group.avatar} />
               <span className="group-copy">
-                <span className="group-name">{groupName(group)}</span>
+                <span className="group-name-line">
+                  <span className="group-name">{groupName(group)}</span>
+                  {group.autoCapture && (
+                    <span className="group-auto-capture-badge">
+                      <span className="group-auto-capture-dot" aria-hidden="true" />
+                      自动同步
+                    </span>
+                  )}
+                </span>
                 <span className="group-preview">{preview}</span>
               </span>
             </button>

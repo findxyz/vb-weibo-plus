@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { STORAGE_KEYS } from '../shared/storage-keys';
 import Avatar from './Avatar';
 import AnalysisDialog from './AnalysisDialog';
@@ -8,11 +8,19 @@ import DreamLauncher from './DreamLauncher';
 import GroupList from './GroupList';
 import HistoryDialog from './HistoryDialog';
 import MessageList from './MessageList';
-import { fetchGroups, fetchLoginStatus, HttpError, startQrLogin as requestQrLogin } from './api';
+import {
+  type ChatGroup,
+  fetchGroups,
+  fetchLoginStatus,
+  HttpError,
+  setGroupAutoCapture,
+  startQrLogin as requestQrLogin,
+} from './api';
 import { groupMemberCount, groupName } from './display';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
 
 export default function ChatPage() {
+  const queryClient = useQueryClient();
   const [loginExpired, setLoginExpired] = useState(false);
   const loginVersionRef = useRef(0);
   const groupFailuresRef = useRef(0);
@@ -148,11 +156,47 @@ export default function ChatPage() {
     document.title = title;
   }, [title]);
 
+  const [pendingAutoCaptureGids, setPendingAutoCaptureGids] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [autoCaptureError, setAutoCaptureError] = useState<{ gid: number; message: string } | null>(
+    null,
+  );
+  const pendingAutoCaptureRef = useRef<Set<number>>(new Set());
+
   function selectGroup(gid: number) {
     setHistoryOpen(false);
     setAnalysisOpen(false);
+    setAutoCaptureError(null);
     setSelectedGid(gid);
     setReloadToken((token) => token + 1);
+  }
+
+  async function toggleAutoCapture(gid: number, enabled: boolean) {
+    if (pendingAutoCaptureRef.current.has(gid)) return;
+    pendingAutoCaptureRef.current.add(gid);
+    setPendingAutoCaptureGids(new Set(pendingAutoCaptureRef.current));
+    setAutoCaptureError(null);
+    try {
+      const updated = await setGroupAutoCapture(gid, enabled);
+      void queryClient.cancelQueries({ queryKey: ['chat', 'groups'] });
+      queryClient.setQueryData<ChatGroup[]>(['chat', 'groups'], (current) =>
+        current?.map((group) =>
+          group.gid === updated.gid ? { ...group, autoCapture: updated.autoCapture } : group,
+        ),
+      );
+    } catch (error) {
+      if (selectedGidRef.current === gid) {
+        const message =
+          error instanceof HttpError && error.message
+            ? error.message
+            : '自动同步设置失败，请稍后重试。';
+        setAutoCaptureError({ gid, message });
+      }
+    } finally {
+      pendingAutoCaptureRef.current.delete(gid);
+      setPendingAutoCaptureGids(new Set(pendingAutoCaptureRef.current));
+    }
   }
 
   const memberMeta = selectedGroup ? groupMemberCount(selectedGroup) : '';
@@ -305,6 +349,29 @@ export default function ChatPage() {
                     </>
                   )}
                 </p>
+              </div>
+              <div className="group-header-actions">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={selectedGroup.autoCapture}
+                  title="开启后后台自动拉取新消息"
+                  className="auto-capture-switch"
+                  disabled={pendingAutoCaptureGids.has(selectedGroup.gid)}
+                  onClick={() => {
+                    void toggleAutoCapture(selectedGroup.gid, !selectedGroup.autoCapture);
+                  }}
+                >
+                  <span className="auto-capture-label">自动同步</span>
+                  <span className="auto-capture-track" aria-hidden="true">
+                    <span className="auto-capture-thumb" />
+                  </span>
+                </button>
+                {autoCaptureError?.gid === selectedGroup.gid && (
+                  <p className="auto-capture-error" role="alert">
+                    {autoCaptureError.message}
+                  </p>
+                )}
               </div>
             </header>
           ) : (
