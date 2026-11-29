@@ -10,7 +10,6 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import xyz.fz.weibo.api.GroupPushEvent;
-import xyz.fz.weibo.domain.GroupAutoCaptureChangedEvent;
 import xyz.fz.weibo.service.ChatService;
 import xyz.fz.weibo.service.PostService;
 
@@ -24,7 +23,6 @@ public class SyncTask implements CommandLineRunner {
     private final ChatService chatService;
     private final PostService postService;
     private final Environment environment;
-    private final Object webSocketLock = new Object();
 
     public SyncTask(ChatService chatService, PostService postService, Environment environment) {
         this.chatService = chatService;
@@ -57,14 +55,8 @@ public class SyncTask implements CommandLineRunner {
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 2_000)
-    public void reconcileWebSocket() {
-        synchronized (webSocketLock) {
-            if (chatService.queryAutoCaptureGroupIds().isEmpty()) {
-                runSafely("关闭微博 WebSocket", chatService::closeWebSocket);
-                return;
-            }
-            runSafely("微博 WebSocket 初始化", chatService::openWebSocket);
-        }
+    public void openWebSocket() {
+        runSafely("微博 WebSocket 初始化", chatService::openWebSocket);
     }
 
     @Async
@@ -78,18 +70,6 @@ public class SyncTask implements CommandLineRunner {
             return;
         }
         runSafely("群消息推送后补拉（gid = " + gid + "）", () -> chatService.saveIncremental(gid));
-    }
-
-    @Async
-    @EventListener
-    public void onGroupAutoCaptureChanged(GroupAutoCaptureChangedEvent event) {
-        reconcileWebSocket();
-        if (!event.enabled() || !chatService.queryAutoCaptureGroupIds().contains(event.gid())) {
-            return;
-        }
-        runSafely(
-                "群消息开启自动同步后立即增量同步（gid = " + event.gid() + "）",
-                () -> chatService.saveIncremental(event.gid()));
     }
 
     @Scheduled(fixedDelay = 600_000, initialDelay = 2_000)

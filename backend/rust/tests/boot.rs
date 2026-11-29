@@ -96,7 +96,7 @@ async fn reopens_an_existing_database_and_credential() {
 }
 
 #[tokio::test]
-async fn upgrades_legacy_groups_table_idempotently_and_matches_java_schema() {
+async fn creates_groups_sync_table_for_legacy_db_and_matches_java_schema() {
     let directory = tempfile::tempdir().unwrap();
     let database_path = directory.path().join("legacy.db");
     let cookie_file = directory.path().join(".weibo_cookie.txt");
@@ -134,24 +134,14 @@ async fn upgrades_legacy_groups_table_idempotently_and_matches_java_schema() {
     drop(state);
 
     let state = AppState::new(config).await.unwrap();
-    let (columns, auto_capture) = state
+    let sync_count: i64 = state
         .db
         .run(|connection| {
-            let mut stmt = connection.prepare("PRAGMA table_info(groups)")?;
-            let cols = stmt
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let flag: i64 = connection.query_row(
-                "SELECT auto_capture FROM groups WHERE gid = 101",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok((cols, flag))
+            connection.query_row("SELECT COUNT(*) FROM groups_sync", [], |row| row.get(0))
         })
         .await
         .unwrap();
-    assert!(columns.iter().any(|name| name == "auto_capture"));
-    assert_eq!(auto_capture, 0);
+    assert_eq!(sync_count, 0);
 
     let java_db_path = directory.path().join("java-schema.db");
     {
@@ -160,10 +150,10 @@ async fn upgrades_legacy_groups_table_idempotently_and_matches_java_schema() {
             .execute_batch(include_str!("../../java/src/main/resources/schema.sql"))
             .unwrap();
         connection
-            .execute(
-                "INSERT INTO groups (gid, name, auto_capture, created_at, updated_at)
-                 VALUES (202, 'Java 写入群', 1, 1000, 2000)",
-                [],
+            .execute_batch(
+                "INSERT INTO groups (gid, name, created_at, updated_at)
+                 VALUES (202, 'Java 写入群', 1000, 2000);
+                 INSERT INTO groups_sync (gid, created_at) VALUES (202, 2000);",
             )
             .unwrap();
     }

@@ -19,7 +19,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -39,7 +38,6 @@ import xyz.fz.weibo.client.DigestUtils;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
-import xyz.fz.weibo.domain.GroupAutoCaptureChangedEvent;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
@@ -97,7 +95,6 @@ public class ChatService {
     private final LongTextApi longTextApi;
     private final PostDetailApi postDetailApi;
     private final ImageProxyService imageProxyService;
-    private final ApplicationEventPublisher eventPublisher;
     private final ReentrantLock saveBySinceLock = new ReentrantLock();
 
     public ChatService(
@@ -112,8 +109,7 @@ public class ChatService {
             GroupPushApi pushApi,
             LongTextApi longTextApi,
             PostDetailApi postDetailApi,
-            ImageProxyService imageProxyService,
-            ApplicationEventPublisher eventPublisher) {
+            ImageProxyService imageProxyService) {
         this.groupListApi = groupListApi;
         this.groupMessagesApi = groupMessagesApi;
         this.groupMediaApi = groupMediaApi;
@@ -126,7 +122,6 @@ public class ChatService {
         this.longTextApi = longTextApi;
         this.postDetailApi = postDetailApi;
         this.imageProxyService = imageProxyService;
-        this.eventPublisher = eventPublisher;
     }
 
     public void openWebSocket() {
@@ -179,10 +174,12 @@ public class ChatService {
                     .countByGids(gids)
                     .forEach(item -> messageCounts.put(item.getGid(), item.getCnt()));
         }
+        Set<Long> autoCaptureGids = new HashSet<>(groupRepository.findAutoCaptureGids());
         return groups.stream()
                 .map(group ->
                         toGroupListView(
                                 group,
+                                autoCaptureGids.contains(group.getGid()),
                                 latestMessages.get(group.getMaxMid()),
                                 messageCounts.getOrDefault(group.getGid(), 0L)))
                 .toList();
@@ -190,11 +187,14 @@ public class ChatService {
 
     public GroupAutoCaptureState setGroupAutoCapture(long gid, boolean enabled) {
         validateGid(gid);
-        int updated = groupRepository.updateAutoCapture(gid, enabled ? 1 : 0);
-        if (updated == 0) {
+        if (!groupRepository.existsById(gid)) {
             throw new ResourceNotFoundException("本地群聊不存在。");
         }
-        eventPublisher.publishEvent(new GroupAutoCaptureChangedEvent(gid, enabled));
+        if (enabled) {
+            groupRepository.enableAutoCapture(gid, System.currentTimeMillis());
+        } else {
+            groupRepository.disableAutoCapture(gid);
+        }
         return new GroupAutoCaptureState(gid, enabled);
     }
 
@@ -761,7 +761,10 @@ public class ChatService {
     }
 
     private GroupListView toGroupListView(
-            GroupEntity entity, MessageRecord latestMessage, long messageCount) {
+            GroupEntity entity,
+            boolean autoCapture,
+            MessageRecord latestMessage,
+            long messageCount) {
         GroupRecord group = messageMapper.toGroupRecord(entity);
         String senderName = latestMessage == null ? "" : latestMessage.senderName();
         String message = latestMessage == null ? "" : latestMessage.text();
@@ -778,7 +781,7 @@ public class ChatService {
                 group.admins(),
                 group.summary(),
                 group.groupType(),
-                entity.isAutoCapture(),
+                autoCapture,
                 senderName == null ? "" : senderName,
                 message,
                 messageCount);

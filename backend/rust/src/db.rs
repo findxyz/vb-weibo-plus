@@ -28,7 +28,6 @@ impl Db {
             connection.pragma_update(None, "journal_mode", "WAL")?;
             let transaction = connection.transaction()?;
             transaction.execute_batch(SCHEMA)?;
-            Self::ensure_group_auto_capture_column(&transaction)?;
             transaction.commit()?;
             Ok::<_, rusqlite::Error>(connection)
         })
@@ -57,25 +56,6 @@ impl Db {
         let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         Ok(connection)
-    }
-
-    fn ensure_group_auto_capture_column(connection: &Connection) -> rusqlite::Result<()> {
-        let has_column = {
-            let mut statement = connection.prepare("PRAGMA table_info(groups)")?;
-            let columns = statement
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            columns
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("auto_capture"))
-        };
-        if !has_column {
-            connection.execute(
-                "ALTER TABLE groups ADD COLUMN auto_capture INT NOT NULL DEFAULT 0",
-                [],
-            )?;
-        }
-        Ok(())
     }
 }
 

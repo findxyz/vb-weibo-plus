@@ -8,9 +8,11 @@ const GROUP_COLUMNS: &str = "g.gid, g.name, g.avatar, g.member_count, g.max_memb
 
 pub(super) fn list_groups(connection: &mut Connection) -> rusqlite::Result<Vec<Value>> {
     let sql = format!(
-        "SELECT {GROUP_COLUMNS}, g.auto_capture, m.mid, m.sender_name, m.text, m.msg_type_name,
+        "SELECT {GROUP_COLUMNS}, (gs.gid IS NOT NULL), m.mid, m.sender_name, m.text, m.msg_type_name,
           (SELECT COUNT(*) FROM messages WHERE gid = g.gid)
-          FROM groups g LEFT JOIN messages m ON m.mid = g.max_mid
+          FROM groups g
+          LEFT JOIN groups_sync gs ON gs.gid = g.gid
+          LEFT JOIN messages m ON m.mid = g.max_mid
           ORDER BY g.updated_at DESC, g.gid DESC"
     );
     let mut statement = connection.prepare(&sql)?;
@@ -38,42 +40,46 @@ pub(super) fn set_auto_capture(
     connection: &mut Connection,
     gid: i64,
     enabled: bool,
-) -> rusqlite::Result<usize> {
-    connection.execute(
-        "UPDATE groups SET auto_capture = ?2 WHERE gid = ?1",
-        params![gid, i64::from(enabled)],
-    )
+) -> rusqlite::Result<bool> {
+    let exists = connection
+        .query_row("SELECT 1 FROM groups WHERE gid = ?1", [gid], |_| Ok(()))
+        .optional()?
+        .is_some();
+    if !exists {
+        return Ok(false);
+    }
+    if enabled {
+        let now = jiff::Timestamp::now().as_millisecond();
+        connection.execute(
+            "INSERT OR IGNORE INTO groups_sync (gid, created_at) VALUES (?1, ?2)",
+            params![gid, now],
+        )?;
+    } else {
+        connection.execute("DELETE FROM groups_sync WHERE gid = ?1", [gid])?;
+    }
+    Ok(true)
 }
 
 pub(super) fn enabled_auto_capture_gids(connection: &Connection) -> rusqlite::Result<Vec<i64>> {
     let mut statement = connection.prepare(
-        "SELECT gid FROM groups WHERE auto_capture != 0 ORDER BY updated_at DESC, gid DESC",
+        "SELECT g.gid FROM groups g
+         INNER JOIN groups_sync gs ON gs.gid = g.gid
+         ORDER BY g.updated_at DESC, g.gid DESC",
     )?;
     statement
         .query_map([], |row| row.get::<_, i64>(0))?
         .collect()
 }
 
-pub(super) fn has_enabled_auto_capture(connection: &Connection) -> rusqlite::Result<bool> {
+pub(super) fn is_auto_capture_enabled(connection: &Connection, gid: i64) -> rusqlite::Result<bool> {
     connection
         .query_row(
-            "SELECT 1 FROM groups WHERE auto_capture != 0 LIMIT 1",
-            [],
+            "SELECT 1 FROM groups_sync WHERE gid = ?1",
+            [gid],
             |_| Ok(()),
         )
         .optional()
         .map(|row| row.is_some())
-}
-
-pub(super) fn is_auto_capture_enabled(connection: &Connection, gid: i64) -> rusqlite::Result<bool> {
-    Ok(connection
-        .query_row(
-            "SELECT auto_capture FROM groups WHERE gid = ?1",
-            [gid],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-        .is_some_and(|value| value != 0))
 }
 
 pub(super) fn group_records(connection: &mut Connection) -> rusqlite::Result<Vec<Value>> {

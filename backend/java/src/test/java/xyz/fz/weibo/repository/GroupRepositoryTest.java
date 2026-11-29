@@ -74,14 +74,13 @@ class GroupRepositoryTest {
         assertThat(group.getMaxMid()).isEqualTo(20);
         assertThat(group.getCreatedAt()).isEqualTo(100);
         assertThat(group.getUpdatedAt()).isEqualTo(300);
-        assertThat(group.isAutoCapture()).isFalse();
     }
 
     @Test
-    void updates_auto_capture_and_preserves_it_across_metadata_upserts() {
+    void updates_groups_sync_and_preserves_it_across_metadata_upserts() {
         groupRepository.upsertMetadata(group(11, "开启群", 0, 0, 100, 100));
-        assertThat(groupRepository.updateAutoCapture(11, 1)).isEqualTo(1);
-        assertThat(groupRepository.updateAutoCapture(999, 1)).isZero();
+        assertThat(groupRepository.enableAutoCapture(11, 150)).isEqualTo(1);
+        assertThat(groupRepository.enableAutoCapture(11, 250)).isZero();
 
         groupRepository.upsertMetadata(group(11, "改名群", 0, 0, 200, 300));
         groupRepository.upsertMetadata(group(12, "新群", 0, 0, 200, 300));
@@ -89,10 +88,8 @@ class GroupRepositoryTest {
         entityManager.clear();
 
         GroupEntity existing = groupRepository.findById(11L).orElseThrow();
-        GroupEntity added = groupRepository.findById(12L).orElseThrow();
         assertThat(existing.getName()).isEqualTo("改名群");
-        assertThat(existing.isAutoCapture()).isTrue();
-        assertThat(added.isAutoCapture()).isFalse();
+        assertThat(groupRepository.findAutoCaptureGids()).containsExactly(11L);
     }
 
     @Test
@@ -100,14 +97,14 @@ class GroupRepositoryTest {
         groupRepository.upsertMetadata(group(21, "群 21", 0, 0, 100, 100));
         groupRepository.upsertMetadata(group(22, "群 22", 0, 0, 100, 300));
         groupRepository.upsertMetadata(group(23, "群 23", 0, 0, 100, 200));
-        groupRepository.updateAutoCapture(21, 1);
-        groupRepository.updateAutoCapture(22, 1);
+        groupRepository.enableAutoCapture(21, 100);
+        groupRepository.enableAutoCapture(22, 100);
         entityManager.flush();
         entityManager.clear();
 
         assertThat(groupRepository.findAutoCaptureGids()).containsExactly(22L, 21L);
 
-        groupRepository.updateAutoCapture(22, 0);
+        groupRepository.disableAutoCapture(22);
         entityManager.flush();
         entityManager.clear();
 

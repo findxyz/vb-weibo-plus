@@ -37,9 +37,9 @@
 
 ### 数据模型与老库升级
 
-- 在本地 SQLite 的 `groups` 表中新增 `auto_capture INT NOT NULL DEFAULT 0` 字段，与同表的 `min_mid`、`max_mid` 一样作为群的本地状态列持久化。
-- Java 与 Rust 两个后端在启动初始化数据库时，除了执行常规建表脚本外，均需通过 `PRAGMA table_info(groups)` 检查 `auto_capture` 列是否存在，缺失时幂等执行 `ALTER TABLE groups ADD COLUMN auto_capture INT NOT NULL DEFAULT 0`，保证现有历史数据库无痛升级。
-- 两端在刷新群列表元数据（新增或更新群名称、头像、成员数、管理员等）时，必须保留已有群的 `auto_capture` 值不被覆盖；新插入的群默认 `auto_capture = 0`。
+- 在本地 SQLite 中新增独立表 `groups_sync`（`gid BIGINT PRIMARY KEY`、`created_at BIGINT NOT NULL DEFAULT 0`），有记录表示该群开启 **Background Capture**，删除记录表示关闭；不改动原有 `groups` 表结构。
+- Java 与 Rust 两个后端均仅通过 `schema.sql` 的 `CREATE TABLE IF NOT EXISTS groups_sync` 自动建表，无需任何代码级表结构迁移逻辑，老版本数据库开箱即用。
+- 刷新群列表元数据仅操作 `groups` 表，与 `groups_sync` 完全解耦，天然保留已有开启状态；新群默认不在 `groups_sync` 中（即默认关闭）。
 
 ### 旧配置项清理与向后兼容
 
@@ -57,13 +57,9 @@
 
 ### 后台运行态动态协调
 
-- 两端后端启动时始终启动群级 **Background Capture** 调度循环，不再在启动时因名单为空而永久放弃初始化后台任务；每个定时周期动态查询当前已开启 `auto_capture = 1` 的群列表执行增量捕获。
-- WebSocket 推送连接生命周期随「是否存在至少一个已开启群」动态管理：
-  - 启动时若已有开启群，则建立连接；若全部关闭，则保持未连接状态；
-  - 推送事件到达时动态核对目标群当前是否仍为开启状态，仅对开启中的群触发增量补拉；
-  - 当通过接口将某个群从关闭切换为开启时，立刻唤醒后台捕获协调器：确保 WebSocket 建立连接，并立刻异步触发一次该群的增量捕获（不阻塞 HTTP 响应）；
-  - 当将某个群切换为关闭时，立即从待拉取队列或推送过滤中排除；若此时已没有任何开启群，立即关闭当前 WebSocket 连接。
-- 后台异步增量捕获或 WebSocket 建连因 **Credential** 失效、网络错误或限流而失败时，遵循既有 **Background Capture** 的容错日志策略，绝不阻塞或回滚已落库的开关状态。
+- 两端后端启动时始终运行群级 **Background Capture** 定时调度与 WebSocket 推送连接：只要 **Credential** 有效，WebSocket 就保持常驻连接，不随群开关动态建连或断连。
+- 定时增量捕获每个周期动态查询 `groups_sync` 中的开启群列表，并在逐群拉取前复核最新状态；推送事件到达时同样动态核对目标群是否在 `groups_sync` 中，仅对已开启的群触发增量补拉。
+- 切换接口 `POST /chat/groups/autoCapture` 仅负责持久化更新 `groups_sync` 并立即返回结果，不额外触发即时拉取或操作 WebSocket；开启后的消息同步由后续定时轮询或推送事件自然驱动，关闭后已落库的 **Captured Content** 完整保留。
 
 ### 前端界面与交互
 

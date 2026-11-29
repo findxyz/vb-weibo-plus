@@ -4,7 +4,6 @@ mod store;
 
 pub use capture::{SaveResult, save_incremental};
 pub(crate) use capture::{shared_weibo_cover, shared_weibo_video_source};
-pub(crate) use push::CaptureCoordinator;
 pub use push::start_background;
 
 use axum::{
@@ -81,15 +80,14 @@ async fn set_group_auto_capture(
 ) -> Result<Json<Value>, WeiboError> {
     let params: AutoCaptureParams = post_parameters(request).await?;
     validate_gid(params.gid)?;
-    let updated = state
+    let exists = state
         .db
         .run(move |connection| store::set_auto_capture(connection, params.gid, params.enabled))
         .await
         .map_err(database)?;
-    if updated == 0 {
+    if !exists {
         return Err(WeiboError::new(StatusCode::NOT_FOUND, "本地群聊不存在。"));
     }
-    state.chat_capture.notify_toggle(params.gid, params.enabled);
     Ok(Json(
         json!({"gid": params.gid, "autoCapture": params.enabled}),
     ))

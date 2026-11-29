@@ -14,8 +14,13 @@ public interface GroupRepository extends JpaRepository<GroupEntity, Long> {
     List<GroupEntity> findAllOrdered();
 
     @Query(
-            "select g.gid from GroupEntity g where g.autoCapture <> 0"
-                    + " order by g.updatedAt desc, g.gid desc")
+            value =
+                    """
+                    select g.gid from groups g
+                    inner join groups_sync gs on gs.gid = g.gid
+                    order by g.updated_at desc, g.gid desc
+                    """,
+            nativeQuery = true)
     List<Long> findAutoCaptureGids();
 
     default long findMaxMid(long gid) {
@@ -80,12 +85,17 @@ public interface GroupRepository extends JpaRepository<GroupEntity, Long> {
                 incoming.getUpdatedAt());
     }
 
-    @Modifying(clearAutomatically = true)
+    @Modifying
     @Transactional
     @Query(
-            value = "update groups set auto_capture = :autoCapture where gid = :gid",
+            value = "insert or ignore into groups_sync (gid, created_at) values (:gid, :createdAt)",
             nativeQuery = true)
-    int updateAutoCapture(@Param("gid") long gid, @Param("autoCapture") int autoCapture);
+    int enableAutoCapture(@Param("gid") long gid, @Param("createdAt") long createdAt);
+
+    @Modifying
+    @Transactional
+    @Query(value = "delete from groups_sync where gid = :gid", nativeQuery = true)
+    int disableAutoCapture(@Param("gid") long gid);
 
     @Transactional
     default void ensurePlaceholderExists(long gid, long capturedAt) {

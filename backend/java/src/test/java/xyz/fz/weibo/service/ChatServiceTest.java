@@ -34,7 +34,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -52,7 +51,6 @@ import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
-import xyz.fz.weibo.domain.GroupAutoCaptureChangedEvent;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
@@ -110,7 +108,6 @@ class ChatServiceTest {
     @Mock private LongTextApi longTextApi;
     @Mock private PostDetailApi postDetailApi;
     @Mock private ImageProxyService imageProxyService;
-    @Mock private ApplicationEventPublisher eventPublisher;
 
     private ChatService chatService;
 
@@ -129,8 +126,7 @@ class ChatServiceTest {
                         pushApi,
                         longTextApi,
                         postDetailApi,
-                        imageProxyService,
-                        eventPublisher);
+                        imageProxyService);
     }
 
     @Test
@@ -201,20 +197,20 @@ class ChatServiceTest {
 
     @Test
     void sets_group_auto_capture_and_rejects_invalid_or_missing_groups() {
-        when(groupRepository.updateAutoCapture(1, 1)).thenReturn(1);
-        when(groupRepository.updateAutoCapture(2, 0)).thenReturn(0);
+        when(groupRepository.existsById(1L)).thenReturn(true);
+        when(groupRepository.existsById(2L)).thenReturn(false);
 
         assertThat(chatService.setGroupAutoCapture(1, true))
                 .isEqualTo(new GroupAutoCaptureState(1, true));
+        assertThat(chatService.setGroupAutoCapture(1, false))
+                .isEqualTo(new GroupAutoCaptureState(1, false));
         assertThatThrownBy(() -> chatService.setGroupAutoCapture(2, false))
                 .isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> chatService.setGroupAutoCapture(0, true))
                 .isInstanceOf(InvalidRequestException.class);
 
-        verify(groupRepository).updateAutoCapture(1, 1);
-        verify(groupRepository).updateAutoCapture(2, 0);
-        verify(eventPublisher).publishEvent(new GroupAutoCaptureChangedEvent(1, true));
-        verifyNoMoreInteractions(eventPublisher);
+        verify(groupRepository).enableAutoCapture(eq(1L), anyLong());
+        verify(groupRepository).disableAutoCapture(1L);
         verifyNoInteractions(groupListApi, groupMessagesApi, groupMediaApi);
     }
 

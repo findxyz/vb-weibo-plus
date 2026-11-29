@@ -27,7 +27,6 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub(crate) ai_http: reqwest::Client,
     pub(crate) post_history: Arc<Mutex<Option<post::HistoryStatus>>>,
-    pub(crate) chat_capture: Arc<chat::CaptureCoordinator>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -62,7 +61,6 @@ impl AppState {
             http,
             ai_http,
             post_history: Arc::default(),
-            chat_capture: Arc::default(),
         })
     }
 }

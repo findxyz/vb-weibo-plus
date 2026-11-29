@@ -1,7 +1,6 @@
 package xyz.fz.weibo.task;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -37,10 +36,10 @@ class LegacyAutoSyncConfigStartupTest {
     void starts_cleanly_warns_and_ignores_legacy_auto_sync_gids_property(CapturedOutput output) {
         syncTask.run();
         syncTask.syncGroupMessages();
-        syncTask.reconcileWebSocket();
+        syncTask.openWebSocket();
 
         assertThat(output.getOut()).contains("weibo.chat.auto-sync-gids").contains("弃用");
         verifyNoInteractions(groupMessagesApi);
-        verify(groupPushApi, never()).open();
+        verify(groupPushApi).open();
     }
 }

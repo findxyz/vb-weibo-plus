@@ -44,9 +44,13 @@ CREATE TABLE IF NOT EXISTS groups (
     group_type    INT DEFAULT 0,
     min_mid       BIGINT DEFAULT 0,
     max_mid       BIGINT DEFAULT 0,
-    auto_capture  INT NOT NULL DEFAULT 0,
     created_at    BIGINT DEFAULT 0,
     updated_at    BIGINT DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS groups_sync (
+    gid           BIGINT PRIMARY KEY,
+    created_at    BIGINT NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS messages (

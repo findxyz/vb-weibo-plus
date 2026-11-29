@@ -303,7 +303,7 @@ async fn group_auto_capture_toggle_persists_validates_and_survives_group_sync() 
         .db
         .run(|db| {
             db.query_row(
-                "SELECT auto_capture FROM groups WHERE gid = 101",
+                "SELECT COUNT(*) FROM groups_sync WHERE gid = 101",
                 [],
                 |row| row.get(0),
             )
@@ -368,7 +368,6 @@ async fn historical_sticker_uses_the_same_origin_image_proxy() {
 
 struct MockWeiboUpstream {
     origin: String,
-    profile_requests: Arc<AtomicUsize>,
     message_requests: Arc<Mutex<Vec<i64>>>,
     message_notify: Arc<Notify>,
     ws_connects: Arc<AtomicUsize>,
@@ -391,7 +390,6 @@ impl Drop for MockWeiboUpstream {
 impl MockWeiboUpstream {
     #[allow(clippy::result_large_err)]
     async fn start(uid: i64, expected_cookie: Option<&'static str>) -> Self {
-        let profile_requests = Arc::new(AtomicUsize::new(0));
         let message_requests = Arc::new(Mutex::new(Vec::new()));
         let message_notify = Arc::new(Notify::new());
         let ws_connects = Arc::new(AtomicUsize::new(0));
@@ -417,15 +415,8 @@ impl MockWeiboUpstream {
             )
             .route(
                 "/webim/query_primary_info.json",
-                get({
-                    let profile_requests = profile_requests.clone();
-                    move || {
-                        let profile_requests = profile_requests.clone();
-                        async move {
-                            profile_requests.fetch_add(1, Ordering::SeqCst);
-                            Json(json!({"websocket_gray": true, "profile": {"id": uid}}))
-                        }
-                    }
+                get(move || async move {
+                    Json(json!({"websocket_gray": true, "profile": {"id": uid}}))
                 }),
             )
             .route(
@@ -547,7 +538,6 @@ impl MockWeiboUpstream {
 
         Self {
             origin: format!("http://{front_addr}"),
-            profile_requests,
             message_requests,
             message_notify,
             ws_connects,
@@ -610,13 +600,6 @@ impl MockWeiboUpstream {
     async fn wait_for_ws_connects(&self, expected: usize) {
         self.wait_until(&self.ws_notify, || {
             self.ws_connects.load(Ordering::SeqCst) >= expected
-        })
-        .await;
-    }
-
-    async fn wait_for_ws_disconnects(&self, expected: usize) {
-        self.wait_until(&self.ws_notify, || {
-            self.ws_disconnects.load(Ordering::SeqCst) >= expected
         })
         .await;
     }
@@ -713,7 +696,7 @@ async fn toggle_auto_capture(router: &Router, gid: i64, enabled: bool) -> Value 
 }
 
 #[tokio::test]
-async fn dynamic_background_capture_connects_filters_and_disconnects_on_toggle() {
+async fn dynamic_background_capture_keeps_socket_open_and_filters_by_groups_sync() {
     let upstream = MockWeiboUpstream::start(123, Some("SUB=dynamic-test")).await;
     let directory = tempfile::tempdir().unwrap();
     let state = AppState::new(Config {
@@ -743,17 +726,27 @@ async fn dynamic_background_capture_connects_filters_and_disconnects_on_toggle()
     })
     .await
     .unwrap();
-    sleep(Duration::from_millis(2300)).await;
+    upstream.wait_for_ws_connects(1).await;
     assert!(upstream.message_requests.lock().unwrap().is_empty());
-    assert_eq!(upstream.profile_requests.load(Ordering::SeqCst), 0);
-    assert_eq!(upstream.ws_connects.load(Ordering::SeqCst), 0);
+
+    upstream.push_groupchat(123, 101);
+    upstream.push_groupchat(123, 202);
+    sleep(Duration::from_millis(200)).await;
+    assert!(upstream.message_requests.lock().unwrap().is_empty());
 
     assert_eq!(
         toggle_auto_capture(&router, 101, true).await,
         json!({"gid": 101, "autoCapture": true})
     );
+    sleep(Duration::from_millis(150)).await;
+    assert_eq!(upstream.request_count_for(101), 0);
+
+    upstream.push_groupchat(123, 202);
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(upstream.request_count_for(202), 0);
+
+    upstream.push_groupchat(123, 101);
     upstream.wait_for_request_count(101, 1).await;
-    upstream.wait_for_ws_connects(1).await;
     timeout(Duration::from_secs(3), async {
         loop {
             let page = response(&router, "/chat/messages/cursor?gid=101&size=10").await;
@@ -770,24 +763,6 @@ async fn dynamic_background_capture_connects_filters_and_disconnects_on_toggle()
     .await
     .unwrap();
 
-    upstream.push_groupchat(123, 202);
-    sleep(Duration::from_millis(200)).await;
-    assert_eq!(upstream.request_count_for(202), 0);
-
-    upstream.push_groupchat(123, 101);
-    upstream.wait_for_request_count(101, 2).await;
-
-    assert_eq!(
-        toggle_auto_capture(&router, 202, true).await,
-        json!({"gid": 202, "autoCapture": true})
-    );
-    upstream.wait_for_request_count(202, 1).await;
-    assert_eq!(upstream.ws_connects.load(Ordering::SeqCst), 1);
-    assert_eq!(upstream.ws_disconnects.load(Ordering::SeqCst), 0);
-
-    upstream.push_groupchat(123, 202);
-    upstream.wait_for_request_count(202, 2).await;
-
     assert_eq!(
         toggle_auto_capture(&router, 101, false).await,
         json!({"gid": 101, "autoCapture": false})
@@ -796,26 +771,10 @@ async fn dynamic_background_capture_connects_filters_and_disconnects_on_toggle()
     assert_eq!(upstream.ws_disconnects.load(Ordering::SeqCst), 0);
     upstream.push_groupchat(123, 101);
     sleep(Duration::from_millis(200)).await;
-    assert_eq!(upstream.request_count_for(101), 2);
-
-    assert_eq!(
-        toggle_auto_capture(&router, 202, false).await,
-        json!({"gid": 202, "autoCapture": false})
-    );
-    upstream.wait_for_ws_disconnects(1).await;
-    sleep(Duration::from_millis(200)).await;
-    assert_eq!(upstream.ws_connects.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream.request_count_for(101), 1);
 
     let captured_101 = response(&router, "/chat/messages/cursor?gid=101&size=10").await;
-    let captured_202 = response(&router, "/chat/messages/cursor?gid=202&size=10").await;
-    assert_eq!(captured_101["items"].as_array().unwrap().len(), 2);
-    assert_eq!(captured_202["items"].as_array().unwrap().len(), 2);
-
-    assert_eq!(
-        toggle_auto_capture(&router, 101, true).await,
-        json!({"gid": 101, "autoCapture": true})
-    );
-    upstream.wait_for_ws_connects(2).await;
+    assert_eq!(captured_101["items"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
