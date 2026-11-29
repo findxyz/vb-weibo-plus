@@ -3940,10 +3940,9 @@ test('chat_auto_capture_renders_header_switch_sidebar_count_and_badges', async (
 
   const firstRow = page.locator('.group-row').nth(0);
   const secondRow = page.locator('.group-row').nth(1);
-  await expect(firstRow.locator('.group-auto-capture-dot')).toHaveCount(0);
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveCount(0);
+  await expect(secondRow.locator('.group-auto-capture-badge')).toHaveText('同步中');
   await expect(secondRow.locator('.group-auto-capture-dot')).toHaveCount(1);
-  await expect(secondRow.locator('.group-auto-capture-dot')).toHaveAttribute('title', '自动同步中');
-  await expect(secondRow).not.toContainText('自动同步');
 
   const toggle = page.locator('.group-header').getByRole('switch', { name: '自动同步' });
   await expect(toggle).toBeVisible();
@@ -3962,7 +3961,7 @@ test('chat_auto_capture_shows_zero_enabled_count_when_groups_exist', async ({ pa
   await openChat(page);
 
   await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 0 个自动同步');
-  await expect(page.locator('.group-auto-capture-dot')).toHaveCount(0);
+  await expect(page.locator('.group-auto-capture-badge')).toHaveCount(0);
 });
 
 test('chat_auto_capture_toggles_on_and_off_and_disables_while_in_flight', async ({ page }) => {
@@ -3997,14 +3996,14 @@ test('chat_auto_capture_toggles_on_and_off_and_disables_while_in_flight', async 
   await expect(toggle).toBeEnabled();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 2 个自动同步');
-  await expect(firstRow.locator('.group-auto-capture-dot')).toHaveCount(1);
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveText('同步中');
 
   holdPredicate = null;
   releaseHeld();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 1 个自动同步');
-  await expect(firstRow.locator('.group-auto-capture-dot')).toHaveCount(0);
+  await expect(firstRow.locator('.group-auto-capture-badge')).toHaveCount(0);
   expect(autoCaptureBodies).toEqual(['gid=1&enabled=true', 'gid=1&enabled=false']);
 });
 
@@ -4027,7 +4026,9 @@ test('chat_auto_capture_keeps_state_on_failure_and_clears_error_on_retry_or_swit
   await expect(toggle).toBeEnabled();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('.groups-heading span')).toHaveText('2 个群聊 · 1 个自动同步');
-  await expect(page.locator('.group-row').nth(0).locator('.group-auto-capture-dot')).toHaveCount(0);
+  await expect(page.locator('.group-row').nth(0).locator('.group-auto-capture-badge')).toHaveCount(
+    0,
+  );
   await expect(error).toBeVisible();
   await expect(error).toContainText('自动同步设置失败');
 

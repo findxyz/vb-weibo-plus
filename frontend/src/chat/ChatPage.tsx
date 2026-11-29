@@ -362,8 +362,10 @@ export default function ChatPage() {
                     void toggleAutoCapture(selectedGroup.gid, !selectedGroup.autoCapture);
                   }}
                 >
-                  <span className="auto-capture-indicator" aria-hidden="true" />
                   <span className="auto-capture-label">自动同步</span>
+                  <span className="auto-capture-track" aria-hidden="true">
+                    <span className="auto-capture-thumb" />
+                  </span>
                 </button>
                 {autoCaptureError?.gid === selectedGroup.gid && (
                   <p className="auto-capture-error" role="alert">
