@@ -488,7 +488,8 @@ h1 {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .group-name,
@@ -504,28 +505,14 @@ h1 {
   font-weight: 700;
 }
 
-.group-auto-capture-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
 .group-auto-capture-dot {
-  width: 6px;
-  height: 6px;
+  flex: none;
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--toggle-to);
   border-radius: 50%;
   background: var(--success-hint);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
 }
 
 .group-preview {

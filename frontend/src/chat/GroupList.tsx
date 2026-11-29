@@ -82,10 +82,11 @@ export default function GroupList({
                 <span className="group-name-line">
                   <span className="group-name">{groupName(group)}</span>
                   {group.autoCapture && (
-                    <span className="group-auto-capture-badge">
-                      <span className="group-auto-capture-dot" aria-hidden="true" />
-                      自动同步
-                    </span>
+                    <span
+                      className="group-auto-capture-dot"
+                      title="自动同步中"
+                      aria-label="自动同步中"
+                    />
                   )}
                 </span>
                 <span className="group-preview">{preview}</span>
