@@ -187,3 +187,41 @@ async fn upgrades_legacy_groups_table_idempotently_and_matches_java_schema() {
     assert_eq!(groups[0]["gid"], 202);
     assert_eq!(groups[0]["autoCapture"], true);
 }
+
+#[tokio::test]
+async fn boots_cleanly_with_legacy_auto_sync_gids_property_file() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("weibo-plus.properties"),
+        "server.port=18083\nweibo.database-path=legacy-config.db\nweibo.cookie-file=.legacy-cookie.txt\nweibo.chat.auto-sync-gids=4761715839862414,5046020575330655\n",
+    )
+    .unwrap();
+    let mut config = Config::default();
+    config.load_file(directory.path()).unwrap();
+    assert_eq!(config.bind.port(), 18083);
+
+    let state = AppState::new(config).await.unwrap();
+    state
+        .db
+        .run(|connection| {
+            connection.execute(
+                "INSERT INTO groups (gid, name, created_at, updated_at)
+                 VALUES (4761715839862414, '历史群', 1000, 2000)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let router = app(state);
+    let response = router
+        .oneshot(Request::get("/chat/groups").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 32 * 1024)
+        .await
+        .unwrap();
+    let groups: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(groups[0]["gid"], 4761715839862414i64);
+    assert_eq!(groups[0]["autoCapture"], false);
+}

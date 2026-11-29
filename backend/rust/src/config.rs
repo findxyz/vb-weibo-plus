@@ -15,7 +15,6 @@ const ENV_OPTIONS: &[(&str, &str)] = &[
     ("WEIBO_COOKIE_FILE", "weibo.cookie-file"),
     ("WEIBO_FRONTEND_DIR", "weibo.frontend-dir"),
     ("WEIBO_QR_TIMEOUT", "weibo.qr-timeout-seconds"),
-    ("WEIBO_AUTO_SYNC_GIDS", "weibo.chat.auto-sync-gids"),
     (
         "WEIBO_SYNC_GROUP_FIXED_DELAY",
         "weibo.chat.sync-group-fixed-delay",
@@ -41,7 +40,6 @@ pub struct Config {
     pub frontend_dir: PathBuf,
     pub open_browser: bool,
     pub ffmpeg_path: PathBuf,
-    pub auto_sync_gids: Vec<i64>,
     pub sync_group_fixed_delay: Duration,
     pub qr_timeout: Duration,
     pub ai_base_url: String,
@@ -67,7 +65,6 @@ impl Default for Config {
             },
             open_browser: cfg!(all(feature = "embed-frontend", windows)),
             ffmpeg_path: "ffmpeg".into(),
-            auto_sync_gids: vec![4761715839862414, 5046020575330655],
             sync_group_fixed_delay: Duration::from_secs(60),
             qr_timeout: Duration::from_secs(300),
             ai_base_url: String::new(),
@@ -106,6 +103,11 @@ impl Config {
             }
             config.load_file(directory)?;
         }
+        if env::var_os("WEIBO_AUTO_SYNC_GIDS").is_some() {
+            eprintln!(
+                "环境变量 WEIBO_AUTO_SYNC_GIDS 已弃用并被忽略，请在群聊界面切换群的自动同步开关。"
+            );
+        }
         for (variable, key) in ENV_OPTIONS {
             if let Ok(value) = env::var(variable) {
                 config.apply(key, &value)?;
@@ -123,7 +125,7 @@ impl Config {
         Ok(config)
     }
 
-    fn load_file(&mut self, directory: &Path) -> Result<(), String> {
+    pub fn load_file(&mut self, directory: &Path) -> Result<(), String> {
         let path = directory.join(CONFIG_FILE);
         let content = match fs::read_to_string(&path) {
             Ok(content) => content,
@@ -168,15 +170,9 @@ impl Config {
                 self.qr_timeout = Duration::from_secs(value.parse().map_err(|_| invalid())?)
             }
             "weibo.chat.auto-sync-gids" => {
-                self.auto_sync_gids = value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|part| !part.is_empty())
-                    .map(str::parse)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| invalid())?;
-                self.auto_sync_gids.sort_unstable();
-                self.auto_sync_gids.dedup();
+                eprintln!(
+                    "配置项 weibo.chat.auto-sync-gids 已弃用并被忽略，请在群聊界面切换群的自动同步开关。"
+                );
             }
             "weibo.chat.sync-group-fixed-delay" => {
                 self.sync_group_fixed_delay = parse_duration(value).ok_or_else(invalid)?;
@@ -253,5 +249,18 @@ mod tests {
         .unwrap();
         let error = Config::default().load_file(directory.path()).unwrap_err();
         assert!(error.ends_with("weibo-plus.properties 第 2 行：配置值格式错误：server.port。"));
+    }
+
+    #[test]
+    fn ignores_deprecated_auto_sync_gids_without_error() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join(CONFIG_FILE),
+            "server.port=18082\nweibo.chat.auto-sync-gids=4761715839862414,legacy-value\n",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.load_file(directory.path()).unwrap();
+        assert_eq!(config.bind.port(), 18082);
     }
 }

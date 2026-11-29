@@ -20,7 +20,6 @@ async fn fixture(upstream: Router) -> (TempDir, Router) {
         database_path: directory.path().join("weibo.db"),
         cookie_file: directory.path().join(".weibo_cookie.txt"),
         frontend_dir: directory.path().join("frontend"),
-        auto_sync_gids: Vec::new(),
         ai_base_url: format!("http://{address}/"),
         ai_api_key: "test-analysis-key".into(),
         ai_model: "test-analysis-model".into(),

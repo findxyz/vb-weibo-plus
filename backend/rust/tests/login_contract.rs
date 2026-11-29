@@ -54,7 +54,6 @@ async fn test_state(root: &TempDir, weibo_origin: String) -> AppState {
         database_path: root.path().join("test-weibo.db"),
         cookie_file: root.path().join("test-weibo-cookie.txt"),
         weibo_origin: Some(weibo_origin),
-        auto_sync_gids: Vec::new(),
         ..Config::default()
     })
     .await

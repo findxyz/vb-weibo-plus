@@ -1,15 +1,11 @@
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::Mutex, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
-    sync::Notify,
+    sync::{Notify, watch},
     time::{Instant, sleep, sleep_until, timeout, timeout_at},
 };
 use tokio_tungstenite::{
@@ -22,7 +18,7 @@ use crate::{
     weibo::{self, HeaderProfile, Retry, SOURCE, USER_AGENT, WeiboError},
 };
 
-use super::capture::save_incremental;
+use super::{capture::save_incremental, store};
 
 const PROFILE_URL: &str = "https://api.weibo.com/webim/query_primary_info.json";
 const SOCKET_URL: &str = "wss://web.im.weibo.com/im";
@@ -33,27 +29,36 @@ const STALE_AFTER: Duration = Duration::from_secs(200);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-pub fn start_background(state: AppState) {
-    let startup = state.clone();
-    tokio::spawn(async move {
-        report("启动时同步群列表", weibo::sync_groups(&startup).await);
-    });
-    if state.config.auto_sync_gids.is_empty() {
-        return;
-    }
-    let captures = Arc::new(CaptureQueue::default());
-    tokio::spawn(capture_groups(state.clone(), captures.clone()));
-    tokio::spawn(maintain_socket(state, captures));
-}
-
-#[derive(Default)]
-struct CaptureQueue {
+pub(crate) struct CaptureCoordinator {
     pending: Mutex<BTreeSet<i64>>,
     available: Notify,
+    changes: watch::Sender<u64>,
 }
 
-impl CaptureQueue {
-    fn add(&self, gid: i64) {
+impl Default for CaptureCoordinator {
+    fn default() -> Self {
+        let (changes, _) = watch::channel(0);
+        Self {
+            pending: Mutex::default(),
+            available: Notify::new(),
+            changes,
+        }
+    }
+}
+
+impl CaptureCoordinator {
+    pub(crate) fn notify_toggle(&self, gid: i64, enabled: bool) {
+        if enabled {
+            self.enqueue(gid);
+        } else {
+            self.remove(gid);
+        }
+        self.changes.send_modify(|version| {
+            *version = version.wrapping_add(1);
+        });
+    }
+
+    fn enqueue(&self, gid: i64) {
         if self.pending.lock().unwrap().insert(gid) {
             self.available.notify_one();
         }
@@ -71,59 +76,145 @@ impl CaptureQueue {
             self.available.notified().await;
         }
     }
+
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
 }
 
-async fn capture_groups(state: AppState, captures: Arc<CaptureQueue>) {
+pub fn start_background(state: AppState) {
+    let startup = state.clone();
+    tokio::spawn(async move {
+        report("启动时同步群列表", weibo::sync_groups(&startup).await);
+    });
+    tokio::spawn(capture_groups(state.clone()));
+    tokio::spawn(maintain_socket(state));
+}
+
+async fn capture_groups(state: AppState) {
     let mut scheduled_at = Instant::now() + INITIAL_DELAY;
     loop {
         tokio::select! {
             biased;
             _ = sleep_until(scheduled_at) => {
-                report("群消息增量同步", scheduled_capture(&state, &captures).await);
+                report("群消息增量同步", scheduled_capture(&state).await);
                 scheduled_at = Instant::now() + state.config.sync_group_fixed_delay;
             }
-            gid = captures.next() => {
-                let label = format!("群消息推送后补拉：gid = {gid}");
-                report(&label, save_incremental(&state, gid).await);
+            gid = state.chat_capture.next() => {
+                match is_group_enabled(&state, gid).await {
+                    Ok(true) => {
+                        let label = format!("群消息增量捕获：gid = {gid}");
+                        report(&label, save_incremental(&state, gid).await);
+                    }
+                    Ok(false) => {}
+                    Err(error) => report_error("检查群自动捕获状态", error),
+                }
             }
         }
     }
 }
 
-async fn scheduled_capture(state: &AppState, captures: &CaptureQueue) -> Result<(), WeiboError> {
-    let groups = state
-        .db
-        .run(|connection| {
-            connection
-                .prepare("SELECT gid FROM groups ORDER BY updated_at DESC, gid DESC")?
-                .query_map([], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .await
-        .map_err(|error| WeiboError::internal(format!("读取自动同步群列表失败：{error}")))?;
+async fn scheduled_capture(state: &AppState) -> Result<(), WeiboError> {
+    let groups = enabled_gids(state).await?;
     for gid in groups {
-        if state.config.auto_sync_gids.contains(&gid) {
-            captures.remove(gid);
-            save_incremental(state, gid).await?;
+        if !is_group_enabled(state, gid).await? {
+            continue;
         }
+        state.chat_capture.remove(gid);
+        save_incremental(state, gid).await?;
     }
     Ok(())
 }
 
-async fn maintain_socket(state: AppState, captures: Arc<CaptureQueue>) {
-    sleep(INITIAL_DELAY).await;
+async fn enabled_gids(state: &AppState) -> Result<Vec<i64>, WeiboError> {
+    state
+        .db
+        .run(|connection| store::enabled_auto_capture_gids(connection))
+        .await
+        .map_err(|error| WeiboError::internal(format!("读取自动同步群列表失败：{error}")))
+}
+
+async fn has_enabled_groups(state: &AppState) -> Result<bool, WeiboError> {
+    state
+        .db
+        .run(|connection| store::has_enabled_auto_capture(connection))
+        .await
+        .map_err(|error| WeiboError::internal(format!("检查自动同步群状态失败：{error}")))
+}
+
+async fn is_group_enabled(state: &AppState, gid: i64) -> Result<bool, WeiboError> {
+    state
+        .db
+        .run(move |connection| store::is_auto_capture_enabled(connection, gid))
+        .await
+        .map_err(|error| WeiboError::internal(format!("检查群自动捕获状态失败：{error}")))
+}
+
+async fn maintain_socket(state: AppState) {
+    let mut changes = state.chat_capture.subscribe();
+    let _ = changes.borrow_and_update();
+    tokio::select! {
+        _ = sleep(INITIAL_DELAY) => {}
+        result = changes.changed() => {
+            if result.is_err() {
+                return;
+            }
+        }
+    }
     let mut sequence = 0;
     loop {
+        let _ = changes.borrow_and_update();
+        let enabled = match has_enabled_groups(&state).await {
+            Ok(enabled) => enabled,
+            Err(error) => {
+                report_error("检查自动同步群状态", error);
+                tokio::select! {
+                    _ = sleep(RECONNECT_DELAY) => {}
+                    result = changes.changed() => {
+                        if result.is_err() {
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        if !enabled {
+            if changes.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
         let credential = current_credential(&state);
-        if let Some(credential) = credential.as_deref() {
-            report(
-                "微博 WebSocket",
-                connect_and_receive(&state, &captures, credential, &mut sequence).await,
-            );
+        let Some(credential) = credential.as_deref() else {
+            tokio::select! {
+                _ = credential_changed(&state, None) => {}
+                result = changes.changed() => {
+                    if result.is_err() {
+                        return;
+                    }
+                }
+            }
+            continue;
+        };
+        report(
+            "微博 WebSocket",
+            connect_and_receive(&state, credential, &mut sequence, &mut changes).await,
+        );
+        if !has_enabled_groups(&state).await.unwrap_or(true) {
+            continue;
+        }
+        if current_credential(&state).as_deref() != Some(credential) {
+            continue;
         }
         tokio::select! {
-            _ = sleep(RECONNECT_DELAY) => {},
-            _ = credential_changed(&state, credential.as_deref()) => {},
+            _ = sleep(RECONNECT_DELAY) => {}
+            _ = credential_changed(&state, Some(credential)) => {}
+            result = changes.changed() => {
+                if result.is_err() {
+                    return;
+                }
+            }
         }
     }
 }
@@ -143,9 +234,9 @@ async fn credential_changed(state: &AppState, previous: Option<&str>) {
 
 async fn connect_and_receive(
     state: &AppState,
-    captures: &CaptureQueue,
     credential: &str,
     sequence: &mut u64,
+    changes: &mut watch::Receiver<u64>,
 ) -> Result<(), WeiboError> {
     let Some(uid) = push_uid(state).await? else {
         return Ok(());
@@ -153,8 +244,11 @@ async fn connect_and_receive(
     if current_credential(state).as_deref() != Some(credential) {
         return Ok(());
     }
+    if !has_enabled_groups(state).await? {
+        return Ok(());
+    }
     let mut socket = open_socket(socket_url(state)?, credential).await?;
-    let result = receive(state, &mut socket, captures, uid, credential, sequence).await;
+    let result = receive(state, &mut socket, uid, credential, sequence, changes).await;
     let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
     result
 }
@@ -218,11 +312,14 @@ async fn open_socket(url: Url, credential: &str) -> Result<Socket, WeiboError> {
 async fn receive(
     state: &AppState,
     socket: &mut Socket,
-    captures: &CaptureQueue,
     uid: i64,
     credential: &str,
     sequence: &mut u64,
+    changes: &mut watch::Receiver<u64>,
 ) -> Result<(), WeiboError> {
+    if !has_enabled_groups(state).await? {
+        return Ok(());
+    }
     send(
         socket,
         sequence,
@@ -240,7 +337,21 @@ async fn receive(
     tokio::pin!(changed);
     loop {
         let incoming = tokio::select! {
+            biased;
             _ = &mut changed => return Ok(()),
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+                match has_enabled_groups(state).await {
+                    Ok(false) => return Ok(()),
+                    Ok(true) => continue,
+                    Err(error) => {
+                        report_error("检查自动同步群状态", error);
+                        continue;
+                    }
+                }
+            }
             result = timeout_at(stale_at, socket.next()) => result,
         }
         .map_err(|_| WeiboError::upstream("微博 WebSocket 连接已超时。"))?;
@@ -296,17 +407,24 @@ async fn receive(
                     if channel == subscription
                         && frame["data"]["type"].as_str() == Some("groupchat") =>
                 {
-                    if let Some(gid) = positive_id(&frame["data"]["info"]["gid"])
-                        .filter(|gid| state.config.auto_sync_gids.contains(gid))
-                    {
+                    if let Some(gid) = positive_id(&frame["data"]["info"]["gid"]) {
                         groups.insert(gid);
                     }
                 }
                 _ => {}
             }
         }
-        for gid in groups {
-            captures.add(gid)
+        if !groups.is_empty() {
+            match enabled_gids(state).await {
+                Ok(enabled) => {
+                    for gid in groups {
+                        if enabled.contains(&gid) {
+                            state.chat_capture.enqueue(gid);
+                        }
+                    }
+                }
+                Err(error) => report_error("读取自动同步群列表", error),
+            }
         }
     }
 }
@@ -346,13 +464,18 @@ fn bayeux_error(stage: &str) -> WeiboError {
 
 fn report<T>(label: &str, result: Result<T, WeiboError>) {
     if let Err(error) = result {
-        eprintln!("{label}失败：{error}");
+        report_error(label, error);
     }
+}
+
+fn report_error(label: &str, error: WeiboError) {
+    eprintln!("{label}失败：{error}");
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     use axum::{Json, Router, extract::Query, routing::get};
     use tokio::net::TcpListener;
@@ -365,7 +488,7 @@ mod tests {
     use crate::Config;
 
     #[tokio::test]
-    async fn startup_sync_then_scheduled_capture_only_visits_configured_known_groups() {
+    async fn startup_sync_then_scheduled_capture_only_visits_enabled_groups() {
         let messages = Arc::new(Mutex::new(Vec::new()));
         let upstream = Router::new()
             .route(
@@ -401,12 +524,22 @@ mod tests {
         let state = AppState::new(Config {
             database_path: root.path().join("test-weibo.db"),
             cookie_file: root.path().join("test-weibo-cookie.txt"),
-            auto_sync_gids: vec![101, 303],
             weibo_origin: Some(format!("http://{address}")),
             ..Config::default()
         })
         .await
         .unwrap();
+        state
+            .db
+            .run(|connection| {
+                connection.execute(
+                    "INSERT INTO groups (gid, name, auto_capture, created_at, updated_at)
+                     VALUES (101, '测试群甲', 1, 100, 200)",
+                    [],
+                )
+            })
+            .await
+            .unwrap();
         state
             .credential
             .set(Some("SUB=offline-test".into()))
@@ -427,16 +560,25 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::result_large_err)]
-    async fn subscribes_and_coalesces_pushes_for_selected_groups() {
+    async fn subscribes_and_coalesces_pushes_for_enabled_groups() {
         let root = tempfile::tempdir().unwrap();
         let state = AppState::new(Config {
             database_path: root.path().join("test-weibo.db"),
             cookie_file: root.path().join("test-weibo-cookie.txt"),
-            auto_sync_gids: vec![101],
             ..Config::default()
         })
         .await
         .unwrap();
+        state
+            .db
+            .run(|connection| {
+                connection.execute_batch(
+                    "INSERT INTO groups (gid, name, auto_capture, created_at, updated_at)
+                     VALUES (101, '测试群甲', 1, 100, 200), (202, '测试群乙', 0, 100, 200);",
+                )
+            })
+            .await
+            .unwrap();
         let cookie = "SUB=offline-test";
         state.credential.set(Some(cookie.to_owned())).unwrap();
         assert_eq!(socket_url(&state).unwrap().as_str(), SOCKET_URL);
@@ -500,19 +642,19 @@ mod tests {
             );
             while socket.next().await.is_some_and(|message| message.is_ok()) {}
         });
-        let captures = Arc::new(CaptureQueue::default());
         let active_state = state.clone();
-        let active_captures = captures.clone();
         let active_socket = tokio::spawn(async move {
             let url = Url::parse(&format!("ws://{address}/im")).unwrap();
             let mut socket = open_socket(url, cookie).await.unwrap();
+            let mut changes = active_state.chat_capture.subscribe();
+            let _ = changes.borrow_and_update();
             let result = receive(
                 &active_state,
                 &mut socket,
-                &active_captures,
                 123,
                 cookie,
                 &mut 0,
+                &mut changes,
             )
             .await;
             let _ = socket.close(None).await;
@@ -520,13 +662,13 @@ mod tests {
         });
 
         assert_eq!(
-            timeout(Duration::from_secs(3), captures.next())
+            timeout(Duration::from_secs(3), state.chat_capture.next())
                 .await
                 .unwrap(),
             101
         );
         assert!(
-            timeout(Duration::from_millis(100), captures.next())
+            timeout(Duration::from_millis(100), state.chat_capture.next())
                 .await
                 .is_err()
         );

@@ -45,6 +45,37 @@ pub(super) fn set_auto_capture(
     )
 }
 
+pub(super) fn enabled_auto_capture_gids(connection: &Connection) -> rusqlite::Result<Vec<i64>> {
+    let mut statement = connection.prepare(
+        "SELECT gid FROM groups WHERE auto_capture != 0 ORDER BY updated_at DESC, gid DESC",
+    )?;
+    statement
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect()
+}
+
+pub(super) fn has_enabled_auto_capture(connection: &Connection) -> rusqlite::Result<bool> {
+    connection
+        .query_row(
+            "SELECT 1 FROM groups WHERE auto_capture != 0 LIMIT 1",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|row| row.is_some())
+}
+
+pub(super) fn is_auto_capture_enabled(connection: &Connection, gid: i64) -> rusqlite::Result<bool> {
+    Ok(connection
+        .query_row(
+            "SELECT auto_capture FROM groups WHERE gid = ?1",
+            [gid],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some_and(|value| value != 0))
+}
+
 pub(super) fn group_records(connection: &mut Connection) -> rusqlite::Result<Vec<Value>> {
     let sql =
         format!("SELECT {GROUP_COLUMNS} FROM groups g ORDER BY g.updated_at DESC, g.gid DESC");

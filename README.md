@@ -163,7 +163,6 @@ npm test
 | `weibo.cookie-file` | - | `.weibo_cookie.txt` |
 | `weibo.qr-timeout-seconds` | - | `300` |
 | `weibo.database-path` | `WEIBO_DATABASE_PATH` | `weibo.db` |
-| `weibo.chat.auto-sync-gids` | `WEIBO_AUTO_SYNC_GIDS` | `4761715839862414,5046020575330655` |
 | `weibo.chat.sync-group-fixed-delay` | `WEIBO_SYNC_GROUP_FIXED_DELAY` | `1m` |
 | `weibo.media.ffmpeg-path` | `WEIBO_FFMPEG_PATH` | `ffmpeg` |
 | `weibo.ai.base-url` | `WEIBO_AI_BASE_URL` | 空 |
