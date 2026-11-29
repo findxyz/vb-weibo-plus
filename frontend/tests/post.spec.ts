@@ -3457,6 +3457,9 @@ test('image_viewer_cycles_with_buttons_and_arrows_and_keeps_retweet_groups_separ
   };
   await page.goto(`${baseUrl}post/index.html`);
   const opener = page.getByRole('button', { name: '查看微博图片 2', exact: true });
+  const thumbnail = opener.locator('img');
+  await thumbnail.hover();
+  await expect(thumbnail).toHaveCSS('cursor', 'pointer');
   await opener.click();
   const viewer = page.getByRole('dialog', { name: '查看原图', exact: true });
   const counter = viewer.locator('.viewer-counter');
@@ -3496,7 +3499,11 @@ test('image_viewer_cycles_with_buttons_and_arrows_and_keeps_retweet_groups_separ
   await viewer.click({ position: { x: 8, y: 8 } });
   await expect(viewer).toHaveCount(0);
   await expect(opener).toBeFocused();
-  await page.getByRole('button', { name: '查看转发微博图片 2', exact: true }).click();
+  const retweetOpener = page.getByRole('button', { name: '查看转发微博图片 2', exact: true });
+  const retweetThumbnail = retweetOpener.locator('img');
+  await retweetThumbnail.hover();
+  await expect(retweetThumbnail).toHaveCSS('cursor', 'pointer');
+  await retweetOpener.click();
   await expect(counter).toHaveText('2 / 2');
   await expect(viewer.locator('img')).toHaveAttribute('src', imageFixture('r2').originalUrl!);
   await page.keyboard.press('Escape');

@@ -955,7 +955,7 @@ select:focus-visible,
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   overflow: hidden;
-  cursor: zoom-in;
+  cursor: pointer;
 }
 
 .post-pic img,
@@ -1033,7 +1033,7 @@ select:focus-visible,
   border-radius: var(--radius-sm);
   background: var(--card);
   overflow: hidden;
-  cursor: zoom-in;
+  cursor: pointer;
 }
 
 .post-video {
