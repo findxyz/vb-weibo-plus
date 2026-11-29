@@ -72,7 +72,7 @@ class SyncTaskTest {
 
         legacyTask.run();
         legacyTask.syncGroupMessages();
-        legacyTask.openWebSocket();
+        legacyTask.reconcileWebSocket();
 
         assertThat(output.getOut()).contains("weibo.chat.auto-sync-gids").contains("弃用");
         verify(chatService, never()).saveIncremental(anyLong());
@@ -92,16 +92,28 @@ class SyncTaskTest {
 
     @Test
     void group_message_check_dynamically_syncs_only_enabled_groups() {
-        when(chatService.queryAutoCaptureGroupIds())
-                .thenReturn(List.of(101L, 202L))
-                .thenReturn(List.of(202L));
-
+        when(chatService.queryAutoCaptureGroupIds()).thenReturn(List.of(101L, 202L));
         syncTask.syncGroupMessages();
+
+        when(chatService.queryAutoCaptureGroupIds()).thenReturn(List.of(202L));
         syncTask.syncGroupMessages();
 
         verify(chatService, times(1)).saveIncremental(101L);
         verify(chatService, times(2)).saveIncremental(202L);
         verify(chatService, never()).saveIncremental(303L);
+    }
+
+    @Test
+    void group_message_check_skips_group_disabled_mid_cycle() {
+        when(chatService.queryAutoCaptureGroupIds())
+                .thenReturn(List.of(101L, 202L))
+                .thenReturn(List.of(101L, 202L))
+                .thenReturn(List.of(101L));
+
+        syncTask.syncGroupMessages();
+
+        verify(chatService).saveIncremental(101L);
+        verify(chatService, never()).saveIncremental(202L);
     }
 
     @Test
@@ -129,11 +141,11 @@ class SyncTaskTest {
                 .thenReturn(List.of(101L))
                 .thenReturn(List.of());
 
-        syncTask.openWebSocket();
+        syncTask.reconcileWebSocket();
         verify(chatService).openWebSocket();
         verify(chatService, never()).closeWebSocket();
 
-        syncTask.openWebSocket();
+        syncTask.reconcileWebSocket();
         verify(chatService, times(1)).openWebSocket();
         verify(chatService).closeWebSocket();
     }
@@ -143,7 +155,7 @@ class SyncTaskTest {
         when(chatService.queryAutoCaptureGroupIds()).thenReturn(List.of(101L));
         doThrow(new WeiboException("上游失败。")).when(chatService).openWebSocket();
 
-        assertThatCode(syncTask::openWebSocket).doesNotThrowAnyException();
+        assertThatCode(syncTask::reconcileWebSocket).doesNotThrowAnyException();
     }
 
     @Test
@@ -200,6 +212,7 @@ class SyncTaskTest {
 
         syncTask.onGroupAutoCaptureChanged(new GroupAutoCaptureChangedEvent(101L, true));
 
+        verify(chatService).closeWebSocket();
         verify(chatService, never()).openWebSocket();
         verify(chatService, never()).saveIncremental(anyLong());
     }
@@ -242,7 +255,7 @@ class SyncTaskTest {
 
     @Test
     void websocket_check_runs_every_minute() throws NoSuchMethodException {
-        Method method = SyncTask.class.getMethod("openWebSocket");
+        Method method = SyncTask.class.getMethod("reconcileWebSocket");
 
         Scheduled scheduled = method.getAnnotation(Scheduled.class);
 

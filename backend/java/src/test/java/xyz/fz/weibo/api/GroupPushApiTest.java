@@ -40,8 +40,6 @@ class GroupPushApiTest {
     @BeforeEach
     void set_up() {
         client = new GroupPushApi(cookieHolder, weiboHttpClient, eventPublisher, objectMapper);
-        when(webSocket.sendText(anyString(), eq(true)))
-                .thenReturn(CompletableFuture.completedFuture(webSocket));
     }
 
     @AfterEach
@@ -51,6 +49,7 @@ class GroupPushApiTest {
 
     @Test
     void handshake_subscribes_to_account_channel() throws Exception {
+        stubSendText();
         var listener = client.new PushListener(123, "credential");
         listener.onOpen(webSocket);
         listener.onText(
@@ -72,6 +71,7 @@ class GroupPushApiTest {
 
     @Test
     void business_message_publishes_raw_data() {
+        stubSendText();
         var listener = client.new PushListener(123, "credential");
         listener.onOpen(webSocket);
 
@@ -88,6 +88,7 @@ class GroupPushApiTest {
 
     @Test
     void subscription_does_not_publish_business_event() {
+        stubSendText();
         var listener = client.new PushListener(123, "credential");
         listener.onOpen(webSocket);
         listener.onText(
@@ -101,5 +102,21 @@ class GroupPushApiTest {
                 true);
 
         verify(eventPublisher, times(0)).publishEvent(any());
+    }
+
+    @Test
+    void closing_connection_during_inflight_open_immediately_closes_late_socket() {
+        var listener = client.new PushListener(123, "credential");
+        client.closeConnection();
+
+        listener.onOpen(webSocket);
+
+        verify(webSocket).sendClose(WebSocket.NORMAL_CLOSURE, "");
+        verify(webSocket, times(0)).sendText(anyString(), eq(true));
+    }
+
+    private void stubSendText() {
+        when(webSocket.sendText(anyString(), eq(true)))
+                .thenReturn(CompletableFuture.completedFuture(webSocket));
     }
 }

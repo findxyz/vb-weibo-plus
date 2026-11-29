@@ -37,7 +37,7 @@ class LegacyAutoSyncConfigStartupTest {
     void starts_cleanly_warns_and_ignores_legacy_auto_sync_gids_property(CapturedOutput output) {
         syncTask.run();
         syncTask.syncGroupMessages();
-        syncTask.openWebSocket();
+        syncTask.reconcileWebSocket();
 
         assertThat(output.getOut()).contains("weibo.chat.auto-sync-gids").contains("弃用");
         verifyNoInteractions(groupMessagesApi);

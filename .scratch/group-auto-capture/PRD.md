@@ -1,6 +1,6 @@
 # 群聊 Background Capture 界面化控制
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

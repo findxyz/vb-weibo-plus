@@ -39,6 +39,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.sqlite.SQLiteDataSource;
 import xyz.fz.weibo.api.GroupListApi;
 import xyz.fz.weibo.api.GroupMessagesApi;
 import xyz.fz.weibo.api.GroupPushApi;
@@ -194,32 +195,62 @@ class GroupAutoCaptureIntegrationTest {
         String rustSchema = Files.readString(rustSchemaPath, StandardCharsets.UTF_8);
         assertThat(rustSchema).contains("auto_capture");
 
-        try (Connection connection =
-                        DriverManager.getConnection("jdbc:sqlite:" + DATABASE.toAbsolutePath());
-                Statement statement = connection.createStatement()) {
-            statement.execute(
-                    """
-                    INSERT OR REPLACE INTO groups
-                        (gid, name, avatar, member_count, max_member, owner_id, admins, summary,
-                         group_type, min_mid, max_mid, auto_capture, created_at, updated_at)
-                    VALUES
-                        (303, 'Rust 写入群', '', 3, 100, 1, '[]', '', 0, 0, 0, 1, 1000, 9999999999999)
-                    """);
+        Path rustIsolatedDb = Files.createTempFile("weibo-rust-schema-compat-", ".db");
+        try {
+            try (Connection connection =
+                            DriverManager.getConnection(
+                                    "jdbc:sqlite:" + rustIsolatedDb.toAbsolutePath());
+                    Statement statement = connection.createStatement()) {
+                for (String ddl : rustSchema.split(";")) {
+                    String trimmed = ddl.trim();
+                    if (!trimmed.isEmpty()) {
+                        statement.execute(trimmed);
+                    }
+                }
+                statement.execute(
+                        """
+                        INSERT INTO groups
+                            (gid, name, avatar, member_count, max_member, owner_id, admins, summary,
+                             group_type, min_mid, max_mid, auto_capture, created_at, updated_at)
+                        VALUES
+                            (303, 'Rust 写入群', '', 3, 100, 1, '[]', '', 0, 0, 0, 1, 1000, 2000)
+                        """);
+            }
+            var rustDataSource = new SQLiteDataSource();
+            rustDataSource.setUrl("jdbc:sqlite:" + rustIsolatedDb.toAbsolutePath());
+            new DatabaseSchemaMigrator(rustDataSource, null).migrate();
+            assertThat(readAutoCaptureColumn(rustIsolatedDb, 303)).isEqualTo(1);
+
+            try (Connection connection =
+                            DriverManager.getConnection(
+                                    "jdbc:sqlite:" + DATABASE.toAbsolutePath());
+                    Statement statement = connection.createStatement()) {
+                statement.execute(
+                        """
+                        INSERT OR REPLACE INTO groups
+                            (gid, name, avatar, member_count, max_member, owner_id, admins, summary,
+                             group_type, min_mid, max_mid, auto_capture, created_at, updated_at)
+                        VALUES
+                            (303, 'Rust 写入群', '', 3, 100, 1, '[]', '', 0, 0, 0, 1, 1000, 9999999999999)
+                        """);
+            }
+
+            mockMvc.perform(get("/chat/groups"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.gid == 303)].autoCapture", contains(true)));
+
+            mockMvc.perform(
+                            post("/chat/groups/autoCapture")
+                                    .param("gid", "303")
+                                    .param("enabled", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.gid").value(303))
+                    .andExpect(jsonPath("$.autoCapture").value(false));
+
+            assertThat(readAutoCaptureColumn(DATABASE, 303)).isZero();
+        } finally {
+            Files.deleteIfExists(rustIsolatedDb);
         }
-
-        mockMvc.perform(get("/chat/groups"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.gid == 303)].autoCapture", contains(true)));
-
-        mockMvc.perform(
-                        post("/chat/groups/autoCapture")
-                                .param("gid", "303")
-                                .param("enabled", "false"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.gid").value(303))
-                .andExpect(jsonPath("$.autoCapture").value(false));
-
-        assertThat(readAutoCaptureColumn(DATABASE, 303)).isZero();
     }
 
     @Test

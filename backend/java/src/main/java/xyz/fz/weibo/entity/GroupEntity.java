@@ -139,10 +139,6 @@ public class GroupEntity {
         return maxMid;
     }
 
-    public int getAutoCapture() {
-        return autoCapture;
-    }
-
     public boolean isAutoCapture() {
         return autoCapture != 0;
     }

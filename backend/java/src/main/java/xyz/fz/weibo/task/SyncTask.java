@@ -24,6 +24,7 @@ public class SyncTask implements CommandLineRunner {
     private final ChatService chatService;
     private final PostService postService;
     private final Environment environment;
+    private final Object webSocketLock = new Object();
 
     public SyncTask(ChatService chatService, PostService postService, Environment environment) {
         this.chatService = chatService;
@@ -47,18 +48,23 @@ public class SyncTask implements CommandLineRunner {
                 "群消息增量同步",
                 () -> {
                     for (long gid : enabledGids) {
+                        if (!chatService.queryAutoCaptureGroupIds().contains(gid)) {
+                            continue;
+                        }
                         chatService.saveIncremental(gid);
                     }
                 });
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 2_000)
-    public void openWebSocket() {
-        if (chatService.queryAutoCaptureGroupIds().isEmpty()) {
-            runSafely("关闭微博 WebSocket", chatService::closeWebSocket);
-            return;
+    public void reconcileWebSocket() {
+        synchronized (webSocketLock) {
+            if (chatService.queryAutoCaptureGroupIds().isEmpty()) {
+                runSafely("关闭微博 WebSocket", chatService::closeWebSocket);
+                return;
+            }
+            runSafely("微博 WebSocket 初始化", chatService::openWebSocket);
         }
-        runSafely("微博 WebSocket 初始化", chatService::openWebSocket);
     }
 
     @Async
@@ -77,19 +83,13 @@ public class SyncTask implements CommandLineRunner {
     @Async
     @EventListener
     public void onGroupAutoCaptureChanged(GroupAutoCaptureChangedEvent event) {
-        if (event.enabled()) {
-            if (!chatService.queryAutoCaptureGroupIds().contains(event.gid())) {
-                return;
-            }
-            runSafely("微博 WebSocket 初始化", chatService::openWebSocket);
-            runSafely(
-                    "群消息开启自动同步后立即增量同步（gid = " + event.gid() + "）",
-                    () -> chatService.saveIncremental(event.gid()));
+        reconcileWebSocket();
+        if (!event.enabled() || !chatService.queryAutoCaptureGroupIds().contains(event.gid())) {
             return;
         }
-        if (chatService.queryAutoCaptureGroupIds().isEmpty()) {
-            runSafely("关闭微博 WebSocket", chatService::closeWebSocket);
-        }
+        runSafely(
+                "群消息开启自动同步后立即增量同步（gid = " + event.gid() + "）",
+                () -> chatService.saveIncremental(event.gid()));
     }
 
     @Scheduled(fixedDelay = 600_000, initialDelay = 2_000)

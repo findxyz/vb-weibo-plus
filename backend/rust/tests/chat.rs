@@ -586,11 +586,11 @@ impl MockWeiboUpstream {
             .count()
     }
 
-    async fn wait_for_request_count(&self, gid: i64, expected: usize) {
+    async fn wait_until(&self, notify: &Notify, mut predicate: impl FnMut() -> bool) {
         timeout(Duration::from_secs(4), async {
             loop {
-                let notified = self.message_notify.notified();
-                if self.request_count_for(gid) >= expected {
+                let notified = notify.notified();
+                if predicate() {
                     break;
                 }
                 notified.await;
@@ -598,34 +598,27 @@ impl MockWeiboUpstream {
         })
         .await
         .unwrap();
+    }
+
+    async fn wait_for_request_count(&self, gid: i64, expected: usize) {
+        self.wait_until(&self.message_notify, || {
+            self.request_count_for(gid) >= expected
+        })
+        .await;
     }
 
     async fn wait_for_ws_connects(&self, expected: usize) {
-        timeout(Duration::from_secs(4), async {
-            loop {
-                let notified = self.ws_notify.notified();
-                if self.ws_connects.load(Ordering::SeqCst) >= expected {
-                    break;
-                }
-                notified.await;
-            }
+        self.wait_until(&self.ws_notify, || {
+            self.ws_connects.load(Ordering::SeqCst) >= expected
         })
-        .await
-        .unwrap();
+        .await;
     }
 
     async fn wait_for_ws_disconnects(&self, expected: usize) {
-        timeout(Duration::from_secs(4), async {
-            loop {
-                let notified = self.ws_notify.notified();
-                if self.ws_disconnects.load(Ordering::SeqCst) >= expected {
-                    break;
-                }
-                notified.await;
-            }
+        self.wait_until(&self.ws_notify, || {
+            self.ws_disconnects.load(Ordering::SeqCst) >= expected
         })
-        .await
-        .unwrap();
+        .await;
     }
 }
 

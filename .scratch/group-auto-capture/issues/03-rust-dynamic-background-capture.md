@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: 群自动捕获存储升级与双后端切换接口
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Rust 后端启动时始终运行群级 **Background Capture** 后台协调器；当无开启群时保持空闲且不建立 WebSocket 连接，当存在开启群时按周期与推送动态捕获开启中的群。
-- [ ] 通过 `POST /chat/groups/autoCapture` 开启某群时，立刻异步触发一次该群的增量捕获并确保 WebSocket 在线；关闭某群时立即从待拉取与推送处理中排除，关闭最后一个开启群时主动断开当前 WebSocket 连接，已落库的 **Captured Content** 保持不变。
-- [ ] 当 **Credential** 失效或首次异步拉取失败时，开关仍成功持久化且不回滚，待重新登录后自动按库内开启名单继续捕获。
-- [ ] 移除 `weibo.chat.auto-sync-gids`（及 `WEIBO_AUTO_SYNC_GIDS`）业务读取与硬编码默认群号；配置解析器显式忽略老 `weibo-plus.properties` 中残留的 `weibo.chat.auto-sync-gids` 并输出弃用提示日志而不报错退出；清理 Rust 发布模板与项目文档中的旧配置项。
-- [ ] Rust 异步集成测试通过本地模拟 HTTP 与 WebSocket 上游覆盖启动空名单后动态开启建连与拉取、推送动态过滤、全关断开连接以及旧配置文件兼容启动，全量 Rust 测试与检查通过。
+- [x] Rust 后端启动时始终运行群级 **Background Capture** 后台协调器；当无开启群时保持空闲且不建立 WebSocket 连接，当存在开启群时按周期与推送动态捕获开启中的群。
+- [x] 通过 `POST /chat/groups/autoCapture` 开启某群时，立刻异步触发一次该群的增量捕获并确保 WebSocket 在线；关闭某群时立即从待拉取与推送处理中排除，关闭最后一个开启群时主动断开当前 WebSocket 连接，已落库的 **Captured Content** 保持不变。
+- [x] 当 **Credential** 失效或首次异步拉取失败时，开关仍成功持久化且不回滚，待重新登录后自动按库内开启名单继续捕获。
+- [x] 移除 `weibo.chat.auto-sync-gids`（及 `WEIBO_AUTO_SYNC_GIDS`）业务读取与硬编码默认群号；配置解析器显式忽略老 `weibo-plus.properties` 中残留的 `weibo.chat.auto-sync-gids` 并输出弃用提示日志而不报错退出；清理 Rust 发布模板与项目文档中的旧配置项。
+- [x] Rust 异步集成测试通过本地模拟 HTTP 与 WebSocket 上游覆盖启动空名单后动态开启建连与拉取、推送动态过滤、全关断开连接以及旧配置文件兼容启动，全量 Rust 测试与检查通过。

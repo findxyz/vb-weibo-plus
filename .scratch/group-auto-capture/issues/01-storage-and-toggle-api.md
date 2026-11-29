@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Java 与 Rust 建表脚本的 `groups` 表均包含 `auto_capture INT NOT NULL DEFAULT 0` 列；两端启动初始化均通过 `PRAGMA table_info(groups)` 幂等为缺少该列的老 SQLite 数据库自动补列。
-- [ ] Java 与 Rust 在执行群列表同步刷新群元数据时，新群默认 `auto_capture = 0`，已有群的 `auto_capture` 值不被覆盖。
-- [ ] Java 与 Rust 的 `GET /chat/groups` 响应均包含 `autoCapture` 布尔字段。
-- [ ] Java 与 Rust 均实现 `POST /chat/groups/autoCapture`（接收 `gid` 与 `enabled`），对已存在的群持久化更新并返回包含 `gid` 与 `autoCapture` 的 JSON，对本地不存在的 `gid` 返回 `404`。
-- [ ] 共享 OpenAPI 契约已更新，Java 的路由命名规范测试、OpenAPI 契约测试与 Rust 的 OpenAPI 路由一致性测试全部通过。
-- [ ] 自动化测试覆盖老库无 `auto_capture` 列自动升级，以及在隔离临时 SQLite 上 Java 写入 / Rust 读取与 Rust 写入 / Java 读取的双向兼容验证。
+- [x] Java 与 Rust 建表脚本的 `groups` 表均包含 `auto_capture INT NOT NULL DEFAULT 0` 列；两端启动初始化均通过 `PRAGMA table_info(groups)` 幂等为缺少该列的老 SQLite 数据库自动补列。
+- [x] Java 与 Rust 在执行群列表同步刷新群元数据时，新群默认 `auto_capture = 0`，已有群的 `auto_capture` 值不被覆盖。
+- [x] Java 与 Rust 的 `GET /chat/groups` 响应均包含 `autoCapture` 布尔字段。
+- [x] Java 与 Rust 均实现 `POST /chat/groups/autoCapture`（接收 `gid` 与 `enabled`），对已存在的群持久化更新并返回包含 `gid` 与 `autoCapture` 的 JSON，对本地不存在的 `gid` 返回 `404`。
+- [x] 共享 OpenAPI 契约已更新，Java 的路由命名规范测试、OpenAPI 契约测试与 Rust 的 OpenAPI 路由一致性测试全部通过。
+- [x] 自动化测试覆盖老库无 `auto_capture` 列自动升级，以及在隔离临时 SQLite 上 Java 写入 / Rust 读取与 Rust 写入 / Java 读取的双向兼容验证。

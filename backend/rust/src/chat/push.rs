@@ -150,16 +150,21 @@ async fn is_group_enabled(state: &AppState, gid: i64) -> Result<bool, WeiboError
         .map_err(|error| WeiboError::internal(format!("检查群自动捕获状态失败：{error}")))
 }
 
+async fn wait_until_or_change(
+    changes: &mut watch::Receiver<u64>,
+    until: impl std::future::Future<Output = ()>,
+) -> bool {
+    tokio::select! {
+        _ = until => true,
+        result = changes.changed() => result.is_ok(),
+    }
+}
+
 async fn maintain_socket(state: AppState) {
     let mut changes = state.chat_capture.subscribe();
     let _ = changes.borrow_and_update();
-    tokio::select! {
-        _ = sleep(INITIAL_DELAY) => {}
-        result = changes.changed() => {
-            if result.is_err() {
-                return;
-            }
-        }
+    if !wait_until_or_change(&mut changes, sleep(INITIAL_DELAY)).await {
+        return;
     }
     let mut sequence = 0;
     loop {
@@ -168,13 +173,8 @@ async fn maintain_socket(state: AppState) {
             Ok(enabled) => enabled,
             Err(error) => {
                 report_error("检查自动同步群状态", error);
-                tokio::select! {
-                    _ = sleep(RECONNECT_DELAY) => {}
-                    result = changes.changed() => {
-                        if result.is_err() {
-                            return;
-                        }
-                    }
+                if !wait_until_or_change(&mut changes, sleep(RECONNECT_DELAY)).await {
+                    return;
                 }
                 continue;
             }
@@ -187,13 +187,8 @@ async fn maintain_socket(state: AppState) {
         }
         let credential = current_credential(&state);
         let Some(credential) = credential.as_deref() else {
-            tokio::select! {
-                _ = credential_changed(&state, None) => {}
-                result = changes.changed() => {
-                    if result.is_err() {
-                        return;
-                    }
-                }
+            if !wait_until_or_change(&mut changes, credential_changed(&state, None)).await {
+                return;
             }
             continue;
         };
@@ -207,14 +202,15 @@ async fn maintain_socket(state: AppState) {
         if current_credential(&state).as_deref() != Some(credential) {
             continue;
         }
-        tokio::select! {
-            _ = sleep(RECONNECT_DELAY) => {}
-            _ = credential_changed(&state, Some(credential)) => {}
-            result = changes.changed() => {
-                if result.is_err() {
-                    return;
-                }
+        if !wait_until_or_change(&mut changes, async {
+            tokio::select! {
+                _ = sleep(RECONNECT_DELAY) => {}
+                _ = credential_changed(&state, Some(credential)) => {}
             }
+        })
+        .await
+        {
+            return;
         }
     }
 }

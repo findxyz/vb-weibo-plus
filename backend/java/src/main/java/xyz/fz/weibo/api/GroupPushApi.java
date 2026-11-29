@@ -43,7 +43,10 @@ public class GroupPushApi {
             HttpClient.newBuilder().sslContext(socketSslContext()).build();
     private final AtomicBoolean connecting = new AtomicBoolean();
     private final AtomicLong requestId = new AtomicLong();
+    private final Object connectionLock = new Object();
 
+    private boolean desiredOpen = true;
+    private long generation;
     private volatile WebSocket socket;
     private volatile String socketCredential;
     private volatile String clientId;
@@ -91,15 +94,31 @@ public class GroupPushApi {
     public void open() {
         String credential = cookieHolder.get();
         if (credential == null || credential.isBlank()) {
-            closeCurrent();
+            closeCurrent(false);
             return;
         }
-        if (socket != null
-                && (!credential.equals(socketCredential)
-                        || System.currentTimeMillis() - lastFrameAt > STALE_AFTER_MS)) {
-            closeCurrent();
+        long attemptGeneration;
+        WebSocket stale = null;
+        synchronized (connectionLock) {
+            desiredOpen = true;
+            if (socket != null
+                    && (!credential.equals(socketCredential)
+                            || System.currentTimeMillis() - lastFrameAt > STALE_AFTER_MS)) {
+                stale = socket;
+                socket = null;
+                clientId = null;
+                generation++;
+            }
+            if (socket != null || !connecting.compareAndSet(false, true)) {
+                attemptGeneration = -1;
+            } else {
+                attemptGeneration = generation;
+            }
         }
-        if (socket != null || !connecting.compareAndSet(false, true)) {
+        if (stale != null) {
+            stale.sendClose(WebSocket.NORMAL_CLOSURE, "");
+        }
+        if (attemptGeneration < 0) {
             return;
         }
         try {
@@ -124,13 +143,19 @@ public class GroupPushApi {
             if (uid <= 0) {
                 throw new IllegalStateException("微博账号 UID 缺失");
             }
+            synchronized (connectionLock) {
+                if (!desiredOpen || generation != attemptGeneration) {
+                    connecting.set(false);
+                    return;
+                }
+            }
             httpClient
                     .newWebSocketBuilder()
                     .connectTimeout(Duration.ofSeconds(10))
                     .header("Origin", "https://api.weibo.com")
                     .header("User-Agent", WeiboConstants.USER_AGENT)
                     .header("Cookie", credential)
-                    .buildAsync(SOCKET_URL, new PushListener(uid, credential))
+                    .buildAsync(SOCKET_URL, new PushListener(uid, credential, attemptGeneration))
                     .whenComplete((ignored, error) -> {
                         connecting.set(false);
                         if (error != null) {
@@ -143,10 +168,17 @@ public class GroupPushApi {
         }
     }
 
-    private void closeCurrent() {
-        WebSocket old = socket;
-        socket = null;
-        clientId = null;
+    private void closeCurrent(boolean markClosed) {
+        WebSocket old;
+        synchronized (connectionLock) {
+            if (markClosed) {
+                desiredOpen = false;
+            }
+            generation++;
+            old = socket;
+            socket = null;
+            clientId = null;
+        }
         if (old != null) {
             old.sendClose(WebSocket.NORMAL_CLOSURE, "");
         }
@@ -176,12 +208,18 @@ public class GroupPushApi {
     }
 
     public void closeConnection() {
-        closeCurrent();
+        closeCurrent(true);
+    }
+
+    private long currentGeneration() {
+        synchronized (connectionLock) {
+            return generation;
+        }
     }
 
     @PreDestroy
     public void close() {
-        closeCurrent();
+        closeCurrent(true);
         httpClient.close();
     }
 
@@ -189,20 +227,36 @@ public class GroupPushApi {
 
         private final long uid;
         private final String credential;
+        private final long attemptGeneration;
 
         @SuppressWarnings("PMD.AvoidStringBufferField")
         private StringBuilder incoming = new StringBuilder();
 
         PushListener(long uid, String credential) {
+            this(uid, credential, currentGeneration());
+        }
+
+        PushListener(long uid, String credential, long attemptGeneration) {
             this.uid = uid;
             this.credential = credential;
+            this.attemptGeneration = attemptGeneration;
         }
 
         @Override
         public void onOpen(WebSocket webSocket) {
-            socket = webSocket;
-            socketCredential = credential;
-            lastFrameAt = System.currentTimeMillis();
+            boolean accepted;
+            synchronized (connectionLock) {
+                accepted = desiredOpen && generation == attemptGeneration && socket == null;
+                if (accepted) {
+                    socket = webSocket;
+                    socketCredential = credential;
+                    lastFrameAt = System.currentTimeMillis();
+                }
+            }
+            if (!accepted) {
+                webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "");
+                return;
+            }
             Map<String, Object> handshake = frame("/meta/handshake");
             handshake.put("version", "1.0");
             handshake.put("minimumVersion", "1.0");
@@ -240,7 +294,7 @@ public class GroupPushApi {
             String channel = message.path("channel").asText();
             if ("/meta/handshake".equals(channel)) {
                 if (!message.path("successful").asBoolean()) {
-                    closeCurrent();
+                    closeCurrent(false);
                     return;
                 }
                 clientId = message.path("clientId").asText();
@@ -252,13 +306,13 @@ public class GroupPushApi {
                 if (message.path("successful").asBoolean()) {
                     log.info("微博 WebSocket 已订阅群消息推送");
                 } else {
-                    closeCurrent();
+                    closeCurrent(false);
                 }
             } else if ("/meta/connect".equals(channel)) {
                 if (message.path("successful").asBoolean()) {
                     sendConnect(webSocket, false);
                 } else {
-                    closeCurrent();
+                    closeCurrent(false);
                 }
             } else if (channel.equals("/im/" + uid) && message.has("data")) {
                 eventPublisher.publishEvent(new GroupPushEvent(message.get("data")));
