@@ -96,6 +96,25 @@ class GroupRepositoryTest {
     }
 
     @Test
+    void finds_only_enabled_auto_capture_gids_in_stable_order() {
+        groupRepository.upsertMetadata(group(21, "群 21", 0, 0, 100, 100));
+        groupRepository.upsertMetadata(group(22, "群 22", 0, 0, 100, 300));
+        groupRepository.upsertMetadata(group(23, "群 23", 0, 0, 100, 200));
+        groupRepository.updateAutoCapture(21, 1);
+        groupRepository.updateAutoCapture(22, 1);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(groupRepository.findAutoCaptureGids()).containsExactly(22L, 21L);
+
+        groupRepository.updateAutoCapture(22, 0);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(groupRepository.findAutoCaptureGids()).containsExactly(21L);
+    }
+
+    @Test
     void creates_gid_only_placeholder_and_returns_stable_order() {
         groupRepository.ensurePlaceholderExists(2, 150);
         groupRepository.upsertMetadata(group(1, "第一群", 0, 0, 100, 300));

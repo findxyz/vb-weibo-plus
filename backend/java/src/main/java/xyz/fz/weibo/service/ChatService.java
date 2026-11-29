@@ -19,6 +19,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -38,6 +39,7 @@ import xyz.fz.weibo.client.DigestUtils;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.GroupAutoCaptureChangedEvent;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
@@ -95,6 +97,7 @@ public class ChatService {
     private final LongTextApi longTextApi;
     private final PostDetailApi postDetailApi;
     private final ImageProxyService imageProxyService;
+    private final ApplicationEventPublisher eventPublisher;
     private final ReentrantLock saveBySinceLock = new ReentrantLock();
 
     public ChatService(
@@ -109,7 +112,8 @@ public class ChatService {
             GroupPushApi pushApi,
             LongTextApi longTextApi,
             PostDetailApi postDetailApi,
-            ImageProxyService imageProxyService) {
+            ImageProxyService imageProxyService,
+            ApplicationEventPublisher eventPublisher) {
         this.groupListApi = groupListApi;
         this.groupMessagesApi = groupMessagesApi;
         this.groupMediaApi = groupMediaApi;
@@ -122,6 +126,7 @@ public class ChatService {
         this.longTextApi = longTextApi;
         this.postDetailApi = postDetailApi;
         this.imageProxyService = imageProxyService;
+        this.eventPublisher = eventPublisher;
     }
 
     public void openWebSocket() {
@@ -147,6 +152,10 @@ public class ChatService {
 
     public List<GroupRecord> queryGroups() {
         return messageMapper.toGroupRecords(groupRepository.findAllOrdered());
+    }
+
+    public List<Long> queryAutoCaptureGroupIds() {
+        return groupRepository.findAutoCaptureGids();
     }
 
     public List<GroupListView> queryGroupList() {
@@ -185,6 +194,7 @@ public class ChatService {
         if (updated == 0) {
             throw new ResourceNotFoundException("本地群聊不存在。");
         }
+        eventPublisher.publishEvent(new GroupAutoCaptureChangedEvent(gid, enabled));
         return new GroupAutoCaptureState(gid, enabled);
     }
 

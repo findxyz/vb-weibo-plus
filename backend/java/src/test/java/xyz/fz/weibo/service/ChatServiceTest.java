@@ -34,6 +34,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -51,6 +52,7 @@ import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.GroupAutoCaptureChangedEvent;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.GroupRecord;
@@ -108,6 +110,7 @@ class ChatServiceTest {
     @Mock private LongTextApi longTextApi;
     @Mock private PostDetailApi postDetailApi;
     @Mock private ImageProxyService imageProxyService;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private ChatService chatService;
 
@@ -126,7 +129,8 @@ class ChatServiceTest {
                         pushApi,
                         longTextApi,
                         postDetailApi,
-                        imageProxyService);
+                        imageProxyService,
+                        eventPublisher);
     }
 
     @Test
@@ -209,7 +213,17 @@ class ChatServiceTest {
 
         verify(groupRepository).updateAutoCapture(1, 1);
         verify(groupRepository).updateAutoCapture(2, 0);
+        verify(eventPublisher).publishEvent(new GroupAutoCaptureChangedEvent(1, true));
+        verifyNoMoreInteractions(eventPublisher);
         verifyNoInteractions(groupListApi, groupMessagesApi, groupMediaApi);
+    }
+
+    @Test
+    void queries_auto_capture_group_ids_from_repository() {
+        when(groupRepository.findAutoCaptureGids()).thenReturn(List.of(101L, 202L));
+
+        assertThat(chatService.queryAutoCaptureGroupIds()).containsExactly(101L, 202L);
+        verifyNoInteractions(groupListApi);
     }
 
     @Test

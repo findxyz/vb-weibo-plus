@@ -2,12 +2,19 @@ package xyz.fz.weibo.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,21 +23,32 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import xyz.fz.weibo.api.GroupListApi;
+import xyz.fz.weibo.api.GroupMessagesApi;
+import xyz.fz.weibo.api.GroupPushApi;
+import xyz.fz.weibo.api.GroupPushEvent;
+import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.config.DatabaseSchemaMigrator;
+import xyz.fz.weibo.model.request.GroupMessagesRequest;
 import xyz.fz.weibo.model.response.GroupListResponse;
+import xyz.fz.weibo.model.response.GroupMessagesResponse;
+import xyz.fz.weibo.task.SyncTask;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -45,7 +63,17 @@ class GroupAutoCaptureIntegrationTest {
 
     @Autowired private DatabaseSchemaMigrator schemaMigrator;
 
+    @Autowired private SyncTask syncTask;
+
+    @Autowired private ApplicationEventPublisher eventPublisher;
+
+    @Autowired private ObjectMapper objectMapper;
+
     @MockitoBean private GroupListApi groupListApi;
+
+    @MockitoBean private GroupMessagesApi groupMessagesApi;
+
+    @MockitoBean private GroupPushApi groupPushApi;
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
@@ -54,7 +82,13 @@ class GroupAutoCaptureIntegrationTest {
                 "spring.datasource.url",
                 () -> "jdbc:sqlite:" + DATABASE.toAbsolutePath() + "?busy_timeout=5000");
         registry.add("weibo.cookie-file", () -> "target/auto-capture-integration.cookie");
-        registry.add("weibo.chat.auto-sync-gids", () -> "");
+    }
+
+    @BeforeEach
+    void reset_mocks() {
+        reset(groupListApi, groupMessagesApi, groupPushApi);
+        when(groupMessagesApi.messages(any()))
+                .thenReturn(new GroupMessagesResponse(true, List.of(), 0));
     }
 
     @AfterAll
@@ -88,6 +122,9 @@ class GroupAutoCaptureIntegrationTest {
                 .andExpect(jsonPath("$.autoCapture").value(true));
 
         assertThat(readAutoCaptureColumn(DATABASE, 101)).isEqualTo(1);
+        verify(groupPushApi, timeout(3_000).atLeastOnce()).open();
+        verify(groupMessagesApi, timeout(3_000).atLeastOnce())
+                .messages(new GroupMessagesRequest(101L, null));
 
         GroupListResponse upstream =
                 new GroupListResponse(
@@ -137,6 +174,7 @@ class GroupAutoCaptureIntegrationTest {
                 .andExpect(jsonPath("$.autoCapture").value(false));
 
         assertThat(readAutoCaptureColumn(DATABASE, 101)).isZero();
+        verify(groupPushApi, timeout(3_000).atLeastOnce()).closeConnection();
 
         mockMvc.perform(
                         post("/chat/groups/autoCapture")
@@ -182,6 +220,188 @@ class GroupAutoCaptureIntegrationTest {
                 .andExpect(jsonPath("$.autoCapture").value(false));
 
         assertThat(readAutoCaptureColumn(DATABASE, 303)).isZero();
+    }
+
+    @Test
+    void coordinates_async_capture_push_filtering_websocket_lifecycle_and_failure_isolation()
+            throws Exception {
+        insertTestGroups();
+        try {
+            CountDownLatch upstreamStarted = new CountDownLatch(1);
+            CountDownLatch releaseUpstream = new CountDownLatch(1);
+            GroupMessagesResponse.Message capturedMessage =
+                    new GroupMessagesResponse.Message(
+                            401001L,
+                            401L,
+                            321,
+                            9L,
+                            new GroupMessagesResponse.Sender(9L, "群友", ""),
+                            "开启即拉取的新消息",
+                            0,
+                            1_700_000_000L,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null);
+            when(groupMessagesApi.messages(new GroupMessagesRequest(401L, null)))
+                    .thenAnswer(invocation -> {
+                        upstreamStarted.countDown();
+                        assertThat(releaseUpstream.await(5, TimeUnit.SECONDS)).isTrue();
+                        return new GroupMessagesResponse(
+                                true, List.of(capturedMessage), 1_700_000_001L);
+                    });
+
+            mockMvc.perform(
+                            post("/chat/groups/autoCapture")
+                                    .param("gid", "401")
+                                    .param("enabled", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.gid").value(401))
+                    .andExpect(jsonPath("$.autoCapture").value(true));
+
+            assertThat(upstreamStarted.await(3, TimeUnit.SECONDS)).isTrue();
+            releaseUpstream.countDown();
+            verify(groupPushApi, timeout(3_000).atLeastOnce()).open();
+            awaitCapturedMessageCount(401L, 1);
+
+            when(groupMessagesApi.messages(new GroupMessagesRequest(402L, null)))
+                    .thenThrow(new WeiboCookieExpiredException("未登录。"));
+
+            mockMvc.perform(
+                            post("/chat/groups/autoCapture")
+                                    .param("gid", "402")
+                                    .param("enabled", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.gid").value(402))
+                    .andExpect(jsonPath("$.autoCapture").value(true));
+
+            verify(groupMessagesApi, timeout(3_000).atLeastOnce())
+                    .messages(new GroupMessagesRequest(402L, null));
+            assertThat(readAutoCaptureColumn(DATABASE, 402)).isEqualTo(1);
+            mockMvc.perform(get("/chat/groups"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.gid == 402)].autoCapture", contains(true)));
+
+            when(groupMessagesApi.messages(any()))
+                    .thenReturn(new GroupMessagesResponse(true, List.of(), 0));
+            clearInvocations(groupMessagesApi, groupPushApi);
+
+            syncTask.syncGroupMessages();
+
+            verify(groupMessagesApi).messages(new GroupMessagesRequest(401L, null));
+            verify(groupMessagesApi).messages(new GroupMessagesRequest(402L, null));
+            verify(groupMessagesApi, never()).messages(new GroupMessagesRequest(403L, null));
+
+            clearInvocations(groupMessagesApi, groupPushApi);
+            eventPublisher.publishEvent(
+                    new GroupPushEvent(
+                            objectMapper.readTree(
+                                    "{\"type\":\"groupchat\",\"info\":{\"gid\":403}}")));
+            eventPublisher.publishEvent(
+                    new GroupPushEvent(
+                            objectMapper.readTree(
+                                    "{\"type\":\"groupchat\",\"info\":{\"gid\":401}}")));
+
+            verify(groupMessagesApi, timeout(3_000)).messages(new GroupMessagesRequest(401L, null));
+            verify(groupMessagesApi, never()).messages(new GroupMessagesRequest(403L, null));
+
+            clearInvocations(groupMessagesApi, groupPushApi);
+            mockMvc.perform(
+                            post("/chat/groups/autoCapture")
+                                    .param("gid", "402")
+                                    .param("enabled", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.autoCapture").value(false));
+
+            eventPublisher.publishEvent(
+                    new GroupPushEvent(
+                            objectMapper.readTree(
+                                    "{\"type\":\"groupchat\",\"info\":{\"gid\":402}}")));
+            syncTask.syncGroupMessages();
+
+            verify(groupMessagesApi).messages(new GroupMessagesRequest(401L, null));
+            verify(groupMessagesApi, never()).messages(new GroupMessagesRequest(402L, null));
+            verify(groupPushApi, never()).closeConnection();
+
+            mockMvc.perform(
+                            post("/chat/groups/autoCapture")
+                                    .param("gid", "401")
+                                    .param("enabled", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.autoCapture").value(false));
+
+            verify(groupPushApi, timeout(3_000).atLeastOnce()).closeConnection();
+            mockMvc.perform(
+                            get("/chat/messages")
+                                    .param("gid", "401")
+                                    .param("page", "1")
+                                    .param("size", "20"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(1))
+                    .andExpect(jsonPath("$.items[0].mid").value(401001))
+                    .andExpect(jsonPath("$.items[0].text").value("开启即拉取的新消息"));
+        } finally {
+            cleanupTestGroups();
+        }
+    }
+
+    private void insertTestGroups() throws Exception {
+        try (Connection connection =
+                        DriverManager.getConnection("jdbc:sqlite:" + DATABASE.toAbsolutePath());
+                Statement statement = connection.createStatement()) {
+            statement.execute(
+                    """
+                    INSERT OR REPLACE INTO groups
+                        (gid, name, avatar, member_count, max_member, owner_id, admins, summary,
+                         group_type, min_mid, max_mid, auto_capture, created_at, updated_at)
+                    VALUES
+                        (401, '动态测试群一', '', 5, 100, 1, '[]', '', 0, 0, 0, 0, 100, 100),
+                        (402, '动态测试群二', '', 5, 100, 1, '[]', '', 0, 0, 0, 0, 100, 90),
+                        (403, '未开启群三', '', 5, 100, 1, '[]', '', 0, 0, 0, 0, 100, 80)
+                    """);
+        }
+    }
+
+    private void cleanupTestGroups() throws Exception {
+        try (Connection connection =
+                        DriverManager.getConnection("jdbc:sqlite:" + DATABASE.toAbsolutePath());
+                Statement statement = connection.createStatement()) {
+            statement.execute("DELETE FROM messages WHERE gid IN (401, 402, 403)");
+            statement.execute("DELETE FROM groups WHERE gid IN (401, 402, 403)");
+        }
+    }
+
+    private void awaitCapturedMessageCount(long gid, int expectedCount) throws Exception {
+        long deadline = System.currentTimeMillis() + 3_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (readMessageCount(DATABASE, gid) >= expectedCount) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        assertThat(readMessageCount(DATABASE, gid)).isGreaterThanOrEqualTo(expectedCount);
+    }
+
+    private int readMessageCount(Path database, long gid) throws Exception {
+        try (Connection connection =
+                        DriverManager.getConnection("jdbc:sqlite:" + database.toAbsolutePath());
+                Statement statement = connection.createStatement();
+                ResultSet rs =
+                        statement.executeQuery(
+                                "SELECT count(*) FROM messages WHERE gid = " + gid)) {
+            if (!rs.next()) {
+                return 0;
+            }
+            return rs.getInt(1);
+        }
     }
 
     private int readAutoCaptureColumn(Path database, long gid) throws Exception {

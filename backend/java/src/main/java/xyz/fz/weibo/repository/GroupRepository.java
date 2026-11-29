@@ -13,6 +13,11 @@ public interface GroupRepository extends JpaRepository<GroupEntity, Long> {
     @Query("select g from GroupEntity g order by g.updatedAt desc, g.gid desc")
     List<GroupEntity> findAllOrdered();
 
+    @Query(
+            "select g.gid from GroupEntity g where g.autoCapture <> 0"
+                    + " order by g.updatedAt desc, g.gid desc")
+    List<Long> findAutoCaptureGids();
+
     default long findMaxMid(long gid) {
         return findById(gid).map(GroupEntity::getMaxMid).orElse(0L);
     }
