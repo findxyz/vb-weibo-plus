@@ -1,4 +1,4 @@
-use std::{env, mem::size_of, path::PathBuf, ptr};
+use std::{env, io, mem::size_of, path::PathBuf, ptr, thread};
 
 use reqwest::Url;
 use tao::{
@@ -13,8 +13,14 @@ use tao::{
 };
 use windows_sys::Win32::{
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
-    UI::WindowsAndMessaging::{
-        MB_ICONERROR, MessageBoxW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    },
+    UI::{
+        Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+        WindowsAndMessaging::{
+            MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        },
     },
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
@@ -30,7 +36,7 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
             return true;
         }
         if matches!(url.scheme(), "http" | "https") {
-            super::open_default_browser(url.as_str());
+            open_external_url(url);
         }
         false
     };
@@ -98,6 +104,33 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     });
     Ok(())
+}
+
+fn open_external_url(url: Url) {
+    thread::spawn(move || {
+        let url: Vec<u16> = url.as_str().encode_utf16().chain([0]).collect();
+        let mut launch = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC,
+            lpFile: url.as_ptr(),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        let status = unsafe {
+            CoInitializeEx(
+                ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        if status < 0 {
+            eprintln!("打开浏览器失败：COM 初始化错误 {status:#010x}");
+            return;
+        }
+        if unsafe { ShellExecuteExW(&mut launch) } == 0 {
+            eprintln!("打开浏览器失败：{}", io::Error::last_os_error());
+        }
+        unsafe { CoUninitialize() };
+    });
 }
 
 fn center_window(window: &Window) {

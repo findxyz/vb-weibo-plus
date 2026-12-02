@@ -59,6 +59,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(not(all(windows, feature = "desktop")))]
 fn open_default_browser(url: &str) {
     #[cfg(windows)]
     if let Err(error) = std::process::Command::new("rundll32.exe")
