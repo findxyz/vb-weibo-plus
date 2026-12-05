@@ -8,10 +8,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -236,6 +238,40 @@ class GroupQaServiceTest {
     }
 
     @Test
+    void ask_still_saves_done_when_sse_emitter_already_completed() throws Exception {
+        GroupQaAgentEntity agent =
+                new GroupQaAgentEntity(
+                        "a-1", "主力智能体", "acp", "C:/tools/agent.exe acp", "", "neon", "low", 1L, 1L);
+        when(agentRepository.findById("a-1")).thenReturn(Optional.of(agent));
+        when(groupRepository.findById(100L)).thenReturn(Optional.of(group(100L, "测试群")));
+        when(turnRepository.save(any(GroupQaTurnEntity.class)))
+                .thenAnswer(invocation -> {
+                    GroupQaTurnEntity entity = invocation.getArgument(0);
+                    ReflectionTestUtils.setField(entity, "id", 31L);
+                    return entity;
+                });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(agentClient.run(any(), eq(""), any(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    started.countDown();
+                    assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+                    QaAgentListener listener = invocation.getArgument(3);
+                    listener.onDelta("最终回答");
+                    return new QaAgentResult("ext-1", "最终回答");
+                });
+
+        SseEmitter emitter = service.ask(100L, null, "a-1", "切群后继续落库");
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        emitter.complete();
+        release.countDown();
+
+        awaitNoActiveRuns();
+        verify(turnRepository).updateOutcome(31L, "最终回答", "DONE");
+        verify(turnRepository, never()).updateOutcome(eq(31L), anyString(), eq("FAILED"));
+    }
+
+    @Test
     void ask_keeps_existing_session_model_and_effort_locked_and_rejects_agent_switch()
             throws Exception {
         GroupQaAgentEntity updatedAgent =
@@ -368,6 +404,19 @@ class GroupQaServiceTest {
             TimeUnit.MILLISECONDS.sleep(20L);
         }
         assertThat(ReflectionTestUtils.getField(emitter, "complete")).isEqualTo(Boolean.TRUE);
+    }
+
+    private void awaitNoActiveRuns() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000L;
+        while (System.currentTimeMillis() < deadline) {
+            Map<?, ?> activeRuns = (Map<?, ?>) ReflectionTestUtils.getField(service, "activeRuns");
+            if (activeRuns != null && activeRuns.isEmpty()) {
+                return;
+            }
+            TimeUnit.MILLISECONDS.sleep(20L);
+        }
+        Map<?, ?> activeRuns = (Map<?, ?>) ReflectionTestUtils.getField(service, "activeRuns");
+        assertThat(activeRuns).isEmpty();
     }
 
     private GroupEntity group(long gid, String name) {

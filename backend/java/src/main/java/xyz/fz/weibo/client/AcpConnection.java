@@ -104,6 +104,10 @@ final class AcpConnection {
         return !closed.get() && process.isAlive();
     }
 
+    boolean hasActiveTurns() {
+        return !activeTurns.isEmpty();
+    }
+
     long lastUsedMillis() {
         return lastUsedMillis.get();
     }
@@ -151,7 +155,7 @@ final class AcpConnection {
             textBlock.put("type", "text");
             textBlock.put("text", prompt);
 
-            int effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : 180;
+            int effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : 1800;
             JsonNode result = sendRequest("session/prompt", params, effectiveTimeout);
             touch();
             String answer = turn.streamedAnswer().trim();
@@ -434,6 +438,7 @@ final class AcpConnection {
         if (turn == null || turn.cancelled().get()) {
             return;
         }
+        touch();
         if ("agent_message_chunk".equals(kind)) {
             String delta = extractTextContent(update.path("content"));
             if (!delta.isEmpty()) {

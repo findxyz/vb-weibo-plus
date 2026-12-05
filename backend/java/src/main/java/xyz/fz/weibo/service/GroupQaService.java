@@ -72,7 +72,7 @@ public class GroupQaService {
             GroupRepository groupRepository,
             QaAgentClient agentClient,
             @Value("${server.port:18080}") int serverPort,
-            @Value("${weibo.qa.timeout-seconds:180}") int timeoutSeconds) {
+            @Value("${weibo.qa.timeout-seconds:1800}") int timeoutSeconds) {
         this.agentRepository = agentRepository;
         this.sessionRepository = sessionRepository;
         this.turnRepository = turnRepository;
@@ -569,7 +569,7 @@ public class GroupQaService {
     private void sendEvent(SseEmitter emitter, String name, GroupQaStreamEvent payload) {
         try {
             emitter.send(SseEmitter.event().name(name).data(payload));
-        } catch (IOException ignored) {
+        } catch (IOException | IllegalStateException ignored) {
             return;
         }
     }

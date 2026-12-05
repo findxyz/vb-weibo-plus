@@ -151,7 +151,9 @@ public class AcpAgentClient implements QaAgentClient {
     void evictIdleConnections() {
         long now = System.currentTimeMillis();
         connections.forEach((key, connection) -> {
-            if (!connection.isAlive() || now - connection.lastUsedMillis() >= idleTimeoutMillis) {
+            if (!connection.isAlive()
+                    || (!connection.hasActiveTurns()
+                            && now - connection.lastUsedMillis() >= idleTimeoutMillis)) {
                 if (connections.remove(key, connection)) {
                     connection.close();
                 }
