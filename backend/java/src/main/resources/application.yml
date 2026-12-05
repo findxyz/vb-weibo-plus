@@ -25,6 +25,9 @@ weibo:
     model: ${WEIBO_AI_MODEL:deepseek-v4-flash}
     timeout-seconds: ${WEIBO_AI_TIMEOUT:120}
     system-prompt: ${WEIBO_AI_SYSTEM_PROMPT:请用中文回复分析结果。}
+  qa:
+    timeout-seconds: ${WEIBO_QA_TIMEOUT:180}
+    idle-timeout-seconds: ${WEIBO_QA_IDLE_TIMEOUT:900}
 
 spring:
   servlet:
@@ -32,7 +35,7 @@ spring:
       max-file-size: 20MB
       max-request-size: 21MB
   datasource:
-    url: jdbc:sqlite:${weibo.database-path}?busy_timeout=5000&journal_mode=WAL
+    url: jdbc:sqlite:${weibo.database-path}?busy_timeout=10000&journal_mode=WAL&transaction_mode=IMMEDIATE
     driver-class-name: org.sqlite.JDBC
   jpa:
     database-platform: org.hibernate.community.dialect.SQLiteDialect
