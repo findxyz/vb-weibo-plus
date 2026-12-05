@@ -938,14 +938,20 @@ pub(crate) fn build_prompt(
         .map(|time| time.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_else(|_| now_text.clone());
     let brief_url = format!("http://localhost:{server_port}/chat/messages/brief");
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let curl_note = if cfg!(windows) {
+        "Windows PowerShell 中请直接调用 curl.exe（不要用会被别名为 Invoke-WebRequest 的 curl），并加 --noproxy localhost；接口返回 UTF-8 JSON"
+    } else {
+        "调用 curl 时加 --noproxy localhost；接口返回 UTF-8 JSON"
+    };
     let curl_cmd = format!(
-        "curl --noproxy localhost -sS -G \"{brief_url}\" --data \"gid={gid}&page=1&size=100\" --data-urlencode \"start={three_days_ago_text}\" --data-urlencode \"end={now_text}\""
+        "{curl_bin} --noproxy localhost -sS -G \"{brief_url}\" --data \"gid={gid}&page=1&size=100\" --data-urlencode \"start={three_days_ago_text}\" --data-urlencode \"end={now_text}\""
     );
     if !external_session_id.trim().is_empty() {
         return [
             format!("当前时间（Asia/Shanghai）：{now_text}，当前群聊 gid = {gid}。"),
             format!(
-                "如需要补充查证本地群聊记录，请调用只读精简接口（固定 gid={gid}，调用 curl 时加 --noproxy localhost）："
+                "如需要补充查证本地群聊记录，请调用只读精简接口（固定 gid = {gid}；{curl_note}）："
             ),
             curl_cmd,
             "直接用中文 Markdown 回答最新问题：".to_owned(),
@@ -958,7 +964,7 @@ pub(crate) fn build_prompt(
             .to_owned(),
         format!("当前群聊：{group_name}（gid = {gid}），当前时间（Asia/Shanghai）：{now_text}。"),
         format!(
-            "你可以通过以下本地只读精简接口翻查当前群的聊天记录（必须固定 gid={gid}，不得查询其他群；调用 curl 时加 --noproxy localhost）："
+            "你可以通过以下本地只读精简接口翻查当前群的聊天记录（必须固定 gid = {gid}，不得查询其他群；{curl_note}）："
         ),
         curl_cmd,
         "接口说明：按时间倒序分页返回 total 与精简消息列表（mid、senderName、text、createdAt）；start、end（格式 yyyy-MM-dd HH:mm:ss）、senderName、keyword 均为可选参数，可按需翻页。"

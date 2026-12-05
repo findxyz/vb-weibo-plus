@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -189,10 +190,13 @@ class GroupQaServiceTest {
         assertThat(capturedConfig.get().agentId()).isEqualTo("a-1");
         assertThat(capturedConfig.get().effort()).isEqualTo("high");
         assertThat(capturedConfig.get().model()).isEqualTo("gemini-2.5-pro");
+        boolean windows =
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         assertThat(capturedPrompt.get())
                 .contains("http://localhost:18080/chat/messages/brief")
                 .contains("gid=100")
-                .contains("--noproxy localhost")
+                .contains((windows ? "curl.exe" : "curl") + " --noproxy localhost")
+                .contains("UTF-8 JSON")
                 .contains("最近三天群里发生了什么？");
 
         verify(sessionRepository)

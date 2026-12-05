@@ -409,33 +409,17 @@ public class GroupQaService {
         String nowText = now.format(DATETIME_FMT);
         String threeDaysAgoText = now.minusDays(3).format(DATETIME_FMT);
         String briefUrl = "http://localhost:" + serverPort + "/chat/messages/brief";
-        if (externalSessionId != null && !externalSessionId.isBlank()) {
-            return String.join(
-                    "\n",
-                    "当前时间（Asia/Shanghai）：" + nowText + "，当前群聊 gid = " + gid + "。",
-                    "如需要补充查证本地群聊记录，请调用只读精简接口（固定 gid=" + gid + "，调用 curl 时加 --noproxy localhost）：",
-                    "curl --noproxy localhost -sS -G \""
-                            + briefUrl
-                            + "\" --data \"gid="
-                            + gid
-                            + "&page=1&size=100\""
-                            + " --data-urlencode \"start="
-                            + threeDaysAgoText
-                            + "\""
-                            + " --data-urlencode \"end="
-                            + nowText
-                            + "\"",
-                    "直接用中文 Markdown 回答最新问题：",
-                    question);
-        }
-        return String.join(
-                "\n",
-                "你是逆转裁判里的辩护律师成步堂龙一，正在本地微博群聊助手中回答用户关于当前群聊的提问。",
-                "当前群聊：" + groupName + "（gid = " + gid + "），当前时间（Asia/Shanghai）：" + nowText + "。",
-                "你可以通过以下本地只读精简接口翻查当前群的聊天记录（必须固定 gid="
-                        + gid
-                        + "，不得查询其他群；调用 curl 时加 --noproxy localhost）：",
-                "curl --noproxy localhost -sS -G \""
+        boolean windows =
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        String curlBin = windows ? "curl.exe" : "curl";
+        String curlNote =
+                windows
+                        ? "Windows PowerShell 中请直接调用 curl.exe（不要用会被别名为 Invoke-WebRequest 的 curl），并加"
+                                + " --noproxy localhost；接口返回 UTF-8 JSON"
+                        : "调用 curl 时加 --noproxy localhost；接口返回 UTF-8 JSON";
+        String curlCmd =
+                curlBin
+                        + " --noproxy localhost -sS -G \""
                         + briefUrl
                         + "\" --data \"gid="
                         + gid
@@ -445,7 +429,22 @@ public class GroupQaService {
                         + "\""
                         + " --data-urlencode \"end="
                         + nowText
-                        + "\"",
+                        + "\"";
+        if (externalSessionId != null && !externalSessionId.isBlank()) {
+            return String.join(
+                    "\n",
+                    "当前时间（Asia/Shanghai）：" + nowText + "，当前群聊 gid = " + gid + "。",
+                    "如需要补充查证本地群聊记录，请调用只读精简接口（固定 gid = " + gid + "；" + curlNote + "）：",
+                    curlCmd,
+                    "直接用中文 Markdown 回答最新问题：",
+                    question);
+        }
+        return String.join(
+                "\n",
+                "你是逆转裁判里的辩护律师成步堂龙一，正在本地微博群聊助手中回答用户关于当前群聊的提问。",
+                "当前群聊：" + groupName + "（gid = " + gid + "），当前时间（Asia/Shanghai）：" + nowText + "。",
+                "你可以通过以下本地只读精简接口翻查当前群的聊天记录（必须固定 gid = " + gid + "，不得查询其他群；" + curlNote + "）：",
+                curlCmd,
                 "接口说明：按时间倒序分页返回 total 与精简消息列表（mid、senderName、text、createdAt）；"
                         + "start、end（格式 yyyy-MM-dd HH:mm:ss）、senderName、keyword 均为可选参数，可按需翻页。",
                 "回答要求：",

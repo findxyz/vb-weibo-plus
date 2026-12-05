@@ -448,7 +448,13 @@ async fn qa_stream_persists_session_turns_locks_model_and_rejects_agent_switch()
 
     let first_prompt = backend.captured_prompts.lock().unwrap()[0].clone();
     assert!(first_prompt.contains("http://localhost:18080/chat/messages/brief"));
-    assert!(first_prompt.contains("--noproxy localhost"));
+    let expected_curl = if cfg!(windows) {
+        "curl.exe --noproxy localhost"
+    } else {
+        "curl --noproxy localhost"
+    };
+    assert!(first_prompt.contains(expected_curl));
+    assert!(first_prompt.contains("UTF-8 JSON"));
     assert!(first_prompt.contains("gid=100"));
 
     put_json(
