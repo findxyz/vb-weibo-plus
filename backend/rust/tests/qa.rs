@@ -454,6 +454,10 @@ async fn qa_stream_persists_session_turns_locks_model_and_rejects_agent_switch()
         "curl --noproxy localhost"
     };
     assert!(first_prompt.contains(expected_curl));
+    if cfg!(windows) {
+        assert!(first_prompt.contains("优先使用"));
+        assert!(first_prompt.contains("若当前环境只有 Bash，再使用 curl"));
+    }
     assert!(first_prompt.contains("UTF-8 JSON"));
     assert!(first_prompt.contains("gid=100"));
 

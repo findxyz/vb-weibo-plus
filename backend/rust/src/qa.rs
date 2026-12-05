@@ -940,7 +940,7 @@ pub(crate) fn build_prompt(
     let brief_url = format!("http://localhost:{server_port}/chat/messages/brief");
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let curl_note = if cfg!(windows) {
-        "Windows PowerShell 中请直接调用 curl.exe（不要用会被别名为 Invoke-WebRequest 的 curl），并加 --noproxy localhost；接口返回 UTF-8 JSON"
+        "Windows 环境下如有 PowerShell 或 cmd 工具请优先使用（避免使用可能无法启动或无法访问 localhost 的 Bash / WSL），在 PowerShell 中直接调用 curl.exe（不要用会被别名为 Invoke-WebRequest 的 curl）并加 --noproxy localhost；若当前环境只有 Bash，再使用 curl；接口返回 UTF-8 JSON"
     } else {
         "调用 curl 时加 --noproxy localhost；接口返回 UTF-8 JSON"
     };
@@ -972,7 +972,7 @@ pub(crate) fn build_prompt(
         "回答要求：".to_owned(),
         "- 先按问题需要调用上述接口查证，切勿编造未查到的聊天内容；".to_owned(),
         "- 语气自然带一点成步堂的律师查案感，但以清晰、准确、简洁为主；".to_owned(),
-        "- 输出纯中文 Markdown，不要输出内部命令细节。".to_owned(),
+        "- 输出纯中文 Markdown，不要输出内部命令、工具名、Shell 类型或重试过程。".to_owned(),
         format!("用户问题：{question}"),
     ]
     .join("\n")

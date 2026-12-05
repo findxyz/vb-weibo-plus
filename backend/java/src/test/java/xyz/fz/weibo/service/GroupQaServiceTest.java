@@ -198,6 +198,9 @@ class GroupQaServiceTest {
                 .contains((windows ? "curl.exe" : "curl") + " --noproxy localhost")
                 .contains("UTF-8 JSON")
                 .contains("最近三天群里发生了什么？");
+        if (windows) {
+            assertThat(capturedPrompt.get()).contains("优先使用").contains("若当前环境只有 Bash，再使用 curl");
+        }
 
         verify(sessionRepository)
                 .insertSession(
