@@ -1,5 +1,12 @@
-import type { GroupQaSessionSummary } from './api';
-import { formatAgentMeta } from './PhoenixAgentConfigView';
+import type { GroupQaAgent, GroupQaSessionSummary } from './api';
+
+function formatSessionMeta(agentName: string | undefined, model: string, effort: string): string {
+  const parts: string[] = [];
+  if (agentName) parts.push(agentName);
+  parts.push(model || '默认模型');
+  if (effort) parts.push(effort);
+  return parts.join(' · ');
+}
 
 function formatSessionTime(timestamp: number): string {
   if (!timestamp) return '';
@@ -12,9 +19,7 @@ function formatSessionTime(timestamp: number): string {
 }
 
 type Props = {
-  busy: boolean;
-  configOpen: boolean;
-  agentCount: number;
+  agents: GroupQaAgent[];
   sessionId: string | null;
   recentSessions: GroupQaSessionSummary[];
   recentLoading: boolean;
@@ -23,17 +28,14 @@ type Props = {
   historyHasMore: boolean;
   historyTotal: number | null;
   historyLoading: boolean;
-  onNewSession: () => void;
   onSelectSession: (id: string) => void;
   onToggleHistory: () => void;
   onLoadMoreHistory: () => void;
-  onToggleConfig: () => void;
+  onClose: () => void;
 };
 
 export default function PhoenixSessionSidebar({
-  busy,
-  configOpen,
-  agentCount,
+  agents,
   sessionId,
   recentSessions,
   recentLoading,
@@ -42,12 +44,13 @@ export default function PhoenixSessionSidebar({
   historyHasMore,
   historyTotal,
   historyLoading,
-  onNewSession,
   onSelectSession,
   onToggleHistory,
   onLoadMoreHistory,
-  onToggleConfig,
+  onClose,
 }: Props) {
+  const agentNames = new Map(agents.map((item) => [item.id, item.name]));
+
   function renderSessionRow(item: GroupQaSessionSummary) {
     return (
       <div
@@ -64,7 +67,7 @@ export default function PhoenixSessionSidebar({
             <span className="phoenix-qa-history-time">{formatSessionTime(item.updatedAt)}</span>
           </span>
           <span className="phoenix-qa-history-meta">
-            {formatAgentMeta(item.provider, item.model, item.effort)}
+            {formatSessionMeta(agentNames.get(item.agentId), item.model, item.effort)}
           </span>
         </button>
       </div>
@@ -72,11 +75,19 @@ export default function PhoenixSessionSidebar({
   }
 
   return (
-    <aside className="phoenix-qa-sidebar" aria-label="历史问答会话">
+    <aside className="phoenix-qa-sidebar phoenix-qa-drawer" aria-label="历史问答会话">
       <div className="phoenix-qa-sidebar-heading">
-        <h3>问答会话</h3>
-        <button type="button" className="phoenix-qa-tool" disabled={busy} onClick={onNewSession}>
-          新对话
+        <h3>
+          <span className="phoenix-qa-emoji" aria-hidden="true">
+            📚
+          </span>
+          问答会话
+        </h3>
+        <button type="button" className="phoenix-qa-tool" onClick={onClose}>
+          <span className="phoenix-qa-emoji" aria-hidden="true">
+            ⬅️
+          </span>
+          收起
         </button>
       </div>
 
@@ -89,15 +100,22 @@ export default function PhoenixSessionSidebar({
           <p className="phoenix-qa-empty">近 3 天暂无问答。</p>
         )}
         {recentSessions.map(renderSessionRow)}
+      </div>
 
+      <div className="phoenix-qa-history-dock">
         <button
           type="button"
           className="phoenix-qa-history-toggle"
           aria-expanded={historyOpen}
           onClick={onToggleHistory}
         >
-          <span>{historyTotal === null ? '历史会话' : `历史会话（${historyTotal}）`}</span>
-          <span>{historyOpen ? '收起' : '展开'}</span>
+          <span className="phoenix-qa-history-toggle-label">
+            <span className="phoenix-qa-emoji" aria-hidden="true">
+              📜
+            </span>
+            历史会话
+          </span>
+          <span className="phoenix-qa-history-count">{historyTotal ?? 0}</span>
         </button>
 
         {historyOpen && (
@@ -113,7 +131,7 @@ export default function PhoenixSessionSidebar({
               <div className="phoenix-qa-load-more-wrap">
                 <button
                   type="button"
-                  className="phoenix-qa-load-more"
+                  className="phoenix-qa-tool"
                   disabled={historyLoading}
                   onClick={onLoadMoreHistory}
                 >
@@ -123,20 +141,6 @@ export default function PhoenixSessionSidebar({
             )}
           </div>
         )}
-      </div>
-
-      <div className="phoenix-qa-sidebar-footer">
-        <button
-          type="button"
-          className={`phoenix-qa-tool phoenix-qa-config-trigger${configOpen ? ' active' : ''}`}
-          disabled={busy}
-          onClick={onToggleConfig}
-        >
-          <span>配置</span>
-          <span className="phoenix-qa-config-badge">
-            {agentCount > 0 ? `${agentCount} 个智能体` : '未配置'}
-          </span>
-        </button>
       </div>
     </aside>
   );

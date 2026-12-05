@@ -106,8 +106,9 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const [reactionPose, setReactionPose] = useState<PhoenixPose | null>(null);
   const [stage, setStage] = useState<QaStage>('idle');
   const [open, setOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [unreadDone, setUnreadDone] = useState(false);
 
   const [agents, setAgents] = useState<GroupQaAgent[]>([]);
@@ -131,7 +132,6 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const [errorText, setErrorText] = useState('');
   const [markdown, setMarkdown] = useState<Markdown | null>(null);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const lastRandomRef = useRef<PhoenixPose | null>(null);
   const reactionTimersRef = useRef<number[]>([]);
   const streamControllerRef = useRef<AbortController | null>(null);
@@ -139,26 +139,41 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const openRef = useRef(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const agentMenuRef = useRef<HTMLDivElement>(null);
+  const agentTriggerRef = useRef<HTMLButtonElement>(null);
 
   openRef.current = open;
   sessionIdRef.current = sessionId;
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+    if (!agentMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (agentMenuRef.current?.contains(target) || agentTriggerRef.current?.contains(target)) {
+        return;
+      }
+      setAgentMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [agentMenuOpen]);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const handleClose = () => {
-      setOpen(false);
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (agentMenuOpen) {
+          setAgentMenuOpen(false);
+        } else if (sidebarOpen) {
+          setSidebarOpen(false);
+        } else {
+          setOpen(false);
+        }
+      }
     };
-    dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
-  }, []);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, agentMenuOpen, sidebarOpen]);
 
   function triggerReaction(sequence: readonly { pose: PhoenixPose; durationMs: number }[]) {
     clearTimerList(reactionTimersRef.current);
@@ -185,7 +200,9 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     streamControllerRef.current = null;
     clearTimerList(reactionTimersRef.current);
     setOpen(false);
+    setSidebarOpen(false);
     setConfigOpen(false);
+    setAgentMenuOpen(false);
     setUnreadDone(false);
     setStage('idle');
     setReactionPose(null);
@@ -266,6 +283,16 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
       .finally(() => {
         if (active) setRecentLoading(false);
       });
+
+    void fetchQaSessions(gid, 'history', 1, HISTORY_SESSION_PAGE_SIZE, controller.signal)
+      .then((page) => {
+        if (!active) return;
+        setHistorySessions(page.items);
+        setHistoryPage(page.page);
+        setHistoryHasMore(page.hasMore);
+        setHistoryTotal(page.total);
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -352,6 +379,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
       if (detail.agentId && agents.some((item) => item.id === detail.agentId)) {
         setSelectedAgentId(detail.agentId);
       }
+      setSidebarOpen(false);
       setConfigOpen(false);
     } catch (error) {
       setErrorText(error instanceof HttpError ? error.message : '加载历史会话失败。');
@@ -366,12 +394,14 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     setSessionEffort('');
     setTurns([]);
     setErrorText('');
+    setSidebarOpen(false);
     setConfigOpen(false);
     inputRef.current?.focus();
   }
 
   function handleAgentChange(nextId: string) {
     setSelectedAgentId(nextId);
+    setAgentMenuOpen(false);
     if (nextId && sessionAgentId && nextId !== sessionAgentId) {
       setSessionId(null);
       setSessionAgentId('');
@@ -558,85 +588,86 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const canAsk = hasAgent && !sessionAgentMissing;
   const displayModel = sessionLocked ? sessionModel : (selectedAgent?.model ?? '');
   const displayEffort = sessionLocked ? sessionEffort : (selectedAgent?.effort ?? '');
-  const activeSession =
-    recentSessions.find((item) => item.id === sessionId) ??
-    historySessions.find((item) => item.id === sessionId) ??
-    null;
-  const headerSubtitle = configOpen ? '智能体配置' : activeSession ? activeSession.title : '';
+  const displayAgent =
+    sessionLocked && sessionAgentId
+      ? (agents.find((item) => item.id === sessionAgentId) ?? null)
+      : selectedAgent;
+  const displayAgentLabel = sessionAgentMissing
+    ? '已删除配置'
+    : (displayAgent?.name ?? '选择智能体');
 
   return (
     <div className="phoenix-companion" data-pose={activePose} data-stage={stage}>
-      <dialog
-        ref={dialogRef}
-        className="phoenix-qa-dialog"
-        aria-labelledby="phoenix-qa-title"
-        onClick={(event) => {
-          if (event.target === dialogRef.current) setOpen(false);
-        }}
-      >
-        <div className="phoenix-qa-window">
-          <header className="phoenix-qa-titlebar">
-            <h2 id="phoenix-qa-title">
-              {headerSubtitle
-                ? `成步堂龙一 · ${groupTitle} / ${headerSubtitle}`
-                : `成步堂龙一 · ${groupTitle}`}
-            </h2>
-            {busy && <span className="phoenix-qa-title-stage">{stageHint(stage)}</span>}
-            <div className="phoenix-qa-title-controls">
-              <button
-                type="button"
-                className="phoenix-qa-sidebar-toggle"
-                aria-label={sidebarOpen ? '收起会话栏' : '展开会话栏'}
-                aria-pressed={sidebarOpen}
-                onClick={() => setSidebarOpen((value) => !value)}
-              />
-              <button
-                type="button"
-                className="phoenix-qa-close"
-                aria-label="关闭"
-                onClick={() => setOpen(false)}
-              />
-            </div>
-          </header>
+      {open && (
+        <section
+          className="phoenix-qa-dialog"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="phoenix-qa-title"
+        >
+          <div className="phoenix-qa-window">
+            <header className="phoenix-qa-titlebar">
+              <h2 id="phoenix-qa-title">{`⚖️ 成步堂龙一 · ${groupTitle}`}</h2>
+              <div className="phoenix-qa-title-controls">
+                <button
+                  type="button"
+                  className="phoenix-qa-close"
+                  aria-label="关闭"
+                  onClick={() => setOpen(false)}
+                />
+              </div>
+            </header>
 
-          <div className={`phoenix-qa-layout${sidebarOpen ? '' : ' sidebar-hidden'}`}>
-            {sidebarOpen && (
-              <PhoenixSessionSidebar
-                busy={busy}
-                configOpen={configOpen}
-                agentCount={agents.length}
-                sessionId={sessionId}
-                recentSessions={recentSessions}
-                recentLoading={recentLoading}
-                historyOpen={historyOpen}
-                historySessions={historySessions}
-                historyHasMore={historyHasMore}
-                historyTotal={historyTotal}
-                historyLoading={historyLoading}
-                onNewSession={handleNewSession}
-                onSelectSession={(id) => {
-                  void handleSelectSession(id);
-                }}
-                onToggleHistory={handleToggleHistory}
-                onLoadMoreHistory={() => {
-                  void loadHistorySessions(historyPage + 1, true);
-                }}
-                onToggleConfig={() => setConfigOpen((value) => !value)}
-              />
-            )}
-
-            <div className="phoenix-qa-main">
+            <div className="phoenix-qa-body-shell">
               {configOpen ? (
                 <PhoenixAgentConfigView
                   agents={agents}
-                  selectedAgentId={selectedAgentId}
-                  onSelectAgent={handleAgentChange}
                   onAgentSaved={handleAgentSaved}
                   onAgentDeleted={handleAgentDeleted}
                   onBack={() => setConfigOpen(false)}
                 />
               ) : (
                 <div className="phoenix-qa-chat-view">
+                  <div className="phoenix-qa-topbar">
+                    <button
+                      type="button"
+                      className="phoenix-qa-tool"
+                      aria-expanded={sidebarOpen}
+                      onClick={() => setSidebarOpen((value) => !value)}
+                    >
+                      <span className="phoenix-qa-emoji" aria-hidden="true">
+                        📚
+                      </span>
+                      会话
+                    </button>
+                    <button
+                      type="button"
+                      className="phoenix-qa-tool"
+                      disabled={busy}
+                      onClick={handleNewSession}
+                    >
+                      <span className="phoenix-qa-emoji" aria-hidden="true">
+                        ✨
+                      </span>
+                      新对话
+                    </button>
+                    <div className="phoenix-qa-topbar-right">
+                      <button
+                        type="button"
+                        className="phoenix-qa-tool"
+                        disabled={busy}
+                        onClick={() => {
+                          setSidebarOpen(false);
+                          setConfigOpen(true);
+                        }}
+                      >
+                        <span className="phoenix-qa-emoji" aria-hidden="true">
+                          🧰
+                        </span>
+                        配置
+                      </button>
+                    </div>
+                  </div>
                   <div className="phoenix-qa-body" ref={bodyRef}>
                     <div className="phoenix-qa-thread">
                       {agentsLoaded && !hasAgent ? (
@@ -644,25 +675,19 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
                           <p>尚未配置任何智能体，请先添加配置后再使用群聊问答功能。</p>
                           <button
                             type="button"
-                            className="phoenix-qa-send"
+                            className="phoenix-qa-tool"
                             onClick={() => setConfigOpen(true)}
                           >
+                            <span className="phoenix-qa-emoji" aria-hidden="true">
+                              ⚙️
+                            </span>
                             立即配置
                           </button>
                         </div>
                       ) : turns.length === 0 ? (
-                        <div className="phoenix-qa-welcome">
-                          <img
-                            className="phoenix-qa-welcome-sprite"
-                            src={POSE_ASSETS[activePose]}
-                            alt=""
-                            draggable={false}
-                          />
-                          <strong>向成步堂龙一提问</strong>
-                          <p>
-                            {`问我关于「${groupTitle}」的任何问题，例如：最近三天群里发生了什么新鲜事？`}
-                          </p>
-                        </div>
+                        <p className="phoenix-qa-welcome">
+                          {`问我关于「${groupTitle}」的问题，例如：最近三天群里聊了什么？`}
+                        </p>
                       ) : (
                         turns.map((turn) => (
                           <div key={turn.id} className="phoenix-qa-turn">
@@ -701,91 +726,134 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
                     </div>
                   </div>
 
-                  <footer className="phoenix-qa-footer">
-                    <div className="phoenix-qa-composer">
-                      <textarea
-                        ref={inputRef}
-                        className="phoenix-qa-input"
-                        rows={2}
-                        value={draft}
-                        placeholder={
-                          sessionAgentMissing
-                            ? '该会话原智能体配置已删除，请点击「新对话」重新提问'
-                            : hasAgent
-                              ? '向成步堂提问…（Enter 发送，Shift+Enter 换行）'
-                              : '请先在左侧「配置」中添加智能体'
-                        }
-                        disabled={busy || !canAsk}
-                        onChange={(event) => setDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey &&
-                            !event.nativeEvent.isComposing
-                          ) {
-                            event.preventDefault();
-                            void handleSend();
-                          }
-                        }}
-                      />
-                      <div className="phoenix-qa-composer-bar">
-                        <span className="phoenix-qa-composer-hint">
-                          {sessionLocked
-                            ? `${displayModel || '默认模型'}${displayEffort ? ` · ${displayEffort}` : ''}（会话已锁定）`
-                            : selectedAgent
-                              ? `${displayModel || '默认模型'}${displayEffort ? ` · ${displayEffort}` : ''}`
-                              : '未配置智能体'}
-                        </span>
-                        <div className="phoenix-qa-composer-actions">
-                          {agents.length > 0 && (
-                            <select
-                              className="phoenix-qa-agent-select"
-                              aria-label="选择智能体配置"
-                              value={
-                                sessionLocked && sessionAgentId ? sessionAgentId : selectedAgentId
-                              }
-                              disabled={busy || sessionLocked}
-                              onChange={(event) => handleAgentChange(event.target.value)}
+                  <div className="phoenix-qa-composer">
+                    <div className="phoenix-qa-composer-tools">
+                      {(agents.length > 0 || sessionAgentMissing) && (
+                        <div className="phoenix-qa-agent-picker">
+                          <button
+                            ref={agentTriggerRef}
+                            type="button"
+                            className="phoenix-qa-tool phoenix-qa-agent-trigger"
+                            aria-label="选择智能体配置"
+                            aria-haspopup="listbox"
+                            aria-expanded={agentMenuOpen}
+                            disabled={busy || sessionLocked}
+                            onClick={() => setAgentMenuOpen((value) => !value)}
+                          >
+                            <span className="phoenix-qa-emoji" aria-hidden="true">
+                              🤖
+                            </span>
+                            <span>{displayAgentLabel}</span>
+                          </button>
+                          {agentMenuOpen && !sessionLocked && !busy && (
+                            <div
+                              ref={agentMenuRef}
+                              className="phoenix-qa-agent-menu"
+                              role="listbox"
+                              aria-label="智能体列表"
                             >
                               {agents.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                  {item.name}
-                                </option>
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={item.id === selectedAgentId}
+                                  className={`phoenix-qa-agent-option${item.id === selectedAgentId ? ' active' : ''}`}
+                                  onClick={() => handleAgentChange(item.id)}
+                                >
+                                  <span>{item.name}</span>
+                                </button>
                               ))}
-                            </select>
-                          )}
-                          {busy ? (
-                            <button
-                              type="button"
-                              className="phoenix-qa-stop"
-                              onClick={() => {
-                                void handleStop();
-                              }}
-                            >
-                              停止
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="phoenix-qa-send"
-                              disabled={!canAsk || !draft.trim()}
-                              onClick={() => {
-                                void handleSend();
-                              }}
-                            >
-                              提问
-                            </button>
+                            </div>
                           )}
                         </div>
-                      </div>
+                      )}
+                      <span className="phoenix-qa-composer-meta">
+                        {sessionLocked
+                          ? `${displayModel || '默认模型'}${displayEffort ? ` · ${displayEffort}` : ''}（会话已锁定）`
+                          : selectedAgent
+                            ? `${displayModel || '默认模型'}${displayEffort ? ` · ${displayEffort}` : ''}`
+                            : '未配置智能体'}
+                      </span>
+                      {busy && (
+                        <button
+                          type="button"
+                          className="phoenix-qa-tool phoenix-qa-stop"
+                          onClick={() => {
+                            void handleStop();
+                          }}
+                        >
+                          <span className="phoenix-qa-stop-icon" aria-hidden="true" />
+                          停止
+                        </button>
+                      )}
                     </div>
-                  </footer>
+                    <textarea
+                      ref={inputRef}
+                      className="phoenix-qa-input"
+                      value={draft}
+                      placeholder={
+                        sessionAgentMissing
+                          ? '该会话原智能体配置已删除，请点击「新对话」重新提问'
+                          : hasAgent
+                            ? '向成步堂提问，按 Enter 发送'
+                            : '请先点击上方「配置」添加智能体'
+                      }
+                      disabled={busy || !canAsk}
+                      onChange={(event) => setDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'Enter' &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          void handleSend();
+                        }
+                      }}
+                    />
+                    <span
+                      className={`phoenix-qa-composer-hint${busy ? ' is-busy' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {busy ? stageHint(stage) : '按下 Enter 发送内容 / Shift+Enter 换行'}
+                    </span>
+                  </div>
                 </div>
+              )}
+              {!configOpen && sidebarOpen && (
+                <>
+                  <button
+                    type="button"
+                    className="phoenix-qa-drawer-veil"
+                    aria-label="收起会话列表"
+                    onClick={() => setSidebarOpen(false)}
+                  />
+                  <PhoenixSessionSidebar
+                    agents={agents}
+                    sessionId={sessionId}
+                    recentSessions={recentSessions}
+                    recentLoading={recentLoading}
+                    historyOpen={historyOpen}
+                    historySessions={historySessions}
+                    historyHasMore={historyHasMore}
+                    historyTotal={historyTotal}
+                    historyLoading={historyLoading}
+                    onSelectSession={(id) => {
+                      void handleSelectSession(id);
+                    }}
+                    onToggleHistory={handleToggleHistory}
+                    onLoadMoreHistory={() => {
+                      void loadHistorySessions(historyPage + 1, true);
+                    }}
+                    onClose={() => setSidebarOpen(false)}
+                  />
+                </>
               )}
             </div>
           </div>
-        </div>
-      </dialog>
+        </section>
+      )}
       <button
         type="button"
         className={`phoenix-companion-button${unreadDone ? ' has-unread' : ''}`}

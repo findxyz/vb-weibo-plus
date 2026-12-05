@@ -4358,9 +4358,13 @@ test('chat_phoenix_companion_requires_agent_config_supports_stream_and_history_l
   await expect(dialog.locator('.phoenix-qa-unconfigured')).toBeVisible();
   await expect(dialog.locator('.phoenix-qa-input')).toBeDisabled();
 
+  await expect(dialog.locator('.phoenix-qa-drawer')).toHaveCount(0);
+  await dialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '会话' }).click();
+  await expect(dialog.locator('.phoenix-qa-drawer')).toBeVisible();
   await expect(dialog.locator('.phoenix-qa-history-row')).toHaveCount(1);
   await expect(dialog.locator('.phoenix-qa-history-delete')).toHaveCount(0);
   await expect(dialog.locator('.phoenix-qa-search')).toHaveCount(0);
+  await expect(dialog.locator('.phoenix-qa-history-count')).toHaveText('7');
   await dialog.locator('.phoenix-qa-history-toggle').click();
   await expect(dialog.locator('.phoenix-qa-history-archive .phoenix-qa-history-row')).toHaveCount(
     5,
@@ -4369,41 +4373,61 @@ test('chat_phoenix_companion_requires_agent_config_supports_stream_and_history_l
   await expect(dialog.locator('.phoenix-qa-history-archive .phoenix-qa-history-row')).toHaveCount(
     7,
   );
+  await dialog.locator('.phoenix-qa-drawer').getByRole('button', { name: '收起' }).click();
+  await expect(dialog.locator('.phoenix-qa-drawer')).toHaveCount(0);
 
   await dialog.getByRole('button', { name: '立即配置' }).click();
-  await expect(dialog.locator('#phoenix-qa-model-field option')).toHaveCount(1);
-  await expect(dialog.getByLabel('思考强度').locator('option')).toHaveCount(1);
+  await expect(dialog.locator('#phoenix-qa-model-field')).toBeDisabled();
+  await expect(dialog.getByLabel('思考强度')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: '添加配置' })).toBeDisabled();
   await dialog.getByPlaceholder('例如：主力智能体').fill('主力智能体');
   await dialog.getByPlaceholder('例如：C:/tools/agent.exe acp').fill('C:/tools/agent.exe acp');
-  await dialog.getByPlaceholder('例如：http://127.0.0.1:7897').fill('http://localhost:7897');
-  await dialog.getByRole('button', { name: '探测选项' }).click();
+  await dialog.getByRole('button', { name: '填入示例' }).click();
+  await expect(dialog.locator('#phoenix-qa-proxy-field')).toHaveValue('http://127.0.0.1:7897');
+  await expect(dialog.getByRole('button', { name: '添加配置' })).toBeDisabled();
+  await dialog.getByRole('button', { name: '校验' }).click();
+  await expect(dialog.locator('#phoenix-qa-model-field')).toBeEnabled();
   await expect(
-    dialog.locator('#phoenix-qa-model-field option', { hasText: 'Gemini 4 Neon (Medium)' }),
+    dialog.locator('#phoenix-qa-model-field option', { hasText: 'neon-medium' }),
   ).toHaveCount(1);
-  await expect(dialog.getByLabel('思考强度').locator('option', { hasText: 'Medium' })).toHaveCount(
+  await expect(dialog.getByLabel('思考强度').locator('option', { hasText: 'medium' })).toHaveCount(
     1,
   );
+  await expect(dialog.getByRole('button', { name: '添加配置' })).toBeEnabled();
   await dialog.getByRole('button', { name: '添加配置' }).click();
+  await expect(dialog.locator('.phoenix-qa-agent-drawer')).toHaveCount(0);
+  await dialog
+    .locator('.phoenix-qa-config-toolbar')
+    .getByRole('button', { name: '已配置（1）' })
+    .click();
   await expect(dialog.locator('.phoenix-qa-agent-card')).toHaveCount(1);
 
   await dialog.locator('.phoenix-qa-agent-card').getByRole('button', { name: '编辑' }).click();
-  await dialog.getByRole('button', { name: '探测选项' }).click();
+  await expect(dialog.locator('.phoenix-qa-agent-drawer')).toHaveCount(0);
   await expect(
-    dialog.locator('#phoenix-qa-model-field option', { hasText: 'Gemini 4 Neon (Medium)' }),
+    dialog.locator('#phoenix-qa-model-field option', { hasText: 'neon-high' }),
+  ).toHaveCount(1);
+  await dialog.getByRole('button', { name: '校验' }).click();
+  await expect(
+    dialog.locator('#phoenix-qa-model-field option', { hasText: 'neon-medium' }),
   ).toHaveCount(1);
   await dialog.getByRole('button', { name: '取消编辑' }).click();
 
   await dialog.getByRole('button', { name: '返回对话' }).click();
   await expect(dialog.locator('.phoenix-qa-input')).toBeEnabled();
 
+  await dialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '会话' }).click();
   await dialog.locator('.phoenix-qa-history-select').first().click();
+  await expect(dialog.locator('.phoenix-qa-drawer')).toHaveCount(0);
   await expect(dialog.locator('.phoenix-qa-answer')).toContainText('近期回答 1');
-  await expect(dialog.locator('.phoenix-qa-agent-select')).toBeDisabled();
+  await expect(dialog.locator('.phoenix-qa-agent-trigger')).toBeDisabled();
 
   await dialog.getByRole('button', { name: '新对话' }).click();
-  await expect(dialog.locator('.phoenix-qa-agent-select')).toBeEnabled();
+  await expect(dialog.locator('.phoenix-qa-agent-trigger')).toBeEnabled();
+  await expect(dialog.locator('.phoenix-qa-welcome-sprite')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '提问' })).toHaveCount(0);
   await dialog.locator('.phoenix-qa-input').fill('最近三天群里发生了什么？');
-  await dialog.getByRole('button', { name: '提问' }).click();
+  await dialog.locator('.phoenix-qa-input').press('Enter');
 
   await expect(dialog.locator('.phoenix-qa-markdown h2')).toHaveText('调查结论');
   await expect(dialog.locator('.phoenix-qa-markdown strong')).toHaveText('新版本');
