@@ -75,6 +75,7 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
             format!("无法创建 WebView2 窗口，请检查 Microsoft Edge WebView2 运行时。\n{error}")
         })?;
     center_window(&window);
+    window.set_maximized(true);
     window.set_visible(true);
     let mut minimized = false;
     event_loop.run_return(|event, _, control_flow| match event {
