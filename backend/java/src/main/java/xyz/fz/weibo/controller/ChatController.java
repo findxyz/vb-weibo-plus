@@ -31,6 +31,7 @@ import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.MediaBinary;
+import xyz.fz.weibo.domain.MessageBriefResult;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
 import xyz.fz.weibo.domain.SaveResult;
@@ -115,6 +116,21 @@ public class ChatController {
             @RequestParam int page,
             @RequestParam int size) {
         return chatService.queryMessages(
+                gid, toEpochMillis(start), toEpochMillis(end), senderName, keyword, page, size);
+    }
+
+    @GetMapping("/messages/brief")
+    public MessageBriefResult queryMessagesBrief(
+            @RequestParam long gid,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+                    LocalDateTime start,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+                    LocalDateTime end,
+            @RequestParam(required = false) String senderName,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "100") int size) {
+        return chatService.queryMessagesBrief(
                 gid, toEpochMillis(start), toEpochMillis(end), senderName, keyword, page, size);
     }
 

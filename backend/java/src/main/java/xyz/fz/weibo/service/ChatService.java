@@ -43,6 +43,8 @@ import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.Message;
+import xyz.fz.weibo.domain.MessageBrief;
+import xyz.fz.weibo.domain.MessageBriefResult;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
 import xyz.fz.weibo.domain.MessageView;
@@ -273,6 +275,32 @@ public class ChatService {
                         .orElseGet(() -> messageMapper.toEmptyGroupRecord(gid));
         List<MessageView> items = messageMapper.toMessageViews(result.getContent());
         return new MessageQueryResult(group, items, page, size, result.getTotalElements());
+    }
+
+    public MessageBriefResult queryMessagesBrief(
+            long gid, Long start, Long end, String senderName, String keyword, int page, int size) {
+        validateGid(gid);
+        validateQuery(start, end, page, size);
+        Page<MessageEntity> result =
+                messageRepository.findPage(
+                        gid,
+                        start,
+                        end,
+                        senderName,
+                        keyword,
+                        MessageRepository.pageRequest(page, size));
+        List<MessageBrief> items =
+                result.getContent().stream()
+                        .map(entity ->
+                                new MessageBrief(
+                                        entity.getMid(),
+                                        entity.getSenderName(),
+                                        entity.getText(),
+                                        Instant.ofEpochMilli(entity.getCreatedAt())
+                                                .atZone(REQUEST_TIME_ZONE)
+                                                .format(LOG_TIMESTAMP_FORMAT)))
+                        .toList();
+        return new MessageBriefResult(gid, result.getTotalElements(), page, size, items);
     }
 
     public MessageCursorResult queryMessagesByCursor(

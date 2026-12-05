@@ -48,6 +48,8 @@ import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
 import xyz.fz.weibo.domain.MediaBinary;
+import xyz.fz.weibo.domain.MessageBrief;
+import xyz.fz.weibo.domain.MessageBriefResult;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
 import xyz.fz.weibo.domain.MessageView;
@@ -975,6 +977,34 @@ class ChatControllerTest {
                 .andExpect(status().isBadRequest());
         mockMvc.perform(multipart("/chat/messages/sendVideo").param("gid", "101"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void query_messages_brief_returns_compact_fields() throws Exception {
+        when(chatService.queryMessagesBrief(101L, null, null, null, "热搜", 1, 50))
+                .thenReturn(
+                        new MessageBriefResult(
+                                101L,
+                                1L,
+                                1,
+                                50,
+                                List.of(
+                                        new MessageBrief(
+                                                999L, "小明", "今天热搜第一", "2026-12-05 12:00:00"))));
+
+        mockMvc.perform(
+                        get("/chat/messages/brief")
+                                .param("gid", "101")
+                                .param("keyword", "热搜")
+                                .param("page", "1")
+                                .param("size", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gid").value(101))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].mid").value(999))
+                .andExpect(jsonPath("$.items[0].senderName").value("小明"))
+                .andExpect(jsonPath("$.items[0].text").value("今天热搜第一"))
+                .andExpect(jsonPath("$.items[0].senderAvatar").doesNotExist());
     }
 
     private Group group(long gid) {
