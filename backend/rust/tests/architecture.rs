@@ -16,6 +16,7 @@ fn storage_and_configuration_keep_their_dependency_boundaries() {
             include_str!("../src/chat/store.rs"),
             &["CursorQuery", "MessageQuery", "empty_group", "string"][..],
         ),
+        ("qa::store", include_str!("../src/qa/store.rs"), &[][..]),
     ];
 
     let mut violations = Vec::new();
@@ -143,6 +144,20 @@ fn infrastructure_and_feature_modules_keep_their_boundaries() {
                 "openapi",
                 "post",
                 "static_files",
+            ],
+        ),
+        (
+            "qa",
+            include_str!("../src/qa.rs"),
+            &[
+                "analysis",
+                "chat",
+                "login",
+                "media",
+                "openapi",
+                "post",
+                "static_files",
+                "weibo",
             ],
         ),
     ];

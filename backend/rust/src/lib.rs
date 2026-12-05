@@ -7,6 +7,7 @@ pub mod login;
 mod media;
 mod openapi;
 mod post;
+pub mod qa;
 mod shanghai;
 mod static_files;
 pub mod weibo;
@@ -27,6 +28,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub(crate) ai_http: reqwest::Client,
     pub(crate) post_history: Arc<Mutex<Option<post::HistoryStatus>>>,
+    pub(crate) qa: Arc<qa::QaRuntime>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -41,7 +43,21 @@ pub enum StartupError {
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self, StartupError> {
+        let qa_runtime = Arc::new(qa::QaRuntime::new(&config));
+        Self::with_qa_runtime(config, qa_runtime).await
+    }
+
+    pub async fn with_qa_backend(
+        config: Config,
+        backend: Arc<dyn qa::QaAgentBackend>,
+    ) -> Result<Self, StartupError> {
+        let qa_runtime = Arc::new(qa::QaRuntime::with_backend(backend));
+        Self::with_qa_runtime(config, qa_runtime).await
+    }
+
+    async fn with_qa_runtime(config: Config, qa: Arc<qa::QaRuntime>) -> Result<Self, StartupError> {
         let db = Db::open(&config.database_path).await?;
+        qa::recover_interrupted_turns(&db).await;
         let cookie_path = config.cookie_file.clone();
         let credential =
             tokio::task::spawn_blocking(move || Credential::load(&cookie_path)).await?;
@@ -61,6 +77,7 @@ impl AppState {
             http,
             ai_http,
             post_history: Arc::default(),
+            qa,
         })
     }
 }
@@ -71,6 +88,7 @@ pub fn app(state: AppState) -> Router {
         .merge(post::routes())
         .merge(media::routes())
         .merge(analysis::routes())
+        .merge(qa::routes())
         .merge(openapi::routes(&state.config));
     static_files::configure(routes, &state.config.frontend_dir)
         .layer(DefaultBodyLimit::max(21 * 1024 * 1024))
@@ -79,5 +97,6 @@ pub fn app(state: AppState) -> Router {
 
 pub fn start_background(state: AppState) {
     chat::start_background(state.clone());
-    post::spawn_background(state);
+    post::spawn_background(state.clone());
+    qa::start_background(state);
 }

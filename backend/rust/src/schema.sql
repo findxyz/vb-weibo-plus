@@ -90,3 +90,45 @@ CREATE TABLE IF NOT EXISTS analyses (
 );
 
 CREATE INDEX IF NOT EXISTS idx_analyses_gid_created ON analyses(gid, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS group_qa_agents (
+    id            VARCHAR PRIMARY KEY NOT NULL,
+    name          VARCHAR NOT NULL,
+    provider      VARCHAR NOT NULL,
+    command_path  VARCHAR NOT NULL,
+    proxy         VARCHAR NOT NULL DEFAULT '',
+    model         VARCHAR NOT NULL DEFAULT '',
+    effort        VARCHAR NOT NULL DEFAULT '',
+    created_at    BIGINT NOT NULL,
+    updated_at    BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_qa_sessions (
+    id                   VARCHAR PRIMARY KEY NOT NULL,
+    gid                  BIGINT NOT NULL,
+    title                VARCHAR NOT NULL DEFAULT '',
+    agent_id             VARCHAR NOT NULL DEFAULT '',
+    provider             VARCHAR NOT NULL DEFAULT 'acp',
+    model                VARCHAR NOT NULL DEFAULT '',
+    effort               VARCHAR NOT NULL DEFAULT '',
+    external_session_id  VARCHAR NOT NULL DEFAULT '',
+    created_at           BIGINT NOT NULL,
+    updated_at           BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_qa_sessions_gid_updated
+    ON group_qa_sessions(gid, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS group_qa_turns (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  VARCHAR NOT NULL,
+    question    TEXT NOT NULL,
+    answer      TEXT NOT NULL DEFAULT '',
+    model       VARCHAR NOT NULL DEFAULT '',
+    effort      VARCHAR NOT NULL DEFAULT '',
+    status      VARCHAR NOT NULL DEFAULT 'RUNNING',
+    created_at  BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_qa_turns_session_id
+    ON group_qa_turns(session_id, id ASC);

@@ -54,7 +54,7 @@ impl Db {
 
     fn connect(path: &Path) -> rusqlite::Result<Connection> {
         let connection = Connection::open(path)?;
-        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.busy_timeout(Duration::from_secs(10))?;
         Ok(connection)
     }
 }

@@ -146,6 +146,57 @@ pub(super) fn query_messages(
     )
 }
 
+pub(super) struct BriefMessageRow {
+    pub(super) mid: i64,
+    pub(super) sender_name: String,
+    pub(super) text: String,
+    pub(super) created_at: i64,
+}
+
+pub(super) fn query_messages_brief(
+    connection: &Connection,
+    query: MessageQuery,
+    start: Option<i64>,
+    end: Option<i64>,
+) -> rusqlite::Result<(i64, Vec<BriefMessageRow>)> {
+    let sender = query.sender_name.filter(|name| !name.trim().is_empty());
+    let keyword = query
+        .keyword
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| {
+            format!(
+                "%{}%",
+                text.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            )
+        });
+    let filter = "gid = ?1 AND (?2 IS NULL OR created_at >= ?2) AND (?3 IS NULL OR created_at <= ?3) AND (?4 IS NULL OR sender_name = ?4) AND (?5 IS NULL OR text LIKE ?5 ESCAPE '\\')";
+    let total: i64 = connection.query_row(
+        &format!("SELECT COUNT(*) FROM messages WHERE {filter}"),
+        params![query.gid, start, end, sender, keyword],
+        |row| row.get(0),
+    )?;
+    let mut statement = connection.prepare(&format!(
+        "SELECT mid, sender_name, text, created_at FROM messages WHERE {filter} ORDER BY created_at DESC, mid DESC LIMIT ?6 OFFSET ?7"
+    ))?;
+    let offset = (query.page - 1).saturating_mul(query.size);
+    let rows = statement
+        .query_map(
+            params![query.gid, start, end, sender, keyword, query.size, offset],
+            |row| {
+                Ok(BriefMessageRow {
+                    mid: row.get(0)?,
+                    sender_name: row_string(row, 1)?,
+                    text: row_string(row, 2)?,
+                    created_at: row.get(3)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((total, rows))
+}
+
 pub(super) fn query_cursor(connection: &Connection, query: CursorQuery) -> rusqlite::Result<Value> {
     let after = query.after_created_at.zip(query.after_mid);
     let before = query.before_created_at.zip(query.before_mid);

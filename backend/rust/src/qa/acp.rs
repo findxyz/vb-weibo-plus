@@ -1,0 +1,1953 @@
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::hidden_process::{HiddenProcess, HiddenProcessLauncher};
+
+pub(crate) const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+const HANDSHAKE_TIMEOUT_SECS: u64 = 60;
+const SESSION_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_TURN_TIMEOUT_SECS: u64 = 1800;
+const MAX_STDERR_CHARS: usize = 8192;
+const ERROR_DETAIL_LIMIT: usize = 400;
+const DEFAULT_OUTPUT_LIMIT: usize = 1_048_576;
+
+#[derive(Clone, Debug)]
+pub struct QaAgentRunConfig {
+    pub agent_id: String,
+    pub provider: String,
+    pub command_path: String,
+    pub proxy: String,
+    pub model: String,
+    pub effort: String,
+    pub timeout_seconds: u64,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct QaAgentOption {
+    pub value: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct QaAgentOptions {
+    pub models: Vec<QaAgentOption>,
+    pub efforts: Vec<QaAgentOption>,
+}
+
+#[derive(Clone, Debug)]
+pub struct QaAgentResult {
+    pub external_session_id: String,
+    pub answer: String,
+}
+
+pub trait QaAgentListener: Send + Sync {
+    fn on_session(&self, external_session_id: &str);
+    fn on_tool_call(&self, tool_name: &str);
+    fn on_delta(&self, chunk: &str);
+}
+
+pub type CancelAction = Arc<dyn Fn() + Send + Sync>;
+pub type CancelRegistrar = Box<dyn FnOnce(CancelAction) + Send>;
+
+pub trait QaAgentBackend: Send + Sync {
+    fn discover_options(&self, config: &QaAgentRunConfig) -> Result<QaAgentOptions, String>;
+
+    fn run(
+        &self,
+        config: &QaAgentRunConfig,
+        external_session_id: &str,
+        prompt: &str,
+        listener: Arc<dyn QaAgentListener>,
+        cancel_registrar: CancelRegistrar,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<QaAgentResult, String>;
+
+    fn evict(&self, config: &QaAgentRunConfig);
+    fn evict_idle(&self);
+    fn shutdown(&self);
+}
+
+pub struct AcpAgentClient {
+    launcher: Arc<HiddenProcessLauncher>,
+    working_directory: PathBuf,
+    idle_timeout_millis: u64,
+    connections: Mutex<HashMap<String, Arc<AcpConnection>>>,
+    connection_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl AcpAgentClient {
+    pub fn new(idle_timeout: Duration) -> Self {
+        let workspace = std::env::temp_dir().join("weibo-plus-qa-workspace");
+        Self::with_workspace(workspace, idle_timeout)
+    }
+
+    pub fn with_workspace(working_directory: PathBuf, idle_timeout: Duration) -> Self {
+        let idle_timeout_millis = idle_timeout.as_millis().max(30_000) as u64;
+        Self {
+            launcher: Arc::new(HiddenProcessLauncher::new()),
+            working_directory,
+            idle_timeout_millis,
+            connections: Mutex::new(HashMap::new()),
+            connection_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_connection_count(&self) -> usize {
+        self.connections
+            .lock()
+            .map(|guard| guard.len())
+            .unwrap_or(0)
+    }
+
+    fn acquire_connection(&self, config: &QaAgentRunConfig) -> Result<Arc<AcpConnection>, String> {
+        let key = connection_key(config);
+        if let Ok(guard) = self.connections.lock()
+            && let Some(existing) = guard.get(&key)
+            && existing.is_alive()
+        {
+            existing.touch();
+            return Ok(Arc::clone(existing));
+        }
+
+        let lock = {
+            let mut locks = self
+                .connection_locks
+                .lock()
+                .map_err(|_| "获取连接锁失败。".to_owned())?;
+            Arc::clone(
+                locks
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(Mutex::new(()))),
+            )
+        };
+        let _guard = lock.lock().map_err(|_| "获取连接锁失败。".to_owned())?;
+
+        let stale = {
+            let mut map = self
+                .connections
+                .lock()
+                .map_err(|_| "获取连接表失败。".to_owned())?;
+            if let Some(current) = map.get(&key) {
+                if current.is_alive() {
+                    current.touch();
+                    return Ok(Arc::clone(current));
+                }
+                map.remove(&key)
+            } else {
+                None
+            }
+        };
+        if let Some(old) = stale {
+            old.close();
+        }
+
+        let started = self.start_connection(config)?;
+        if let Ok(mut map) = self.connections.lock() {
+            map.insert(key, Arc::clone(&started));
+        }
+        Ok(started)
+    }
+
+    fn start_connection(&self, config: &QaAgentRunConfig) -> Result<Arc<AcpConnection>, String> {
+        let command = parse_command_line(&config.command_path);
+        let env = build_proxy_environment(&config.proxy);
+        AcpConnection::start(
+            Arc::clone(&self.launcher),
+            &command,
+            &self.working_directory,
+            &env,
+        )
+    }
+}
+
+impl Drop for AcpAgentClient {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl QaAgentBackend for AcpAgentClient {
+    fn discover_options(&self, config: &QaAgentRunConfig) -> Result<QaAgentOptions, String> {
+        let connection = self.acquire_connection(config)?;
+        connection.discover_options()
+    }
+
+    fn run(
+        &self,
+        config: &QaAgentRunConfig,
+        external_session_id: &str,
+        prompt: &str,
+        listener: Arc<dyn QaAgentListener>,
+        cancel_registrar: CancelRegistrar,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<QaAgentResult, String> {
+        let connection = self.acquire_connection(config)?;
+        let result = connection.run_turn(
+            external_session_id,
+            &config.model,
+            &config.effort,
+            prompt,
+            config.timeout_seconds,
+            listener,
+            cancel_registrar,
+            cancelled,
+        );
+        if result.is_err() && !connection.is_alive() {
+            let key = connection_key(config);
+            if let Ok(mut map) = self.connections.lock()
+                && map
+                    .get(&key)
+                    .is_some_and(|item| Arc::ptr_eq(item, &connection))
+            {
+                map.remove(&key);
+            }
+            connection.close();
+        }
+        result
+    }
+
+    fn evict(&self, config: &QaAgentRunConfig) {
+        let key = connection_key(config);
+        let removed = self
+            .connections
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&key));
+        if let Some(existing) = removed {
+            existing.close();
+        }
+    }
+
+    fn evict_idle(&self) {
+        let now = now_millis();
+        let to_close: Vec<Arc<AcpConnection>> = {
+            let Ok(mut map) = self.connections.lock() else {
+                return;
+            };
+            let mut expired = Vec::new();
+            let keys: Vec<String> = map
+                .iter()
+                .filter_map(|(key, conn)| {
+                    let idle_expired = !conn.has_active_turns()
+                        && now.saturating_sub(conn.last_used_millis()) >= self.idle_timeout_millis;
+                    if !conn.is_alive() || idle_expired {
+                        Some(key.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for key in keys {
+                if let Some(conn) = map.remove(&key) {
+                    expired.push(conn);
+                }
+            }
+            expired
+        };
+        for conn in to_close {
+            conn.close();
+        }
+    }
+
+    fn shutdown(&self) {
+        let active: Vec<Arc<AcpConnection>> = {
+            let Ok(mut map) = self.connections.lock() else {
+                return;
+            };
+            map.drain().map(|(_, conn)| conn).collect()
+        };
+        for conn in active {
+            conn.close();
+        }
+    }
+}
+
+fn connection_key(config: &QaAgentRunConfig) -> String {
+    format!("{}|{}", config.command_path.trim(), config.proxy.trim())
+}
+
+pub(crate) fn build_proxy_environment(proxy_value: &str) -> HashMap<String, String> {
+    let mut env = HashMap::new();
+    let proxy = proxy_value.trim();
+    if proxy.is_empty() {
+        return env;
+    }
+    env.insert("HTTP_PROXY".to_owned(), proxy.to_owned());
+    env.insert("HTTPS_PROXY".to_owned(), proxy.to_owned());
+    env.insert("ALL_PROXY".to_owned(), proxy.to_owned());
+    env.insert("http_proxy".to_owned(), proxy.to_owned());
+    env.insert("https_proxy".to_owned(), proxy.to_owned());
+    env.insert("all_proxy".to_owned(), proxy.to_owned());
+    let merged = merge_no_proxy(
+        std::env::var("NO_PROXY").ok().as_deref(),
+        std::env::var("no_proxy").ok().as_deref(),
+    );
+    env.insert("NO_PROXY".to_owned(), merged.clone());
+    env.insert("no_proxy".to_owned(), merged);
+    env
+}
+
+pub(crate) fn merge_no_proxy(upper: Option<&str>, lower: Option<&str>) -> String {
+    let mut parts = Vec::new();
+    for raw in [upper, lower, Some(LOOPBACK_NO_PROXY)]
+        .into_iter()
+        .flatten()
+    {
+        for token in raw.split(',') {
+            let trimmed = token.trim();
+            if !trimmed.is_empty()
+                && !parts
+                    .iter()
+                    .any(|item: &String| item.eq_ignore_ascii_case(trimmed))
+            {
+                parts.push(trimmed.to_owned());
+            }
+        }
+    }
+    parts.join(",")
+}
+
+pub(crate) fn parse_command_line(raw_command: &str) -> Vec<String> {
+    let trimmed = raw_command.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if !trimmed.contains('"') && !trimmed.contains('\'') && Path::new(trimmed).exists() {
+        return vec![trimmed.to_owned()];
+    }
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in trimmed.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+struct AcpConnection {
+    process: Arc<HiddenProcess>,
+    working_directory: PathBuf,
+    terminal_manager: Arc<AcpTerminalManager>,
+    stdin_writer: Mutex<Option<Box<dyn Write + Send>>>,
+    next_id: AtomicU64,
+    pending_requests: Mutex<HashMap<u64, mpsc::Sender<Result<Value, String>>>>,
+    active_turns: Mutex<HashMap<String, Arc<TurnContext>>>,
+    live_sessions: Mutex<HashSet<String>>,
+    loading_sessions: Mutex<HashSet<String>>,
+    session_config_cache: Mutex<HashMap<String, Value>>,
+    stderr_lines: Mutex<(Vec<String>, usize)>,
+    closed: AtomicBool,
+    last_used_millis: AtomicU64,
+    load_session_supported: AtomicBool,
+}
+
+impl AcpConnection {
+    fn start(
+        launcher: Arc<HiddenProcessLauncher>,
+        command: &[String],
+        working_directory: &Path,
+        env: &HashMap<String, String>,
+    ) -> Result<Arc<Self>, String> {
+        std::fs::create_dir_all(working_directory)
+            .map_err(|error| format!("启动 ACP 智能体失败：{error}"))?;
+        let process = launcher
+            .start(command, Some(working_directory), env)
+            .map_err(|error| format!("启动 ACP 智能体失败：{error}"))?;
+        let stdin = process
+            .take_stdin()
+            .ok_or_else(|| "启动 ACP 智能体失败：缺少标准输入管道。".to_owned())?;
+        let stdout = process
+            .take_stdout()
+            .ok_or_else(|| "启动 ACP 智能体失败：缺少标准输出管道。".to_owned())?;
+        let stderr = process
+            .take_stderr()
+            .ok_or_else(|| "启动 ACP 智能体失败：缺少标准错误管道。".to_owned())?;
+        let terminal_manager = Arc::new(AcpTerminalManager::new(
+            launcher,
+            working_directory.to_path_buf(),
+        ));
+        let connection = Arc::new(Self {
+            process,
+            working_directory: working_directory.to_path_buf(),
+            terminal_manager,
+            stdin_writer: Mutex::new(Some(stdin)),
+            next_id: AtomicU64::new(1),
+            pending_requests: Mutex::new(HashMap::new()),
+            active_turns: Mutex::new(HashMap::new()),
+            live_sessions: Mutex::new(HashSet::new()),
+            loading_sessions: Mutex::new(HashSet::new()),
+            session_config_cache: Mutex::new(HashMap::new()),
+            stderr_lines: Mutex::new((Vec::new(), 0)),
+            closed: AtomicBool::new(false),
+            last_used_millis: AtomicU64::new(now_millis()),
+            load_session_supported: AtomicBool::new(false),
+        });
+        connection.start_reader_threads(stdout, stderr);
+        if let Err(error) = connection.initialize() {
+            connection.close();
+            return Err(error);
+        }
+        Ok(connection)
+    }
+
+    fn is_alive(&self) -> bool {
+        !self.closed.load(Ordering::Acquire) && self.process.is_alive()
+    }
+
+    fn has_active_turns(&self) -> bool {
+        self.active_turns
+            .lock()
+            .map(|turns| !turns.is_empty())
+            .unwrap_or(false)
+    }
+
+    fn last_used_millis(&self) -> u64 {
+        self.last_used_millis.load(Ordering::Acquire)
+    }
+
+    fn touch(&self) {
+        self.last_used_millis.store(now_millis(), Ordering::Release);
+    }
+
+    fn discover_options(&self) -> Result<QaAgentOptions, String> {
+        self.touch();
+        let init = self.create_session()?;
+        Ok(extract_options(
+            init.config_options.as_ref(),
+            init.legacy_models.as_ref(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_turn(
+        self: &Arc<Self>,
+        external_session_id: &str,
+        model: &str,
+        effort: &str,
+        prompt: &str,
+        timeout_seconds: u64,
+        listener: Arc<dyn QaAgentListener>,
+        cancel_registrar: CancelRegistrar,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<QaAgentResult, String> {
+        self.touch();
+        let session_init = self.open_or_resume_session(external_session_id)?;
+        let session_id = session_init.session_id.clone();
+        listener.on_session(&session_id);
+
+        self.apply_configured_options(&session_id, &session_init, model, effort)?;
+
+        let turn = Arc::new(TurnContext::new(
+            Arc::clone(&listener),
+            Arc::clone(&cancelled),
+        ));
+        if let Ok(mut turns) = self.active_turns.lock() {
+            turns.insert(session_id.clone(), Arc::clone(&turn));
+        }
+
+        let conn_for_cancel = Arc::clone(self);
+        let sid_for_cancel = session_id.clone();
+        cancel_registrar(Arc::new(move || {
+            conn_for_cancel.cancel_turn(&sid_for_cancel);
+        }));
+
+        if cancelled.load(Ordering::Acquire) {
+            self.cancel_turn(&session_id);
+            self.cleanup_turn(&session_id, &turn);
+            return Ok(QaAgentResult {
+                external_session_id: session_id,
+                answer: turn.streamed_answer(),
+            });
+        }
+
+        let effective_timeout = if timeout_seconds > 0 {
+            timeout_seconds
+        } else {
+            DEFAULT_TURN_TIMEOUT_SECS
+        };
+        let params = json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": prompt}],
+        });
+        let result = self.send_request("session/prompt", params, effective_timeout);
+        self.cleanup_turn(&session_id, &turn);
+
+        let result = result?;
+        let mut answer = turn.streamed_answer().trim().to_owned();
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(QaAgentResult {
+                external_session_id: session_id,
+                answer,
+            });
+        }
+        if answer.is_empty() {
+            let fallback = extract_fallback_response(&result);
+            if !fallback.trim().is_empty() {
+                listener.on_delta(&fallback);
+                answer = fallback.trim().to_owned();
+            }
+        }
+        if answer.is_empty() {
+            return Err("ACP 智能体未返回有效回答内容。".to_owned());
+        }
+        Ok(QaAgentResult {
+            external_session_id: session_id,
+            answer,
+        })
+    }
+
+    fn cleanup_turn(&self, session_id: &str, turn: &Arc<TurnContext>) {
+        if let Ok(mut turns) = self.active_turns.lock()
+            && turns
+                .get(session_id)
+                .is_some_and(|item| Arc::ptr_eq(item, turn))
+        {
+            turns.remove(session_id);
+        }
+        self.terminal_manager.release_session(session_id);
+        self.touch();
+    }
+
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Ok(mut sessions) = self.live_sessions.lock() {
+            sessions.clear();
+        }
+        self.terminal_manager.close_all();
+        if let Ok(mut writer) = self.stdin_writer.lock() {
+            writer.take();
+        }
+        self.process.destroy_tree();
+        self.fail_pending("ACP 连接已关闭。");
+    }
+
+    fn initialize(&self) -> Result<(), String> {
+        let params = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {"terminal": true},
+            "clientInfo": {"name": "vb-weibo-plus", "version": "1.0"},
+        });
+        let result = self.send_request("initialize", params, HANDSHAKE_TIMEOUT_SECS)?;
+        let caps = &result["agentCapabilities"];
+        let supported = caps["loadSession"].as_bool().unwrap_or(false)
+            || caps["load_session"].as_bool().unwrap_or(false)
+            || !caps["sessionCapabilities"]["load"].is_null()
+            || !caps["session_capabilities"]["load"].is_null();
+        self.load_session_supported
+            .store(supported, Ordering::Release);
+        Ok(())
+    }
+
+    fn open_or_resume_session(
+        &self,
+        external_session_id: &str,
+    ) -> Result<SessionInitResult, String> {
+        let candidate = external_session_id.trim();
+        if !candidate.is_empty() {
+            let is_live = self
+                .live_sessions
+                .lock()
+                .map(|sessions| sessions.contains(candidate))
+                .unwrap_or(false);
+            if is_live {
+                let cached = self
+                    .session_config_cache
+                    .lock()
+                    .ok()
+                    .and_then(|cache| cache.get(candidate).cloned());
+                return Ok(SessionInitResult {
+                    session_id: candidate.to_owned(),
+                    config_options: cached,
+                    legacy_models: None,
+                });
+            }
+            if self.load_session_supported.load(Ordering::Acquire) {
+                if let Ok(mut loading) = self.loading_sessions.lock() {
+                    loading.insert(candidate.to_owned());
+                }
+                let cwd = self.working_directory.to_string_lossy().to_string();
+                let params = json!({
+                    "sessionId": candidate,
+                    "cwd": cwd,
+                    "mcpServers": [],
+                });
+                let loaded = self.send_request("session/load", params, SESSION_TIMEOUT_SECS);
+                if let Ok(mut loading) = self.loading_sessions.lock() {
+                    loading.remove(candidate);
+                }
+                match loaded {
+                    Ok(result) => {
+                        let config_options = result
+                            .get("configOptions")
+                            .filter(|node| node.is_array())
+                            .cloned();
+                        if let Some(opts) = &config_options
+                            && let Ok(mut cache) = self.session_config_cache.lock()
+                        {
+                            cache.insert(candidate.to_owned(), opts.clone());
+                        }
+                        if let Ok(mut live) = self.live_sessions.lock() {
+                            live.insert(candidate.to_owned());
+                        }
+                        return Ok(SessionInitResult {
+                            session_id: candidate.to_owned(),
+                            config_options,
+                            legacy_models: result.get("models").cloned(),
+                        });
+                    }
+                    Err(error) => {
+                        if is_auth_error_message(&error) {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        }
+        self.create_session()
+    }
+
+    fn create_session(&self) -> Result<SessionInitResult, String> {
+        let cwd = self.working_directory.to_string_lossy().to_string();
+        let params = json!({
+            "cwd": cwd,
+            "mcpServers": [],
+        });
+        let result = self.send_request("session/new", params, SESSION_TIMEOUT_SECS)?;
+        let session_id = result["sessionId"].as_str().unwrap_or_default().to_owned();
+        if session_id.trim().is_empty() {
+            return Err("ACP session/new 未返回有效的 sessionId。".to_owned());
+        }
+        let config_options = result
+            .get("configOptions")
+            .filter(|node| node.is_array())
+            .cloned();
+        if let Some(opts) = &config_options
+            && let Ok(mut cache) = self.session_config_cache.lock()
+        {
+            cache.insert(session_id.clone(), opts.clone());
+        }
+        if let Ok(mut live) = self.live_sessions.lock() {
+            live.insert(session_id.clone());
+        }
+        Ok(SessionInitResult {
+            session_id,
+            config_options,
+            legacy_models: result.get("models").cloned(),
+        })
+    }
+
+    fn apply_configured_options(
+        &self,
+        session_id: &str,
+        init: &SessionInitResult,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), String> {
+        let mut config_options = init.config_options.clone().or_else(|| {
+            self.session_config_cache
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(session_id).cloned())
+        });
+        if !model.trim().is_empty() {
+            self.apply_single_option(
+                session_id,
+                config_options.as_ref(),
+                init.legacy_models.as_ref(),
+                "model",
+                model.trim(),
+            )?;
+            if let Ok(cache) = self.session_config_cache.lock()
+                && let Some(updated) = cache.get(session_id)
+            {
+                config_options = Some(updated.clone());
+            }
+        }
+        if !effort.trim().is_empty() {
+            self.apply_single_option(
+                session_id,
+                config_options.as_ref(),
+                None,
+                "thought_level",
+                effort.trim(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn apply_single_option(
+        &self,
+        session_id: &str,
+        config_options: Option<&Value>,
+        legacy_models: Option<&Value>,
+        category: &str,
+        desired_value: &str,
+    ) -> Result<(), String> {
+        if let Some(option_node) = find_config_option(config_options, category) {
+            let current_value = option_node["currentValue"].as_str().unwrap_or_default();
+            let matched = resolve_option_value(option_node, desired_value);
+            let Some(matched_value) = matched else {
+                if category == "thought_level" {
+                    return Ok(());
+                }
+                let available = format_available_values(option_node);
+                return Err(if available.trim().is_empty() {
+                    format!("模型未在当前智能体可用列表中：{desired_value}")
+                } else {
+                    format!("模型未在当前智能体可用列表中：{desired_value}。可用模型：{available}")
+                });
+            };
+            if matched_value == current_value {
+                return Ok(());
+            }
+            let config_id = option_node["id"].as_str().unwrap_or_default();
+            let params = json!({
+                "sessionId": session_id,
+                "configId": config_id,
+                "value": matched_value,
+            });
+            let updated =
+                self.send_request("session/set_config_option", params, SESSION_TIMEOUT_SECS)?;
+            if let Some(opts) = updated.get("configOptions").filter(|node| node.is_array())
+                && let Ok(mut cache) = self.session_config_cache.lock()
+            {
+                cache.insert(session_id.to_owned(), opts.clone());
+            }
+            return Ok(());
+        }
+        if category == "model"
+            && let Some(legacy) = legacy_models
+            && legacy.is_object()
+        {
+            let matched = resolve_legacy_model_id(legacy, desired_value);
+            let current_id = legacy["currentModelId"].as_str().unwrap_or_default();
+            if matched != current_id {
+                let params = json!({
+                    "sessionId": session_id,
+                    "modelId": matched,
+                });
+                let _ = self.send_request("session/set_model", params, SESSION_TIMEOUT_SECS);
+            }
+        }
+        Ok(())
+    }
+
+    fn cancel_turn(&self, session_id: &str) {
+        self.terminal_manager.release_session(session_id);
+        self.send_notification("session/cancel", json!({"sessionId": session_id}));
+    }
+
+    fn start_reader_threads(
+        self: &Arc<Self>,
+        stdout: Box<dyn Read + Send>,
+        stderr: Box<dyn Read + Send>,
+    ) {
+        let pid = self.process.pid();
+        let conn_stdout = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name(format!("acp-stdout-{pid}"))
+            .spawn(move || conn_stdout.read_stdout_loop(stdout));
+
+        let conn_stderr = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name(format!("acp-stderr-{pid}"))
+            .spawn(move || conn_stderr.read_stderr_loop(stderr));
+    }
+
+    fn read_stdout_loop(self: Arc<Self>, stdout: Box<dyn Read + Send>) {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() || !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    if let Ok(message) = serde_json::from_str::<Value>(trimmed) {
+                        self.dispatch_incoming(message);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        self.closed.store(true, Ordering::Release);
+        if let Ok(mut live) = self.live_sessions.lock() {
+            live.clear();
+        }
+        self.terminal_manager.close_all();
+        let err = self.stderr_snapshot();
+        let msg = if err.trim().is_empty() {
+            "ACP 进程意外退出。".to_owned()
+        } else {
+            format!("ACP 进程意外退出：{}", truncate(&err, ERROR_DETAIL_LIMIT))
+        };
+        self.fail_pending(&msg);
+    }
+
+    fn read_stderr_loop(&self, stderr: Box<dyn Read + Send>) {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let trimmed = line.trim_end_matches(['\r', '\n']);
+                    if let Ok(mut guard) = self.stderr_lines.lock()
+                        && guard.1 < MAX_STDERR_CHARS
+                    {
+                        guard.1 += trimmed.len() + 1;
+                        guard.0.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    fn dispatch_incoming(self: &Arc<Self>, message: Value) {
+        let has_id = message.get("id").is_some_and(|node| !node.is_null());
+        let has_method = message.get("method").is_some_and(|node| !node.is_null());
+        if has_id && !has_method {
+            if let Some(id) = message.get("id").and_then(Value::as_u64) {
+                let sender = self
+                    .pending_requests
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&id));
+                if let Some(sender) = sender {
+                    let _ = sender.send(Ok(message));
+                }
+            }
+            return;
+        }
+        if has_method && !has_id {
+            self.handle_notification(&message);
+            return;
+        }
+        if has_method && has_id {
+            let conn = Arc::clone(self);
+            let _ = thread::Builder::new()
+                .name("acp-incoming".to_owned())
+                .spawn(move || conn.handle_agent_request(message));
+        }
+    }
+
+    fn handle_notification(&self, message: &Value) {
+        if message["method"].as_str() != Some("session/update") {
+            return;
+        }
+        let params = &message["params"];
+        let session_id = params["sessionId"].as_str().unwrap_or_default();
+        let update = &params["update"];
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+
+        if kind == "config_option_update"
+            && let Some(opts) = update.get("configOptions").filter(|node| node.is_array())
+        {
+            if let Ok(mut cache) = self.session_config_cache.lock() {
+                cache.insert(session_id.to_owned(), opts.clone());
+            }
+            return;
+        }
+        if self
+            .loading_sessions
+            .lock()
+            .map(|set| set.contains(session_id))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let turn = self
+            .active_turns
+            .lock()
+            .ok()
+            .and_then(|turns| turns.get(session_id).cloned());
+        let Some(turn) = turn else {
+            return;
+        };
+        if turn.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        self.touch();
+        if kind == "agent_message_chunk" {
+            let delta = extract_text_content(&update["content"]);
+            if !delta.is_empty() {
+                turn.append_delta(&delta);
+            }
+        } else if kind == "tool_call" || kind == "tool_call_update" {
+            let title = update["title"].as_str().unwrap_or_default();
+            turn.listener.on_tool_call(title);
+        }
+    }
+
+    fn handle_agent_request(&self, message: Value) {
+        let id_node = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = message["method"].as_str().unwrap_or_default();
+        let params = &message["params"];
+        let response = match method {
+            "session/request_permission" => Ok(self.handle_permission_request(params)),
+            "terminal/create" => self.terminal_manager.create(params),
+            "terminal/output" => self.terminal_manager.output(params),
+            "terminal/wait_for_exit" => self.terminal_manager.wait_for_exit(params),
+            "terminal/kill" => self.terminal_manager.kill(params),
+            "terminal/release" => Ok(self.terminal_manager.release(params)),
+            _ => {
+                self.send_error_response(id_node, -32601, &format!("Method not found: {method}"));
+                return;
+            }
+        };
+        match response {
+            Ok(result) => self.send_result_response(id_node, result),
+            Err(error) => self.send_error_response(id_node, -32000, &error),
+        }
+    }
+
+    fn handle_permission_request(&self, params: &Value) -> Value {
+        let session_id = params["sessionId"].as_str().unwrap_or_default();
+        let is_cancelled = self
+            .active_turns
+            .lock()
+            .ok()
+            .and_then(|turns| turns.get(session_id).cloned())
+            .is_some_and(|turn| turn.cancelled.load(Ordering::Acquire));
+        if is_cancelled {
+            return json!({"outcome": {"outcome": "cancelled"}});
+        }
+        match pick_allow_option_id(&params["options"]) {
+            Some(option_id) => {
+                json!({"outcome": {"outcome": "selected", "optionId": option_id}})
+            }
+            None => json!({"outcome": {"outcome": "cancelled"}}),
+        }
+    }
+
+    fn send_request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout_seconds: u64,
+    ) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::channel();
+        if let Ok(mut pending) = self.pending_requests.lock() {
+            pending.insert(id, sender);
+        }
+
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        if let Err(error) = self.write_json_line(&request) {
+            if let Ok(mut pending) = self.pending_requests.lock() {
+                pending.remove(&id);
+            }
+            return Err(format!("发送 ACP 请求失败（{method}）：{error}"));
+        }
+
+        let response = match receiver.recv_timeout(Duration::from_secs(timeout_seconds)) {
+            Ok(Ok(message)) => message,
+            Ok(Err(error)) => return Err(error),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut pending) = self.pending_requests.lock() {
+                    pending.remove(&id);
+                }
+                return Err(format!("ACP 响应超时（{method}），请稍后重试。"));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Ok(mut pending) = self.pending_requests.lock() {
+                    pending.remove(&id);
+                }
+                return Err(format!("ACP 连接已断开（{method}）。"));
+            }
+        };
+
+        if let Some(err) = response.get("error").filter(|node| !node.is_null()) {
+            let err_msg = err["message"].as_str().unwrap_or_default();
+            let detail = match err.get("data").filter(|node| !node.is_null()) {
+                None => err_msg.to_owned(),
+                Some(Value::String(text)) => format!("{err_msg} {text}"),
+                Some(other) => format!("{err_msg} {other}"),
+            };
+            if is_auth_error_message(&detail) {
+                return Err(
+                    "智能体 CLI 尚未登录，请先在终端运行一次该 CLI 完成登录授权后重试。".to_owned(),
+                );
+            }
+            return Err(format!(
+                "ACP 调用失败（{method}）：{}",
+                truncate(&detail, ERROR_DETAIL_LIMIT)
+            ));
+        }
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    fn send_notification(&self, method: &str, params: Value) {
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+        });
+        let _ = self.write_json_line(&notification);
+    }
+
+    fn send_result_response(&self, id: Value, result: Value) {
+        let response = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": result,
+        });
+        let _ = self.write_json_line(&response);
+    }
+
+    fn send_error_response(&self, id: Value, code: i64, message: &str) {
+        let response = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": code, "message": message},
+        });
+        let _ = self.write_json_line(&response);
+    }
+
+    fn write_json_line(&self, payload: &Value) -> Result<(), String> {
+        let mut serialized = serde_json::to_string(payload).map_err(|error| error.to_string())?;
+        serialized.push('\n');
+        let mut writer_guard = self
+            .stdin_writer
+            .lock()
+            .map_err(|_| "获取 ACP 写入锁失败。".to_owned())?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err("ACP 连接已关闭。".to_owned());
+        }
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| "ACP 连接已关闭。".to_owned())?;
+        writer
+            .write_all(serialized.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|error| error.to_string())
+    }
+
+    fn fail_pending(&self, failure: &str) {
+        let pending: Vec<mpsc::Sender<Result<Value, String>>> = {
+            let Ok(mut map) = self.pending_requests.lock() else {
+                return;
+            };
+            map.drain().map(|(_, sender)| sender).collect()
+        };
+        for sender in pending {
+            let _ = sender.send(Err(failure.to_owned()));
+        }
+    }
+
+    fn stderr_snapshot(&self) -> String {
+        self.stderr_lines
+            .lock()
+            .map(|guard| guard.0.join("\n").trim().to_owned())
+            .unwrap_or_default()
+    }
+}
+
+struct SessionInitResult {
+    session_id: String,
+    config_options: Option<Value>,
+    legacy_models: Option<Value>,
+}
+
+struct TurnContext {
+    listener: Arc<dyn QaAgentListener>,
+    cancelled: Arc<AtomicBool>,
+    chunks: Mutex<Vec<String>>,
+}
+
+impl TurnContext {
+    fn new(listener: Arc<dyn QaAgentListener>, cancelled: Arc<AtomicBool>) -> Self {
+        Self {
+            listener,
+            cancelled,
+            chunks: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn append_delta(&self, delta: &str) {
+        if let Ok(mut chunks) = self.chunks.lock() {
+            chunks.push(delta.to_owned());
+        }
+        self.listener.on_delta(delta);
+    }
+
+    fn streamed_answer(&self) -> String {
+        self.chunks
+            .lock()
+            .map(|chunks| chunks.concat())
+            .unwrap_or_default()
+    }
+}
+
+struct AcpTerminalManager {
+    launcher: Arc<HiddenProcessLauncher>,
+    default_working_directory: PathBuf,
+    terminals: Mutex<HashMap<String, Arc<TerminalHandle>>>,
+    next_id: AtomicU64,
+}
+
+impl AcpTerminalManager {
+    fn new(launcher: Arc<HiddenProcessLauncher>, default_working_directory: PathBuf) -> Self {
+        Self {
+            launcher,
+            default_working_directory,
+            terminals: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn create(&self, params: &Value) -> Result<Value, String> {
+        let command = params["command"].as_str().unwrap_or_default().trim();
+        if command.is_empty() {
+            return Err("terminal/create 缺少 command 参数。".to_owned());
+        }
+        let mut argv = vec![command.to_owned()];
+        if let Some(args) = params["args"].as_array() {
+            for arg in args {
+                argv.push(arg.as_str().unwrap_or_default().to_owned());
+            }
+        }
+        let mut env = HashMap::new();
+        if let Some(env_items) = params["env"].as_array() {
+            for item in env_items {
+                let name = item["name"].as_str().unwrap_or_default();
+                if !name.is_empty() {
+                    env.insert(
+                        name.to_owned(),
+                        item["value"].as_str().unwrap_or_default().to_owned(),
+                    );
+                }
+            }
+        }
+        env.entry("NO_PROXY".to_owned())
+            .or_insert_with(|| LOOPBACK_NO_PROXY.to_owned());
+        env.entry("no_proxy".to_owned())
+            .or_insert_with(|| LOOPBACK_NO_PROXY.to_owned());
+
+        let cwd = self.resolve_working_directory(params["cwd"].as_str().unwrap_or_default())?;
+        let limit = params["outputByteLimit"]
+            .as_u64()
+            .filter(|value| *value > 0)
+            .map(|value| value as usize)
+            .unwrap_or(DEFAULT_OUTPUT_LIMIT);
+
+        let process = self
+            .launcher
+            .start(&argv, Some(&cwd), &env)
+            .map_err(|error| error.to_string())?;
+        let _ = process.take_stdin();
+
+        let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
+        let terminal_id = format!("term-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let handle = Arc::new(TerminalHandle::new(session_id, process, limit));
+        handle.start_readers();
+        if let Ok(mut terminals) = self.terminals.lock() {
+            terminals.insert(terminal_id.clone(), handle);
+        }
+        Ok(json!({"terminalId": terminal_id}))
+    }
+
+    fn output(&self, params: &Value) -> Result<Value, String> {
+        let handle = self.require_terminal(params)?;
+        Ok(handle.snapshot())
+    }
+
+    fn wait_for_exit(&self, params: &Value) -> Result<Value, String> {
+        let handle = self.require_terminal(params)?;
+        handle.await_exit();
+        Ok(json!({
+            "exitCode": handle.exit_code(),
+            "signal": Value::Null,
+        }))
+    }
+
+    fn kill(&self, params: &Value) -> Result<Value, String> {
+        let handle = self.require_terminal(params)?;
+        handle.kill();
+        Ok(json!({}))
+    }
+
+    fn release(&self, params: &Value) -> Value {
+        let terminal_id = params["terminalId"].as_str().unwrap_or_default();
+        let removed = self
+            .terminals
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(terminal_id));
+        if let Some(handle) = removed {
+            handle.kill();
+        }
+        json!({})
+    }
+
+    fn release_session(&self, session_id: &str) {
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let handles: Vec<Arc<TerminalHandle>> = {
+            let Ok(mut map) = self.terminals.lock() else {
+                return;
+            };
+            let keys: Vec<String> = map
+                .iter()
+                .filter(|(_, handle)| handle.session_id == session_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| map.remove(&key))
+                .collect()
+        };
+        for handle in handles {
+            handle.kill();
+        }
+    }
+
+    fn close_all(&self) {
+        let handles: Vec<Arc<TerminalHandle>> = {
+            let Ok(mut map) = self.terminals.lock() else {
+                return;
+            };
+            map.drain().map(|(_, handle)| handle).collect()
+        };
+        for handle in handles {
+            handle.kill();
+        }
+    }
+
+    fn require_terminal(&self, params: &Value) -> Result<Arc<TerminalHandle>, String> {
+        let terminal_id = params["terminalId"].as_str().unwrap_or_default();
+        self.terminals
+            .lock()
+            .ok()
+            .and_then(|map| map.get(terminal_id).cloned())
+            .ok_or_else(|| format!("终端不存在或已释放：{terminal_id}"))
+    }
+
+    fn resolve_working_directory(&self, raw_cwd: &str) -> Result<PathBuf, String> {
+        let trimmed = raw_cwd.trim();
+        if !trimmed.is_empty() {
+            let candidate = PathBuf::from(trimmed);
+            if candidate.is_dir() {
+                return Ok(candidate);
+            }
+        }
+        std::fs::create_dir_all(&self.default_working_directory)
+            .map_err(|error| error.to_string())?;
+        Ok(self.default_working_directory.clone())
+    }
+}
+
+struct TerminalHandle {
+    session_id: String,
+    process: Arc<HiddenProcess>,
+    output_byte_limit: usize,
+    buffer: Mutex<(Vec<u8>, bool)>,
+    readers: Mutex<Vec<thread::JoinHandle<()>>>,
+}
+
+impl TerminalHandle {
+    fn new(session_id: String, process: Arc<HiddenProcess>, output_byte_limit: usize) -> Self {
+        Self {
+            session_id,
+            process,
+            output_byte_limit,
+            buffer: Mutex::new((Vec::new(), false)),
+            readers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn start_readers(self: &Arc<Self>) {
+        let mut handles = Vec::new();
+        if let Some(stdout) = self.process.take_stdout() {
+            let me = Arc::clone(self);
+            handles.push(thread::spawn(move || me.drain(stdout)));
+        }
+        if let Some(stderr) = self.process.take_stderr() {
+            let me = Arc::clone(self);
+            handles.push(thread::spawn(move || me.drain(stderr)));
+        }
+        if let Ok(mut guard) = self.readers.lock() {
+            *guard = handles;
+        }
+    }
+
+    fn drain(&self, mut stream: Box<dyn Read + Send>) {
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => self.append_bytes(&buf[..count]),
+            }
+        }
+    }
+
+    fn append_bytes(&self, data: &[u8]) {
+        if let Ok(mut guard) = self.buffer.lock() {
+            guard.0.extend_from_slice(data);
+            if guard.0.len() > self.output_byte_limit {
+                let mut start = guard.0.len() - self.output_byte_limit;
+                while start < guard.0.len() && (guard.0[start] & 0xC0) == 0x80 {
+                    start += 1;
+                }
+                guard.0.drain(..start);
+                guard.1 = true;
+            }
+        }
+    }
+
+    fn await_exit(&self) {
+        let _ = self.process.wait_for(Duration::from_secs(120));
+        let joins: Vec<thread::JoinHandle<()>> = self
+            .readers
+            .lock()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        for join in joins {
+            let _ = join.join();
+        }
+    }
+
+    fn exit_code(&self) -> Option<i32> {
+        if self.process.is_alive() {
+            return None;
+        }
+        self.process.exit_code()
+    }
+
+    fn snapshot(&self) -> Value {
+        let (text, truncated) = self
+            .buffer
+            .lock()
+            .map(|guard| (String::from_utf8_lossy(&guard.0).into_owned(), guard.1))
+            .unwrap_or_else(|_| (String::new(), false));
+        let mut result = json!({
+            "output": text,
+            "truncated": truncated,
+        });
+        if let Some(code) = self.exit_code() {
+            result["exitStatus"] = json!({"exitCode": code, "signal": Value::Null});
+        }
+        result
+    }
+
+    fn kill(&self) {
+        self.process.destroy_tree();
+    }
+}
+
+pub(crate) fn extract_options(
+    config_options: Option<&Value>,
+    legacy_models: Option<&Value>,
+) -> QaAgentOptions {
+    let mut models = Vec::new();
+    let mut efforts = Vec::new();
+
+    if let Some(model_option) = find_config_option(config_options, "model") {
+        collect_select_options(model_option.get("options"), &mut models);
+    } else if let Some(available) = legacy_models
+        .and_then(|node| node.get("availableModels"))
+        .and_then(Value::as_array)
+    {
+        for item in available {
+            let id = item["modelId"].as_str().unwrap_or_default();
+            let name = item["name"].as_str().unwrap_or(id);
+            if !id.trim().is_empty() {
+                models.push(QaAgentOption {
+                    value: id.to_owned(),
+                    name: name.to_owned(),
+                });
+            }
+        }
+    }
+
+    if let Some(effort_option) = find_config_option(config_options, "thought_level") {
+        collect_select_options(effort_option.get("options"), &mut efforts);
+    }
+    QaAgentOptions { models, efforts }
+}
+
+fn find_config_option<'a>(config_options: Option<&'a Value>, category: &str) -> Option<&'a Value> {
+    let items = config_options?.as_array()?;
+    for item in items {
+        if item["category"].as_str() == Some(category) {
+            return Some(item);
+        }
+    }
+    for item in items {
+        let id = item["id"].as_str().unwrap_or_default().to_ascii_lowercase();
+        if category == "model" && id == "model" {
+            return Some(item);
+        }
+        if category == "thought_level"
+            && matches!(id.as_str(), "effort" | "thought_level" | "reasoning_effort")
+        {
+            return Some(item);
+        }
+    }
+    None
+}
+
+fn collect_select_options(options_node: Option<&Value>, out: &mut Vec<QaAgentOption>) {
+    let Some(items) = options_node.and_then(Value::as_array) else {
+        return;
+    };
+    for item in items {
+        if item.get("options").is_some_and(Value::is_array) {
+            collect_select_options(item.get("options"), out);
+        } else {
+            let value = item["value"].as_str().unwrap_or_default();
+            let name = item["name"].as_str().unwrap_or(value);
+            if !value.trim().is_empty() {
+                out.push(QaAgentOption {
+                    value: value.to_owned(),
+                    name: name.to_owned(),
+                });
+            }
+        }
+    }
+}
+
+fn resolve_option_value(option_node: &Value, desired: &str) -> Option<String> {
+    let mut options = Vec::new();
+    collect_select_options(option_node.get("options"), &mut options);
+    if let Some(exact) = options.iter().find(|item| item.value == desired) {
+        return Some(exact.value.clone());
+    }
+    options
+        .iter()
+        .find(|item| {
+            item.value.eq_ignore_ascii_case(desired) || item.name.eq_ignore_ascii_case(desired)
+        })
+        .map(|item| item.value.clone())
+}
+
+fn resolve_legacy_model_id(legacy_models: &Value, desired: &str) -> String {
+    let Some(available) = legacy_models["availableModels"].as_array() else {
+        return desired.to_owned();
+    };
+    for item in available {
+        let id = item["modelId"].as_str().unwrap_or_default();
+        let name = item["name"].as_str().unwrap_or_default();
+        if id.eq_ignore_ascii_case(desired) || name.eq_ignore_ascii_case(desired) {
+            return id.to_owned();
+        }
+    }
+    desired.to_owned()
+}
+
+fn format_available_values(option_node: &Value) -> String {
+    let mut options = Vec::new();
+    collect_select_options(option_node.get("options"), &mut options);
+    options
+        .into_iter()
+        .map(|item| item.name)
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn pick_allow_option_id(options: &Value) -> Option<String> {
+    let items = options.as_array()?;
+    let mut fallback: Option<String> = None;
+    for item in items {
+        let id = item["optionId"].as_str().unwrap_or_default();
+        let kind = item["kind"].as_str().unwrap_or_default();
+        if kind == "allow_once" || kind == "allow_always" {
+            return Some(id.to_owned());
+        }
+        if fallback.is_none() && !id.trim().is_empty() {
+            fallback = Some(id.to_owned());
+        }
+    }
+    fallback
+}
+
+fn extract_text_content(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Object(map) => {
+            let kind = map.get("type").and_then(Value::as_str).unwrap_or("text");
+            if kind == "text" {
+                map.get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                String::new()
+            }
+        }
+        Value::Array(items) => {
+            let mut out = String::new();
+            for item in items {
+                out.push_str(&extract_text_content(item));
+            }
+            out
+        }
+        _ => String::new(),
+    }
+}
+
+fn extract_fallback_response(result: &Value) -> String {
+    if let Some(content) = result.get("content") {
+        let text = extract_text_content(content);
+        if !text.trim().is_empty() {
+            return text;
+        }
+    }
+    result["response"].as_str().unwrap_or_default().to_owned()
+}
+
+fn is_auth_error_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("authentication required")
+        || lower.contains("please sign in")
+        || lower.contains("not authenticated")
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    text.trim().chars().take(max_chars).collect()
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct RecordingListener {
+        sessions: Mutex<Vec<String>>,
+        tools: Mutex<Vec<String>>,
+        deltas: Mutex<Vec<String>>,
+    }
+
+    impl RecordingListener {
+        fn new() -> Self {
+            Self {
+                sessions: Mutex::new(Vec::new()),
+                tools: Mutex::new(Vec::new()),
+                deltas: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl QaAgentListener for RecordingListener {
+        fn on_session(&self, external_session_id: &str) {
+            self.sessions
+                .lock()
+                .unwrap()
+                .push(external_session_id.to_owned());
+        }
+
+        fn on_tool_call(&self, tool_name: &str) {
+            self.tools.lock().unwrap().push(tool_name.to_owned());
+        }
+
+        fn on_delta(&self, chunk: &str) {
+            self.deltas.lock().unwrap().push(chunk.to_owned());
+        }
+    }
+
+    #[test]
+    fn parse_command_line_handles_quotes_and_existing_path_with_spaces() {
+        assert_eq!(
+            parse_command_line("C:/tools/agent.exe acp --flag"),
+            vec!["C:/tools/agent.exe", "acp", "--flag"]
+        );
+        assert_eq!(
+            parse_command_line("\"C:/Program Files/agent.exe\" acp 'arg two'"),
+            vec!["C:/Program Files/agent.exe", "acp", "arg two"]
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let spaced = temp.path().join("my agent.exe");
+        std::fs::write(&spaced, b"stub").unwrap();
+        assert_eq!(
+            parse_command_line(&spaced.to_string_lossy()),
+            vec![spaced.to_string_lossy().into_owned()]
+        );
+    }
+
+    #[test]
+    fn build_proxy_environment_sets_proxy_and_preserves_loopback_no_proxy() {
+        assert!(build_proxy_environment("   ").is_empty());
+        let env = build_proxy_environment("http://127.0.0.1:7897");
+        assert_eq!(env["HTTP_PROXY"], "http://127.0.0.1:7897");
+        assert_eq!(env["https_proxy"], "http://127.0.0.1:7897");
+        assert!(env["NO_PROXY"].contains("localhost"));
+        assert!(env["NO_PROXY"].contains("127.0.0.1"));
+        assert!(env["no_proxy"].contains("::1"));
+        assert_eq!(
+            merge_no_proxy(Some("example.com,LOCALHOST"), Some("127.0.0.1")),
+            "example.com,LOCALHOST,127.0.0.1,::1"
+        );
+    }
+
+    #[test]
+    fn extract_options_parses_grouped_config_options_and_legacy_models() {
+        let grouped = json!([
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "m1",
+                "options": [
+                    {
+                        "group": "default",
+                        "options": [
+                            {"value": "m1", "name": "Model One"},
+                            {"value": "m2", "name": "Model Two"}
+                        ]
+                    }
+                ]
+            },
+            {
+                "id": "reasoning_effort",
+                "currentValue": "low",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "high", "name": "High"}
+                ]
+            }
+        ]);
+        let parsed = extract_options(Some(&grouped), None);
+        assert_eq!(parsed.models.len(), 2);
+        assert_eq!(parsed.models[0].value, "m1");
+        assert_eq!(parsed.efforts.len(), 2);
+        assert_eq!(parsed.efforts[1].value, "high");
+
+        let legacy = json!({
+            "currentModelId": "legacy-1",
+            "availableModels": [{"modelId": "legacy-1", "name": "Legacy One"}]
+        });
+        let parsed_legacy = extract_options(None, Some(&legacy));
+        assert_eq!(parsed_legacy.models.len(), 1);
+        assert_eq!(parsed_legacy.models[0].value, "legacy-1");
+        assert!(parsed_legacy.efforts.is_empty());
+    }
+
+    #[test]
+    fn hidden_process_runs_command_and_captures_output() {
+        let launcher = HiddenProcessLauncher::new();
+        let command = if cfg!(windows) {
+            vec![
+                "cmd.exe".to_owned(),
+                "/c".to_owned(),
+                "echo hello-hidden".to_owned(),
+            ]
+        } else {
+            vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                "echo hello-hidden".to_owned(),
+            ]
+        };
+        let proc = launcher.start(&command, None, &HashMap::new()).unwrap();
+        let mut stdout = proc.take_stdout().unwrap();
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).unwrap();
+        assert!(proc.wait_for(Duration::from_secs(5)));
+        assert_eq!(proc.exit_code(), Some(0));
+        assert!(!proc.is_alive());
+        assert!(text.contains("hello-hidden"));
+    }
+
+    #[test]
+    fn acp_client_runs_protocol_with_terminals_reuses_connection_and_cancels() {
+        let node_available = std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !node_available {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let script_path = temp.path().join("fake-acp.cjs");
+        let fake_acp_script = r#"
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let nextReqId = 100;
+const pending = new Map();
+let sessionSeq = 0;
+let currentModel = 'gemini-4-neon';
+let currentEffort = 'low';
+let cancelledSessions = new Set();
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+function callHost(method, params) {
+  const id = nextReqId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+
+rl.on('line', async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const msg = JSON.parse(trimmed);
+  if (msg.id != null && !msg.method) {
+    const waiter = pending.get(msg.id);
+    if (waiter) {
+      pending.delete(msg.id);
+      if (msg.error) waiter.reject(new Error(msg.error.message));
+      else waiter.resolve(msg.result);
+    }
+    return;
+  }
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true }
+      }
+    });
+  } else if (msg.method === 'session/new') {
+    sessionSeq += 1;
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        sessionId: 'acp-sess-' + sessionSeq,
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            currentValue: currentModel,
+            options: [
+              { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+              { value: 'gemini-pro', name: 'Gemini Pro' }
+            ]
+          },
+          {
+            id: 'thought_level',
+            category: 'thought_level',
+            currentValue: currentEffort,
+            options: [
+              { value: 'low', name: 'Low' },
+              { value: 'high', name: 'High' }
+            ]
+          }
+        ]
+      }
+    });
+  } else if (msg.method === 'session/set_config_option') {
+    if (msg.params.configId === 'model') currentModel = msg.params.value;
+    if (msg.params.configId === 'thought_level') currentEffort = msg.params.value;
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            currentValue: currentModel,
+            options: [
+              { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+              { value: 'gemini-pro', name: 'Gemini Pro' }
+            ]
+          },
+          {
+            id: 'thought_level',
+            category: 'thought_level',
+            currentValue: currentEffort,
+            options: [
+              { value: 'low', name: 'Low' },
+              { value: 'high', name: 'High' }
+            ]
+          }
+        ]
+      }
+    });
+  } else if (msg.method === 'session/cancel') {
+    cancelledSessions.add(msg.params.sessionId);
+  } else if (msg.method === 'session/prompt') {
+    const sid = msg.params.sessionId;
+    const promptText = (msg.params.prompt && msg.params.prompt[0] && msg.params.prompt[0].text) || '';
+    if (promptText.includes('SLOW_CANCEL')) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'partial-' }
+          }
+        }
+      });
+      const timer = setInterval(() => {
+        if (cancelledSessions.has(sid)) {
+          clearInterval(timer);
+          send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+        }
+      }, 20);
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: 'tool_call', title: 'run_brief_lookup' }
+      }
+    });
+    const perm = await callHost('session/request_permission', {
+      sessionId: sid,
+      options: [{ optionId: 'allow-1', kind: 'allow_once' }]
+    });
+    const cmd = process.platform === 'win32' ? 'cmd.exe' : 'sh';
+    const args = process.platform === 'win32' ? ['/c', 'echo terminal-ok'] : ['-c', 'echo terminal-ok'];
+    const created = await callHost('terminal/create', { sessionId: sid, command: cmd, args });
+    await callHost('terminal/wait_for_exit', { terminalId: created.terminalId });
+    const out = await callHost('terminal/output', { terminalId: created.terminalId });
+    await callHost('terminal/release', { terminalId: created.terminalId });
+    const text = `model=${currentModel},effort=${currentEffort},perm=${perm.outcome.optionId},term=${out.output.trim()}`;
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text }
+        }
+      }
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+"#;
+        std::fs::write(&script_path, fake_acp_script).unwrap();
+
+        let client =
+            AcpAgentClient::with_workspace(temp.path().join("workspace"), Duration::from_secs(60));
+        let config = QaAgentRunConfig {
+            agent_id: "a-1".to_owned(),
+            provider: "acp".to_owned(),
+            command_path: format!("node \"{}\"", script_path.to_string_lossy()),
+            proxy: String::new(),
+            model: "gemini-pro".to_owned(),
+            effort: "high".to_owned(),
+            timeout_seconds: 30,
+        };
+
+        let options = client.discover_options(&config).unwrap();
+        assert_eq!(options.models.len(), 2);
+        assert_eq!(options.efforts.len(), 2);
+        assert_eq!(client.active_connection_count(), 1);
+
+        let listener = Arc::new(RecordingListener::new());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let result = client
+            .run(
+                &config,
+                "",
+                "first question",
+                Arc::clone(&listener) as Arc<dyn QaAgentListener>,
+                Box::new(|_| {}),
+                cancelled,
+            )
+            .unwrap();
+        assert_eq!(client.active_connection_count(), 1);
+        assert!(result.answer.contains("model=gemini-pro"));
+        assert!(result.answer.contains("effort=high"));
+        assert!(result.answer.contains("perm=allow-1"));
+        assert!(result.answer.contains("term=terminal-ok"));
+        assert_eq!(
+            listener.tools.lock().unwrap().as_slice(),
+            ["run_brief_lookup"]
+        );
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let cancel_slot: Arc<Mutex<Option<CancelAction>>> = Arc::new(Mutex::new(None));
+        let cancel_slot_ref = Arc::clone(&cancel_slot);
+        let cancel_flag_ref = Arc::clone(&cancel_flag);
+        let delta_hits = Arc::new(AtomicUsize::new(0));
+        let delta_hits_ref = Arc::clone(&delta_hits);
+
+        struct CancelTriggerListener {
+            hits: Arc<AtomicUsize>,
+            flag: Arc<AtomicBool>,
+            slot: Arc<Mutex<Option<CancelAction>>>,
+        }
+        impl QaAgentListener for CancelTriggerListener {
+            fn on_session(&self, _: &str) {}
+            fn on_tool_call(&self, _: &str) {}
+            fn on_delta(&self, _: &str) {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                self.flag.store(true, Ordering::Release);
+                if let Some(action) = self.slot.lock().unwrap().clone() {
+                    action();
+                }
+            }
+        }
+
+        let cancel_result = client
+            .run(
+                &config,
+                &result.external_session_id,
+                "SLOW_CANCEL",
+                Arc::new(CancelTriggerListener {
+                    hits: delta_hits_ref,
+                    flag: cancel_flag_ref,
+                    slot: cancel_slot_ref,
+                }),
+                Box::new(move |action| {
+                    *cancel_slot.lock().unwrap() = Some(action);
+                }),
+                cancel_flag,
+            )
+            .unwrap();
+        assert!(delta_hits.load(Ordering::Relaxed) >= 1);
+        assert_eq!(cancel_result.answer, "partial-");
+
+        client.evict(&config);
+        assert_eq!(client.active_connection_count(), 0);
+    }
+}

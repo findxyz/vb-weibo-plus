@@ -25,6 +25,8 @@ const ENV_OPTIONS: &[(&str, &str)] = &[
     ("WEIBO_AI_MODEL", "weibo.ai.model"),
     ("WEIBO_AI_TIMEOUT", "weibo.ai.timeout-seconds"),
     ("WEIBO_AI_SYSTEM_PROMPT", "weibo.ai.system-prompt"),
+    ("WEIBO_QA_TIMEOUT", "weibo.qa.timeout-seconds"),
+    ("WEIBO_QA_IDLE_TIMEOUT", "weibo.qa.idle-timeout-seconds"),
     ("SPRINGDOC_API_DOCS_ENABLED", "springdoc.api-docs.enabled"),
     (
         "SPRINGDOC_SWAGGER_UI_ENABLED",
@@ -47,6 +49,8 @@ pub struct Config {
     pub ai_model: String,
     pub ai_timeout: Duration,
     pub ai_system_prompt: String,
+    pub qa_timeout: Duration,
+    pub qa_idle_timeout: Duration,
     pub openapi_enabled: bool,
     pub swagger_ui_enabled: bool,
     pub weibo_origin: Option<String>,
@@ -72,6 +76,8 @@ impl Default for Config {
             ai_model: "deepseek-v4-flash".into(),
             ai_timeout: Duration::from_secs(120),
             ai_system_prompt: "请用中文回复分析结果。".into(),
+            qa_timeout: Duration::from_secs(1800),
+            qa_idle_timeout: Duration::from_secs(900),
             openapi_enabled: false,
             swagger_ui_enabled: false,
             weibo_origin: None,
@@ -178,6 +184,12 @@ impl Config {
                 self.ai_timeout = Duration::from_secs(value.parse().map_err(|_| invalid())?)
             }
             "weibo.ai.system-prompt" => self.ai_system_prompt = value.into(),
+            "weibo.qa.timeout-seconds" => {
+                self.qa_timeout = Duration::from_secs(value.parse().map_err(|_| invalid())?)
+            }
+            "weibo.qa.idle-timeout-seconds" => {
+                self.qa_idle_timeout = Duration::from_secs(value.parse().map_err(|_| invalid())?)
+            }
             "springdoc.api-docs.enabled" => {
                 self.openapi_enabled = value.parse().map_err(|_| invalid())?
             }

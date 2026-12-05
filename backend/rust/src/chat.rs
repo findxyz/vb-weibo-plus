@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/chat/groups/autoCapture", post(set_group_auto_capture))
         .route("/chat/groups/sync", post(capture::sync_group_route))
         .route("/chat/messages", get(messages))
+        .route("/chat/messages/brief", get(messages_brief))
         .route("/chat/messages/cursor", get(cursor))
         .route("/chat/messages/weiboText", get(capture::weibo_text))
         .route("/chat/messages/send", post(capture::send_text))
@@ -46,6 +47,28 @@ struct MessageQuery {
     keyword: Option<String>,
     page: i64,
     size: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BriefMessageQuery {
+    gid: i64,
+    start: Option<String>,
+    end: Option<String>,
+    sender_name: Option<String>,
+    keyword: Option<String>,
+    #[serde(default = "default_brief_page")]
+    page: i64,
+    #[serde(default = "default_brief_size")]
+    size: i64,
+}
+
+fn default_brief_page() -> i64 {
+    1
+}
+
+fn default_brief_size() -> i64 {
+    100
 }
 
 #[derive(Deserialize)]
@@ -116,6 +139,61 @@ async fn messages(
         .await
         .map_err(database)?;
     Ok(Json(page))
+}
+
+async fn messages_brief(
+    State(state): State<AppState>,
+    query: Result<Query<BriefMessageQuery>, QueryRejection>,
+) -> Result<Json<Value>, WeiboError> {
+    let query = query_value(query)?;
+    validate_gid(query.gid)?;
+    if query.page < 1 {
+        return Err(bad_request("page 必须大于等于 1。"));
+    }
+    validate_size(query.size)?;
+    let start = optional_datetime(query.start.as_deref())?;
+    let end = optional_datetime(query.end.as_deref())?;
+    if let (Some(start), Some(end)) = (start, end)
+        && start > end
+    {
+        return Err(bad_request("start 不能晚于 end。"));
+    }
+    let gid = query.gid;
+    let page = query.page;
+    let size = query.size;
+    let message_query = MessageQuery {
+        gid,
+        start: query.start,
+        end: query.end,
+        sender_name: query.sender_name,
+        keyword: query.keyword,
+        page,
+        size,
+    };
+    let (total, rows) = state
+        .db
+        .run(move |connection| store::query_messages_brief(connection, message_query, start, end))
+        .await
+        .map_err(database)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let created_text = shanghai::local_time(row.created_at)
+            .map(|time| time.strftime("%Y-%m-%d %H:%M:%S").to_string())
+            .unwrap_or_default();
+        items.push(json!({
+            "mid": row.mid,
+            "senderName": row.sender_name,
+            "text": row.text,
+            "createdAt": created_text,
+        }));
+    }
+    Ok(Json(json!({
+        "gid": gid,
+        "total": total,
+        "page": page,
+        "size": size,
+        "items": items,
+    })))
 }
 
 async fn cursor(
