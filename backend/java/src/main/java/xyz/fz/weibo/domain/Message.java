@@ -3,7 +3,7 @@ package xyz.fz.weibo.domain;
 import java.util.List;
 import java.util.Map;
 
-public record MessageRecord(
+public record Message(
         long mid,
         long gid,
         int msgType,

@@ -13,9 +13,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
-import xyz.fz.weibo.domain.GroupRecord;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.MediaBinary;
-import xyz.fz.weibo.domain.MessageRecord;
+import xyz.fz.weibo.domain.Message;
 import xyz.fz.weibo.domain.MessageView;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
@@ -86,8 +86,8 @@ public class MessageMapper {
                 capturedAt);
     }
 
-    public GroupRecord toGroupRecord(GroupEntity entity) {
-        return new GroupRecord(
+    public Group toGroupRecord(GroupEntity entity) {
+        return new Group(
                 entity.getGid(),
                 entity.getName(),
                 entity.getAvatar(),
@@ -99,12 +99,12 @@ public class MessageMapper {
                 entity.getGroupType());
     }
 
-    public List<GroupRecord> toGroupRecords(List<GroupEntity> entities) {
+    public List<Group> toGroupRecords(List<GroupEntity> entities) {
         return entities.stream().map(this::toGroupRecord).toList();
     }
 
-    public GroupRecord toEmptyGroupRecord(long gid) {
-        return new GroupRecord(gid, "", "", 0, 0, 0, List.of(), "", 0);
+    public Group toEmptyGroupRecord(long gid) {
+        return new Group(gid, "", "", 0, 0, 0, List.of(), "", 0);
     }
 
     public Optional<MessageEntity> toMessageEntity(
@@ -164,8 +164,8 @@ public class MessageMapper {
         return message.time() < 1_000_000_000_000L ? message.time() * 1_000L : message.time();
     }
 
-    public MessageRecord toMessageRecord(MessageEntity entity) {
-        return new MessageRecord(
+    public Message toMessageRecord(MessageEntity entity) {
+        return new Message(
                 entity.getMid(),
                 entity.getGid(),
                 entity.getMsgType(),
@@ -192,7 +192,7 @@ public class MessageMapper {
         return entities.stream().map(this::toMessageRecord).map(this::toMessageView).toList();
     }
 
-    public boolean isVideo(MessageRecord record) {
+    public boolean isVideo(Message record) {
         if (record.mediaType() == 10) {
             return true;
         }
@@ -211,7 +211,7 @@ public class MessageMapper {
         return new MediaBinary(content, contentType);
     }
 
-    private MessageView toMessageView(MessageRecord record) {
+    private MessageView toMessageView(Message record) {
         String previewUrl = "";
         String originalUrl = "";
         String videoUrl = "";

@@ -44,18 +44,18 @@ import org.springframework.web.server.ResponseStatusException;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
-import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
 import xyz.fz.weibo.domain.MessageView;
 import xyz.fz.weibo.domain.SaveResult;
+import xyz.fz.weibo.domain.WeiboVideoCover;
 import xyz.fz.weibo.exception.InvalidRequestException;
 import xyz.fz.weibo.model.response.GroupMessagesResponse;
 import xyz.fz.weibo.service.ChatService;
-import xyz.fz.weibo.service.ChatService.WeiboVideoCover;
 import xyz.fz.weibo.service.ImageProxyService;
 import xyz.fz.weibo.service.exception.MediaProcessingException;
 import xyz.fz.weibo.service.exception.MessageSentButSyncFailedException;
@@ -977,7 +977,7 @@ class ChatControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
-    private GroupRecord group(long gid) {
-        return new GroupRecord(gid, "群", "", 1, 500, 10, List.of(10L), "简介", 1);
+    private Group group(long gid) {
+        return new Group(gid, "群", "", 1, 500, 10, List.of(10L), "简介", 1);
     }
 }

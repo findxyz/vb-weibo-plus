@@ -51,15 +51,17 @@ import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
-import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
+import xyz.fz.weibo.domain.Message;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
-import xyz.fz.weibo.domain.MessageRecord;
 import xyz.fz.weibo.domain.MessageView;
 import xyz.fz.weibo.domain.SaveResult;
+import xyz.fz.weibo.domain.VideoProbeResult;
+import xyz.fz.weibo.domain.WeiboVideoCover;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
 import xyz.fz.weibo.exception.InvalidRequestException;
@@ -146,14 +148,14 @@ class ChatServiceTest {
         GroupEntity first = group(1, 100);
         GroupEntity second = group(2, 100);
         List<GroupEntity> localGroups = List.of(second, first);
-        List<GroupRecord> records = List.of(record(2), record(1));
+        List<Group> records = List.of(record(2), record(1));
         when(groupListApi.list()).thenReturn(response);
         when(messageMapper.toGroupEntities(eq(contacts), anyLong()))
                 .thenReturn(List.of(first, second));
         when(groupRepository.findAllOrdered()).thenReturn(localGroups);
         when(messageMapper.toGroupRecords(localGroups)).thenReturn(records);
 
-        List<GroupRecord> result = chatService.syncGroups();
+        List<Group> result = chatService.syncGroups();
 
         assertThat(result).isEqualTo(records);
         verify(groupRepository).upsertMetadata(first);
@@ -164,7 +166,7 @@ class ChatServiceTest {
     @Test
     void queries_groups_from_sqlite_without_calling_the_upstream_api() {
         List<GroupEntity> localGroups = List.of(group(1, 100));
-        List<GroupRecord> records = List.of(record(1));
+        List<Group> records = List.of(record(1));
         when(groupRepository.findAllOrdered()).thenReturn(localGroups);
         when(messageMapper.toGroupRecords(localGroups)).thenReturn(records);
 
@@ -177,9 +179,9 @@ class ChatServiceTest {
     void group_list_includes_the_message_at_each_groups_latest_mid() {
         GroupEntity group =
                 new GroupEntity(1L, "群", "", 0, 500, 10, "[]", "", 1, 50, 100, 1_000, 1_000);
-        GroupRecord record = record(1);
+        Group record = record(1);
         MessageEntity message = messageEntity(100, 2_000);
-        MessageRecord messageRecord = messageRecord(100, 0, "", "");
+        Message messageRecord = messageRecord(100, 0, "", "");
         when(groupRepository.findAllOrdered()).thenReturn(List.of(group));
         when(messageRepository.findAllById(List.of(100L))).thenReturn(List.of(message));
         when(messageRepository.countByGids(List.of(1L))).thenReturn(List.of(gidCount(1L, 7L)));
@@ -330,7 +332,7 @@ class ChatServiceTest {
     @Test
     void queries_messages_from_sqlite_with_group_metadata_only_at_the_top_level() {
         GroupEntity group = group(1, 100);
-        GroupRecord groupRecord = record(1);
+        Group groupRecord = record(1);
         MessageEntity entity = messageEntity(100, 1_000);
         MessageView view = view(100);
         when(messageRepository.findPage(
@@ -351,7 +353,7 @@ class ChatServiceTest {
 
     @Test
     void query_messages_returns_gid_only_metadata_and_validates_bounds_and_pagination() {
-        GroupRecord placeholder = new GroupRecord(1, "", "", 0, 0, 0, List.of(), "", 0);
+        Group placeholder = new Group(1, "", "", 0, 0, 0, List.of(), "", 0);
         when(messageRepository.findPage(
                         1, null, null, null, null, MessageRepository.pageRequest(1, 100)))
                 .thenReturn(new PageImpl<>(List.of(), MessageRepository.pageRequest(1, 100), 0));
@@ -374,7 +376,7 @@ class ChatServiceTest {
     @Test
     void queries_messages_with_a_stable_composite_cursor_and_reports_the_next_cursor() {
         GroupEntity group = group(1, 100);
-        GroupRecord groupRecord = record(1);
+        Group groupRecord = record(1);
         MessageEntity newest = messageEntity(103, 4_000);
         MessageEntity next = messageEntity(102, 3_000);
         MessageEntity lookahead = messageEntity(101, 2_000);
@@ -400,7 +402,7 @@ class ChatServiceTest {
     @Test
     void queries_newer_messages_from_the_after_cursor_and_keeps_descending_response_order() {
         GroupEntity group = group(1, 100);
-        GroupRecord groupRecord = record(1);
+        Group groupRecord = record(1);
         MessageEntity nearest = messageEntity(102, 3_000);
         MessageEntity newer = messageEntity(103, 4_000);
         MessageEntity lookahead = messageEntity(104, 5_000);
@@ -682,7 +684,7 @@ class ChatServiceTest {
     @Test
     void proxies_image_preview_and_original_from_the_saved_string_fid() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 1, "5302496155143676_file", "");
+        Message record = messageRecord(100, 1, "5302496155143676_file", "");
         ResponseEntity<byte[]> previewResponse = ResponseEntity.ok(new byte[] {1});
         ResponseEntity<byte[]> originalResponse = ResponseEntity.ok(new byte[] {2});
         MediaBinary preview = new MediaBinary(new byte[] {1}, "image/jpeg");
@@ -703,7 +705,7 @@ class ChatServiceTest {
     @Test
     void proxies_only_the_saved_video_cover_and_rejects_video_original() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 10, "video-file", "video-cover");
+        Message record = messageRecord(100, 10, "video-file", "video-cover");
         ResponseEntity<byte[]> response = ResponseEntity.ok(new byte[] {1});
         MediaBinary cover = new MediaBinary(new byte[] {1}, "image/jpeg");
         when(messageRepository.findById(100L)).thenReturn(Optional.of(entity));
@@ -724,7 +726,7 @@ class ChatServiceTest {
     @Test
     void proxies_the_saved_cover_for_non_red_packet_media_type_13() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 13, "video-file", "video-cover");
+        Message record = messageRecord(100, 13, "video-file", "video-cover");
         ResponseEntity<byte[]> response = ResponseEntity.ok(new byte[] {1});
         MediaBinary cover = new MediaBinary(new byte[] {1}, "image/jpeg");
         when(messageRepository.findById(100L)).thenReturn(Optional.of(entity));
@@ -740,7 +742,7 @@ class ChatServiceTest {
     @Test
     void streams_the_full_video_from_the_saved_message_reference() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 10, "video-file", "video-cover");
+        Message record = messageRecord(100, 10, "video-file", "video-cover");
         GroupMediaRequest request = new GroupMediaRequest("video-file", null);
         MockClientHttpResponse upstream =
                 new MockClientHttpResponse(new byte[] {1, 2, 3}, HttpStatus.OK);
@@ -767,7 +769,7 @@ class ChatServiceTest {
     @Test
     void video_stream_exposes_an_upstream_range_not_satisfiable_response() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 10, "video-file", "");
+        Message record = messageRecord(100, 10, "video-file", "");
         GroupMediaRequest request = new GroupMediaRequest("video-file", null);
         MockClientHttpResponse upstream =
                 new MockClientHttpResponse(new byte[0], HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
@@ -795,14 +797,14 @@ class ChatServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class);
 
         MessageEntity mismatched = messageEntity(101, 1_000);
-        MessageRecord mismatchedRecord = messageRecord(101, 10, "video-file", "");
+        Message mismatchedRecord = messageRecord(101, 10, "video-file", "");
         when(messageRepository.findById(101L)).thenReturn(Optional.of(mismatched));
         when(messageMapper.toMessageRecord(mismatched)).thenReturn(mismatchedRecord);
         assertThatThrownBy(() -> chatService.streamMessageVideo(2, 101, response -> null))
                 .isInstanceOf(ResourceNotFoundException.class);
 
         MessageEntity nonVideo = messageEntity(102, 1_000);
-        MessageRecord nonVideoRecord = messageRecord(102, 1, "image-file", "");
+        Message nonVideoRecord = messageRecord(102, 1, "image-file", "");
         when(messageRepository.findById(102L)).thenReturn(Optional.of(nonVideo));
         when(messageMapper.toMessageRecord(nonVideo)).thenReturn(nonVideoRecord);
         when(messageMapper.isVideo(nonVideoRecord)).thenReturn(false);
@@ -810,7 +812,7 @@ class ChatServiceTest {
                 .isInstanceOf(InvalidRequestException.class);
 
         MessageEntity missingReference = messageEntity(103, 1_000);
-        MessageRecord missingReferenceRecord = messageRecord(103, 10, "", "");
+        Message missingReferenceRecord = messageRecord(103, 10, "", "");
         when(messageRepository.findById(103L)).thenReturn(Optional.of(missingReference));
         when(messageMapper.toMessageRecord(missingReference)).thenReturn(missingReferenceRecord);
         when(messageMapper.isVideo(missingReferenceRecord)).thenReturn(true);
@@ -823,7 +825,7 @@ class ChatServiceTest {
     @Test
     void video_stream_maps_upstream_failure_and_preserves_credential_errors() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 10, "video-file", "");
+        Message record = messageRecord(100, 10, "video-file", "");
         GroupMediaRequest request = new GroupMediaRequest("video-file", null);
         MockClientHttpResponse notFound =
                 new MockClientHttpResponse(new byte[0], HttpStatus.NOT_FOUND);
@@ -874,7 +876,7 @@ class ChatServiceTest {
     @Test
     void maps_media_failure_and_preserves_credential_and_rate_limit_errors() {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord record = messageRecord(100, 1, "image-fid", "");
+        Message record = messageRecord(100, 1, "image-fid", "");
         GroupMediaRequest request = new GroupMediaRequest("image-fid", "compress");
         when(messageRepository.findById(100L)).thenReturn(Optional.of(entity));
         when(messageMapper.toMessageRecord(entity)).thenReturn(record);
@@ -1122,7 +1124,7 @@ class ChatServiceTest {
         byte[] videoBytes = new byte[] {1, 2, 3, 4};
         MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", videoBytes);
         when(videoProbe.probe(videoBytes))
-                .thenReturn(new VideoProbe.ProbeResult(new byte[] {9}, 320, 180, 2));
+                .thenReturn(new VideoProbeResult(new byte[] {9}, 320, 180, 2));
         when(groupMediaApi.uploadCover(any(), eq("cover.png"), eq(1L)))
                 .thenReturn(new GroupMediaUploadResponse(5326071353316787L));
         when(groupMediaApi.initVideoUpload(any(GroupVideoInitRequest.class)))
@@ -1203,7 +1205,7 @@ class ChatServiceTest {
         byte[] videoBytes = new byte[] {1, 2, 3, 4};
         MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", videoBytes);
         when(videoProbe.probe(videoBytes))
-                .thenReturn(new VideoProbe.ProbeResult(new byte[] {9}, 320, 180, 2));
+                .thenReturn(new VideoProbeResult(new byte[] {9}, 320, 180, 2));
         when(groupMediaApi.uploadCover(any(), eq("cover.png"), eq(1L)))
                 .thenThrow(new WeiboException("封面上传失败。", -1));
 
@@ -1216,7 +1218,7 @@ class ChatServiceTest {
         byte[] videoBytes = new byte[] {1, 2, 3, 4};
         MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", videoBytes);
         when(videoProbe.probe(videoBytes))
-                .thenReturn(new VideoProbe.ProbeResult(new byte[] {9}, 320, 180, 2));
+                .thenReturn(new VideoProbeResult(new byte[] {9}, 320, 180, 2));
         when(groupMediaApi.uploadCover(any(), eq("cover.png"), eq(1L)))
                 .thenReturn(new GroupMediaUploadResponse(5326071353316787L));
         when(groupMediaApi.initVideoUpload(any(GroupVideoInitRequest.class)))
@@ -1366,7 +1368,7 @@ class ChatServiceTest {
         when(imageProxyService.fetch(url)).thenReturn(image);
 
         assertThat(chatService.queryMessageWeiboCover(1, 100, true))
-                .isEqualTo(new ChatService.WeiboVideoCover(image, pageUrl));
+                .isEqualTo(new WeiboVideoCover(image, pageUrl));
         assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(imageProxyService).fetch(url);
@@ -1374,8 +1376,8 @@ class ChatServiceTest {
 
     private void stubSharedWeibo(Map<String, Object> status) {
         MessageEntity entity = messageEntity(100, 1_000);
-        MessageRecord message =
-                new MessageRecord(
+        Message message =
+                new Message(
                         100,
                         1,
                         321,
@@ -1404,8 +1406,8 @@ class ChatServiceTest {
         return new GroupEntity(gid, "群", "", 1, 500, 10, "[]", "", 1, 0, 0, updatedAt, updatedAt);
     }
 
-    private GroupRecord record(long gid) {
-        return new GroupRecord(gid, "群", "", 1, 500, 10, List.of(), "", 1);
+    private Group record(long gid) {
+        return new Group(gid, "群", "", 1, 500, 10, List.of(), "", 1);
     }
 
     private GidCount gidCount(long gid, long count) {
@@ -1465,8 +1467,8 @@ class ChatServiceTest {
                 List.of(), "", 1_000, 2_000, "", "", "", "");
     }
 
-    private MessageRecord messageRecord(long mid, int mediaType, String fid, String coverFid) {
-        return new MessageRecord(
+    private Message messageRecord(long mid, int mediaType, String fid, String coverFid) {
+        return new Message(
                 mid, 1, 321, "普通消息", mediaType, 9, "发送者", "", "消息", fid, coverFid, "", List.of(),
                 List.of(), "", Map.of(), List.of(), "", 1_000, 2_000);
     }

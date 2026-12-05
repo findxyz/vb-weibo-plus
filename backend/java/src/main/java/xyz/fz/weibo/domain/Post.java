@@ -2,7 +2,7 @@ package xyz.fz.weibo.domain;
 
 import java.util.List;
 
-public record PostRecord(
+public record Post(
         String mblogId,
         long postId,
         long uid,

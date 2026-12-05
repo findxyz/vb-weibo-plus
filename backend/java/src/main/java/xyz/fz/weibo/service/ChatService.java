@@ -38,15 +38,18 @@ import xyz.fz.weibo.client.DigestUtils;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
-import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
+import xyz.fz.weibo.domain.Message;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
-import xyz.fz.weibo.domain.MessageRecord;
 import xyz.fz.weibo.domain.MessageView;
+import xyz.fz.weibo.domain.PageCapture;
 import xyz.fz.weibo.domain.SaveResult;
+import xyz.fz.weibo.domain.VideoProbeResult;
+import xyz.fz.weibo.domain.WeiboVideoCover;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
 import xyz.fz.weibo.exception.InvalidRequestException;
@@ -132,7 +135,7 @@ public class ChatService {
         pushApi.closeConnection();
     }
 
-    public List<GroupRecord> syncGroups() {
+    public List<Group> syncGroups() {
         GroupListResponse response = groupListApi.list();
         if (response == null || response.contacts() == null) {
             throw new WeiboException("群列表响应缺少 contacts。", -1);
@@ -140,12 +143,12 @@ public class ChatService {
         List<GroupEntity> groups =
                 messageMapper.toGroupEntities(response.contacts(), System.currentTimeMillis());
         groups.forEach(groupRepository::upsertMetadata);
-        List<GroupRecord> result = queryGroups();
+        List<Group> result = queryGroups();
         log.atInfo().addArgument(result::size).log("群列表同步完成：共 {} 个群。");
         return result;
     }
 
-    public List<GroupRecord> queryGroups() {
+    public List<Group> queryGroups() {
         return messageMapper.toGroupRecords(groupRepository.findAllOrdered());
     }
 
@@ -161,7 +164,7 @@ public class ChatService {
                         .filter(mid -> mid > 0)
                         .distinct()
                         .toList();
-        Map<Long, MessageRecord> latestMessages = new HashMap<>();
+        Map<Long, Message> latestMessages = new HashMap<>();
         if (!latestMids.isEmpty()) {
             messageRepository.findAllById(latestMids).stream()
                     .map(messageMapper::toMessageRecord)
@@ -263,7 +266,7 @@ public class ChatService {
                         senderName,
                         keyword,
                         MessageRepository.pageRequest(page, size));
-        GroupRecord group =
+        Group group =
                 groupRepository
                         .findById(gid)
                         .map(messageMapper::toGroupRecord)
@@ -294,7 +297,7 @@ public class ChatService {
         if (loadingAfter) {
             Collections.reverse(page);
         }
-        GroupRecord group =
+        Group group =
                 groupRepository
                         .findById(gid)
                         .map(messageMapper::toGroupRecord)
@@ -480,7 +483,7 @@ public class ChatService {
             if (filename == null || filename.isBlank()) {
                 filename = "video.mp4";
             }
-            VideoProbe.ProbeResult probeResult = videoProbe.probe(bytes);
+            VideoProbeResult probeResult = videoProbe.probe(bytes);
             GroupMediaUploadResponse coverResponse =
                     groupMediaApi.uploadCover(probeResult.coverPng(), "cover.png", gid);
             GroupVideoUploadInitResponse initResponse =
@@ -576,8 +579,6 @@ public class ChatService {
         return text;
     }
 
-    public record WeiboVideoCover(MediaBinary image, String pageUrl) {}
-
     public <T> T streamMessageWeiboVideo(
             long gid, long mid, boolean retweeted, String range, ResponseExtractor<T> extractor) {
         String id = requireSharedWeiboId(requireSharedWeibo(gid, mid, retweeted));
@@ -620,7 +621,7 @@ public class ChatService {
 
     private Map<?, ?> requireSharedWeibo(long gid, long mid, boolean retweeted) {
         validateGid(gid);
-        MessageRecord message = requireLocalMessage(gid, mid);
+        Message message = requireLocalMessage(gid, mid);
         if (message.mediaType() != 14
                 || message.urlObjects().isEmpty()
                 || !(message.urlObjects().getFirst().get("status") instanceof Map<?, ?> status)) {
@@ -658,7 +659,7 @@ public class ChatService {
         if (!"preview".equals(variant) && !"original".equals(variant)) {
             throw new InvalidRequestException("variant 必须是 preview 或 original。");
         }
-        MessageRecord message = requireLocalMessage(gid, mid);
+        Message message = requireLocalMessage(gid, mid);
         GroupMediaRequest request = mediaRequest(message, variant);
         try {
             var response = groupMediaApi.download(request);
@@ -675,7 +676,7 @@ public class ChatService {
 
     public MediaBinary downloadMessageFile(long gid, long mid) {
         validateGid(gid);
-        MessageRecord message = requireLocalMessage(gid, mid);
+        Message message = requireLocalMessage(gid, mid);
         if (message.mediaType() != 5) {
             throw new InvalidRequestException("该消息不是文件消息。");
         }
@@ -704,7 +705,7 @@ public class ChatService {
             @SuppressWarnings("PMD.LooseCoupling") HttpHeaders requestHeaders,
             ResponseExtractor<T> responseExtractor) {
         validateGid(gid);
-        MessageRecord message = requireLocalMessage(gid, mid);
+        Message message = requireLocalMessage(gid, mid);
         if (!messageMapper.isVideo(message)) {
             throw new InvalidRequestException("该消息不是视频消息。");
         }
@@ -729,7 +730,7 @@ public class ChatService {
         }
     }
 
-    private GroupMediaRequest mediaRequest(MessageRecord message, String variant) {
+    private GroupMediaRequest mediaRequest(Message message, String variant) {
         if ("original".equals(variant)) {
             if (message.mediaType() != 1) {
                 throw new InvalidRequestException("original 仅支持图片消息。");
@@ -748,8 +749,8 @@ public class ChatService {
         throw new InvalidRequestException("该消息类型不支持 preview。");
     }
 
-    private MessageRecord requireLocalMessage(long gid, long mid) {
-        MessageRecord message =
+    private Message requireLocalMessage(long gid, long mid) {
+        Message message =
                 messageMapper.toMessageRecord(
                         messageRepository
                                 .findById(mid)
@@ -761,11 +762,8 @@ public class ChatService {
     }
 
     private GroupListView toGroupListView(
-            GroupEntity entity,
-            boolean autoCapture,
-            MessageRecord latestMessage,
-            long messageCount) {
-        GroupRecord group = messageMapper.toGroupRecord(entity);
+            GroupEntity entity, boolean autoCapture, Message latestMessage, long messageCount) {
+        Group group = messageMapper.toGroupRecord(entity);
         String senderName = latestMessage == null ? "" : latestMessage.senderName();
         String message = latestMessage == null ? "" : latestMessage.text();
         if (latestMessage != null && (message == null || message.isBlank())) {
@@ -845,8 +843,6 @@ public class ChatService {
             throw new InvalidRequestException("size 必须介于 1 和 100 之间。");
         }
     }
-
-    private record PageCapture(int inserted, int ignored, boolean reachedBoundary) {}
 
     private static void sleep(long millis) {
         try {

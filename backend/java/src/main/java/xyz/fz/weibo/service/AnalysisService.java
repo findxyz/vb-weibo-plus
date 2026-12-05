@@ -12,6 +12,7 @@ import xyz.fz.weibo.client.AiClient;
 import xyz.fz.weibo.domain.AnalysisPageResult;
 import xyz.fz.weibo.domain.AnalysisSummary;
 import xyz.fz.weibo.domain.AnalysisView;
+import xyz.fz.weibo.domain.PreparedAnalysis;
 import xyz.fz.weibo.entity.AnalysisEntity;
 import xyz.fz.weibo.entity.MessageEntity;
 import xyz.fz.weibo.exception.InvalidRequestException;
@@ -51,9 +52,6 @@ public class AnalysisService {
         String result = aiClient.chatStream(prepared.promptText(), deltaConsumer);
         return save(gid, prepared, result);
     }
-
-    private record PreparedAnalysis(
-            long dateMillis, String rawPrompt, String promptText, int messageCount) {}
 
     private PreparedAnalysis prepare(long gid, LocalDate date, String prompt) {
         validateGid(gid);

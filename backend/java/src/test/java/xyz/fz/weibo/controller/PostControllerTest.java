@@ -20,7 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.PostQueryResult;
 import xyz.fz.weibo.domain.SaveResult;
@@ -232,8 +232,8 @@ class PostControllerTest {
         when(postService.queryBloggers())
                 .thenReturn(
                         List.of(
-                                new BloggerRecord(2, "第二位", "avatar", "/u/2", true),
-                                new BloggerRecord(1, "第一位", "", "/u/1", false)));
+                                new Blogger(2, "第二位", "avatar", "/u/2", true),
+                                new Blogger(1, "第一位", "", "/u/1", false)));
 
         mockMvc.perform(get("/post/bloggers"))
                 .andExpect(status().isOk())

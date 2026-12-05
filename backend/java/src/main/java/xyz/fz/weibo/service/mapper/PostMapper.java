@@ -16,12 +16,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MediaSize;
 import xyz.fz.weibo.domain.PicInfo;
+import xyz.fz.weibo.domain.Post;
 import xyz.fz.weibo.domain.PostImageView;
-import xyz.fz.weibo.domain.PostRecord;
 import xyz.fz.weibo.domain.PostVideoView;
 import xyz.fz.weibo.domain.PostView;
 import xyz.fz.weibo.domain.RetweetInfo;
@@ -97,8 +97,8 @@ public class PostMapper {
                 capturedAt);
     }
 
-    public BloggerRecord toBloggerRecord(BloggerEntity entity) {
-        return new BloggerRecord(
+    public Blogger toBloggerRecord(BloggerEntity entity) {
+        return new Blogger(
                 entity.getUid(),
                 entity.getScreenName(),
                 entity.getAvatar(),
@@ -106,12 +106,12 @@ public class PostMapper {
                 entity.getVerified() != 0);
     }
 
-    public List<BloggerRecord> toBloggerRecords(List<BloggerEntity> entities) {
+    public List<Blogger> toBloggerRecords(List<BloggerEntity> entities) {
         return entities.stream().map(this::toBloggerRecord).toList();
     }
 
-    public PostRecord toPostRecord(PostEntity entity) {
-        return new PostRecord(
+    public Post toPostRecord(PostEntity entity) {
+        return new Post(
                 entity.getMblogId(),
                 entity.getPostId(),
                 entity.getUid(),
@@ -132,14 +132,14 @@ public class PostMapper {
     }
 
     public List<PostView> toPostViews(List<PostEntity> posts, List<BloggerEntity> bloggers) {
-        Map<Long, BloggerRecord> bloggerByUid = new HashMap<>();
+        Map<Long, Blogger> bloggerByUid = new HashMap<>();
         for (BloggerEntity blogger : bloggers) {
             bloggerByUid.put(blogger.getUid(), toBloggerRecord(blogger));
         }
         List<PostView> views = new ArrayList<>(posts.size());
         for (PostEntity entity : posts) {
-            PostRecord post = toPostRecord(entity);
-            BloggerRecord blogger = bloggerByUid.get(post.uid());
+            Post post = toPostRecord(entity);
+            Blogger blogger = bloggerByUid.get(post.uid());
             if (blogger == null) {
                 continue;
             }
@@ -158,7 +158,7 @@ public class PostMapper {
         return new MediaBinary(content, contentType);
     }
 
-    private PostView toPostView(PostRecord post, BloggerRecord blogger) {
+    private PostView toPostView(Post post, Blogger blogger) {
         return new PostView(
                 post.mblogId(),
                 post.postId(),

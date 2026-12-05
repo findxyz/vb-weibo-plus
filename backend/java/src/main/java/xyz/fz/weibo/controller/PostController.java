@@ -1,6 +1,5 @@
 package xyz.fz.weibo.controller;
 
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDateTime;
@@ -17,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.CalendarView;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.PostHistoryStatus;
@@ -44,8 +43,6 @@ public class PostController {
         return postService.saveIncremental(uid);
     }
 
-    @ApiResponse(responseCode = "204", description = "已提交后台同步。")
-    @ApiResponse(responseCode = "409", description = "已有历史同步在运行。")
     @PostMapping("/range")
     public ResponseEntity<Void> saveByRange(
             @RequestParam long uid,
@@ -63,8 +60,6 @@ public class PostController {
         return ResponseEntity.noContent().build();
     }
 
-    @ApiResponse(responseCode = "200", description = "当前或最近一次历史同步状态。", useReturnTypeSchema = true)
-    @ApiResponse(responseCode = "204", description = "暂无历史同步状态。")
     @GetMapping(value = "/range", produces = "application/json")
     public ResponseEntity<PostHistoryStatus> rangeStatus() {
         PostHistoryStatus task = postService.rangeStatus();
@@ -104,7 +99,7 @@ public class PostController {
     }
 
     @GetMapping("/bloggers")
-    public List<BloggerRecord> queryBloggers() {
+    public List<Blogger> queryBloggers() {
         return postService.queryBloggers();
     }
 
@@ -122,7 +117,7 @@ public class PostController {
     }
 
     @PostMapping("/bloggers")
-    public BloggerRecord addBlogger(@RequestParam long uid) {
+    public Blogger addBlogger(@RequestParam long uid) {
         return postService.addBlogger(uid);
     }
 

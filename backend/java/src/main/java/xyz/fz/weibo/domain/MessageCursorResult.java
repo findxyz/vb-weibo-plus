@@ -3,7 +3,7 @@ package xyz.fz.weibo.domain;
 import java.util.List;
 
 public record MessageCursorResult(
-        GroupRecord group,
+        Group group,
         List<MessageView> items,
         int size,
         boolean hasMore,

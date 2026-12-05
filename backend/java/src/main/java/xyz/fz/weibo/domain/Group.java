@@ -2,7 +2,7 @@ package xyz.fz.weibo.domain;
 
 import java.util.List;
 
-public record GroupRecord(
+public record Group(
         long gid,
         String name,
         String avatar,

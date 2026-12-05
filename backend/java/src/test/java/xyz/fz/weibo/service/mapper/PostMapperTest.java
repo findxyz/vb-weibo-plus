@@ -14,11 +14,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import xyz.fz.weibo.config.WeiboConfig;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MediaSize;
 import xyz.fz.weibo.domain.PicInfo;
-import xyz.fz.weibo.domain.PostRecord;
+import xyz.fz.weibo.domain.Post;
 import xyz.fz.weibo.domain.PostView;
 import xyz.fz.weibo.entity.BloggerEntity;
 import xyz.fz.weibo.entity.PostEntity;
@@ -78,7 +78,7 @@ class PostMapperTest {
                             longText("当前完整 HTML", "当前完整纯文本"),
                             longText("转发完整 HTML", "转发完整纯文本"),
                             2000);
-            PostRecord record = postMapper.toPostRecord(entity);
+            Post record = postMapper.toPostRecord(entity);
 
             assertThat(entity.getContent()).isEqualTo("当前完整 HTML");
             assertThat(entity.getContentRaw()).isEqualTo("当前完整纯文本");
@@ -129,7 +129,7 @@ class PostMapperTest {
                         longText("转发完整 HTML", "转发完整纯文本"),
                         2000);
 
-        BloggerRecord bloggerRecord = postMapper.toBloggerRecord(blogger);
+        Blogger bloggerRecord = postMapper.toBloggerRecord(blogger);
         List<PostView> views = postMapper.toPostViews(List.of(entity), List.of(blogger));
 
         assertThat(bloggerRecord.uid()).isEqualTo(1);
@@ -254,7 +254,7 @@ class PostMapperTest {
                         null);
 
         PostEntity entity = postMapper.toPostEntity(retweeting, null, null, 2000);
-        PostRecord record = postMapper.toPostRecord(entity);
+        Post record = postMapper.toPostRecord(entity);
 
         assertThat(record.retweeted().createdAt()).isZero();
     }
@@ -308,8 +308,7 @@ class PostMapperTest {
                         null,
                         null);
 
-        PostRecord record =
-                postMapper.toPostRecord(postMapper.toPostEntity(post, null, null, 2000));
+        Post record = postMapper.toPostRecord(postMapper.toPostEntity(post, null, null, 2000));
 
         assertThat(record.pics())
                 .anySatisfy(pic -> {
@@ -360,8 +359,7 @@ class PostMapperTest {
                         null,
                         mixMediaInfo);
 
-        PostRecord record =
-                postMapper.toPostRecord(postMapper.toPostEntity(post, null, null, 2000));
+        Post record = postMapper.toPostRecord(postMapper.toPostEntity(post, null, null, 2000));
 
         assertThat(record.video().coverUrl()).isEqualTo("https://image/mixed-cover.jpg");
         assertThat(record.video().pageUrl()).isEqualTo("https://video.weibo.com/show?fid=mixed");

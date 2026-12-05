@@ -28,15 +28,15 @@ import xyz.fz.weibo.api.SearchProfileApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.CalendarView;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.PicInfo;
+import xyz.fz.weibo.domain.Post;
 import xyz.fz.weibo.domain.PostHistoryStatus;
 import xyz.fz.weibo.domain.PostHistoryStatus.Phase;
 import xyz.fz.weibo.domain.PostLikeState;
 import xyz.fz.weibo.domain.PostQueryResult;
-import xyz.fz.weibo.domain.PostRecord;
 import xyz.fz.weibo.domain.PostView;
 import xyz.fz.weibo.domain.SaveResult;
 import xyz.fz.weibo.entity.BloggerEntity;
@@ -396,11 +396,11 @@ public class PostService {
         }
     }
 
-    public List<BloggerRecord> queryBloggers() {
+    public List<Blogger> queryBloggers() {
         return postMapper.toBloggerRecords(bloggerRepository.findAllOrdered());
     }
 
-    public BloggerRecord addBlogger(long uid) {
+    public Blogger addBlogger(long uid) {
         if (uid <= 0) {
             throw new InvalidRequestException("uid 必须大于 0。");
         }
@@ -452,7 +452,7 @@ public class PostService {
         if (!"thumbnail".equals(variant) && !"original".equals(variant)) {
             throw new InvalidRequestException("variant 必须是 thumbnail 或 original。");
         }
-        PostRecord post = findPost(mblogId);
+        Post post = findPost(mblogId);
         Stream<PicInfo> retweetedPictures =
                 post.retweeted() == null ? Stream.empty() : post.retweeted().pics().stream();
         PicInfo picture =
@@ -468,7 +468,7 @@ public class PostService {
 
     public <T> T streamPostVideo(
             String mblogId, boolean retweeted, String range, ResponseExtractor<T> extractor) {
-        PostRecord post = findPost(mblogId);
+        Post post = findPost(mblogId);
         long id = post.postId();
         if (retweeted) {
             if (post.retweeted() == null || post.retweeted().postId() <= 0) {
@@ -480,7 +480,7 @@ public class PostService {
     }
 
     public MediaBinary queryPostVideoCover(String mblogId, boolean retweeted) {
-        PostRecord post = findPost(mblogId);
+        Post post = findPost(mblogId);
         String reference;
         if (retweeted) {
             if (post.retweeted() == null) {
@@ -538,7 +538,7 @@ public class PostService {
         }
     }
 
-    private PostRecord findPost(String mblogId) {
+    private Post findPost(String mblogId) {
         return postMapper.toPostRecord(
                 postRepository
                         .findById(mblogId)

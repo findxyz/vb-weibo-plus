@@ -11,9 +11,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import xyz.fz.weibo.config.WeiboConfig;
-import xyz.fz.weibo.domain.GroupRecord;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.MediaBinary;
-import xyz.fz.weibo.domain.MessageRecord;
+import xyz.fz.weibo.domain.Message;
 import xyz.fz.weibo.domain.MessageView;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
@@ -80,7 +80,7 @@ class MessageMapperTest {
         assertThat(entity.getCreatedAt()).isEqualTo(1_000);
         assertThat(entity.getUpdatedAt()).isEqualTo(1_000);
 
-        GroupRecord record = messageMapper.toGroupRecord(entity);
+        Group record = messageMapper.toGroupRecord(entity);
         assertThat(record.admins()).containsExactly(201L, 202L);
         assertThat(record.summary()).isEqualTo("群简介");
     }
@@ -90,7 +90,7 @@ class MessageMapperTest {
         GroupEntity placeholder =
                 new GroupEntity(101L, "", "", 0, 0, 0, "[]", "", 0, 0, 0, 1_000, 1_000);
 
-        GroupRecord record = messageMapper.toGroupRecord(placeholder);
+        Group record = messageMapper.toGroupRecord(placeholder);
 
         assertThat(record.gid()).isEqualTo(101);
         assertThat(record.name()).isEmpty();
@@ -147,7 +147,7 @@ class MessageMapperTest {
         assertThat(entity.getCreatedAt()).isEqualTo(1_718_000_000_000L);
         assertThat(entity.getSavedAt()).isEqualTo(2_000);
 
-        MessageRecord record = messageMapper.toMessageRecord(entity);
+        Message record = messageMapper.toMessageRecord(entity);
         assertThat(record.urlObjects()).containsExactly(Map.of("url", "https://example.test"));
         assertThat(record.picInfos()).containsExactly(Map.of("pid", "p1"));
         assertThat(record.templateData()).containsKey("name");

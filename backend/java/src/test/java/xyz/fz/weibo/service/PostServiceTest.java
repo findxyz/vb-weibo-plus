@@ -37,13 +37,13 @@ import xyz.fz.weibo.api.SearchProfileApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.client.exception.WeiboRateLimitException;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MediaSize;
 import xyz.fz.weibo.domain.PicInfo;
+import xyz.fz.weibo.domain.Post;
 import xyz.fz.weibo.domain.PostHistoryStatus.Phase;
 import xyz.fz.weibo.domain.PostQueryResult;
-import xyz.fz.weibo.domain.PostRecord;
 import xyz.fz.weibo.domain.PostView;
 import xyz.fz.weibo.domain.RetweetInfo;
 import xyz.fz.weibo.domain.SaveResult;
@@ -104,8 +104,8 @@ class PostServiceTest {
     @Test
     void proxies_current_blogger_blog_thumbnail_from_captured_reference() {
         PostEntity entity = entity("saved-mblog", 100);
-        PostRecord record =
-                new PostRecord(
+        Post record =
+                new Post(
                         "saved-mblog",
                         100,
                         1,
@@ -142,8 +142,8 @@ class PostServiceTest {
     @Test
     void proxies_every_image_variant_from_current_and_retweeted_captured_references() {
         PostEntity entity = entity("saved-mblog", 100);
-        PostRecord record =
-                new PostRecord(
+        Post record =
+                new Post(
                         "saved-mblog",
                         100,
                         1,
@@ -207,8 +207,8 @@ class PostServiceTest {
     @Test
     void proxies_only_current_or_retweeted_video_cover_references() {
         PostEntity entity = entity("saved-mblog", 100);
-        PostRecord record =
-                new PostRecord(
+        Post record =
+                new Post(
                         "saved-mblog",
                         100,
                         1,
@@ -265,8 +265,8 @@ class PostServiceTest {
     @Test
     void reports_missing_captured_post_picture_or_reference_as_local_not_found() {
         PostEntity noPictureEntity = entity("no-picture", 100);
-        PostRecord noPicture =
-                new PostRecord(
+        Post noPicture =
+                new Post(
                         "no-picture",
                         100,
                         1,
@@ -283,8 +283,8 @@ class PostServiceTest {
                         100,
                         200);
         PostEntity noReferenceEntity = entity("no-reference", 101);
-        PostRecord noReference =
-                new PostRecord(
+        Post noReference =
+                new Post(
                         "no-reference",
                         101,
                         1,
@@ -321,8 +321,8 @@ class PostServiceTest {
     @Test
     void maps_media_download_failures_to_gateway_errors_but_preserves_credential_and_rate_limit() {
         PostEntity entity = entity("saved-mblog", 100);
-        PostRecord record =
-                new PostRecord(
+        Post record =
+                new Post(
                         "saved-mblog",
                         100,
                         1,
@@ -859,7 +859,7 @@ class PostServiceTest {
     @Test
     void queries_local_repositories_with_validation_and_mapper_only() {
         BloggerEntity blogger = new BloggerEntity(1L, "博主", "", "", 0, 100, 1, 2);
-        BloggerRecord bloggerRecord = new BloggerRecord(1, "博主", "", "", false);
+        Blogger bloggerRecord = new Blogger(1, "博主", "", "", false);
         PostEntity entity = entity("current-id", 100);
         PostView view = mock(PostView.class);
         Page<PostEntity> page = new PageImpl<>(List.of(entity));

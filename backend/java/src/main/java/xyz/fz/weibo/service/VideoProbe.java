@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import xyz.fz.weibo.domain.VideoProbeResult;
 import xyz.fz.weibo.service.exception.MediaProcessingException;
 
 @Component
@@ -42,9 +43,7 @@ public class VideoProbe {
         }
     }
 
-    public record ProbeResult(byte[] coverPng, int width, int height, int duration) {}
-
-    public ProbeResult probe(byte[] videoBytes) {
+    public VideoProbeResult probe(byte[] videoBytes) {
         if (!ffmpegAvailable) {
             throw new MediaProcessingException("未检测到 ffmpeg，无法发送视频。请安装 ffmpeg 并加入 PATH。");
         }
@@ -69,7 +68,7 @@ public class VideoProbe {
             if (cover.length == 0) {
                 throw new MediaProcessingException("视频封面提取失败：未得到封面图数据。");
             }
-            return new ProbeResult(cover, width, height, duration);
+            return new VideoProbeResult(cover, width, height, duration);
         } catch (IOException | InterruptedException e) {
             throw new MediaProcessingException("视频属性探测失败：" + e.getMessage(), e);
         } finally {

@@ -27,9 +27,9 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import xyz.fz.weibo.client.exception.WeiboException;
+import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.GroupAutoCaptureState;
 import xyz.fz.weibo.domain.GroupListView;
-import xyz.fz.weibo.domain.GroupRecord;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MessageCursorResult;
 import xyz.fz.weibo.domain.MessageQueryResult;
@@ -59,7 +59,7 @@ public class ChatController {
     }
 
     @PostMapping("/groups/sync")
-    public List<GroupRecord> syncGroups() {
+    public List<Group> syncGroups() {
         return chatService.syncGroups();
     }
 

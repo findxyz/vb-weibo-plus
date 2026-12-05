@@ -23,7 +23,7 @@ import xyz.fz.weibo.WeiboApplication;
 import xyz.fz.weibo.api.GroupPushEvent;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
-import xyz.fz.weibo.domain.BloggerRecord;
+import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.service.ChatService;
 import xyz.fz.weibo.service.PostService;
 
@@ -193,7 +193,7 @@ class SyncTaskTest {
         assertThat(scheduled.initialDelay()).isEqualTo(2_000);
     }
 
-    private BloggerRecord blogger(long uid) {
-        return new BloggerRecord(uid, "", "", "", false);
+    private Blogger blogger(long uid) {
+        return new Blogger(uid, "", "", "", false);
     }
 }
