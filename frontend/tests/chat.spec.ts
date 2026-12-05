@@ -4452,3 +4452,128 @@ test('chat_phoenix_companion_hides_when_no_group_is_selected', async ({ page }) 
 
   await expect(page.locator('.phoenix-companion')).toHaveCount(0);
 });
+
+test('chat_phoenix_selecting_session_scrolls_to_latest_bottom', async ({ page }) => {
+  groups = [makeGroup(1, '第一群')];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  const now = Date.now();
+  const longAnswer = (label: string) =>
+    Array.from({ length: 24 }, (_, idx) => `- ${label} 第 ${idx + 1} 条调查结论内容`).join('\n');
+
+  qaAgents = [
+    {
+      id: 'agent-1',
+      name: 'WorkBuddy',
+      provider: 'acp',
+      commandPath: 'C:/tools/workbuddy.exe acp',
+      proxy: '',
+      model: 'hy4std',
+      effort: 'high',
+      createdAt: now - 10_000,
+      updatedAt: now - 10_000,
+    },
+  ];
+  qaSessions = [
+    {
+      id: 'session-long-1',
+      gid: 1,
+      title: '长会话一',
+      agentId: 'agent-1',
+      provider: 'acp',
+      model: 'hy4std',
+      effort: 'high',
+      createdAt: now - 5_000,
+      updatedAt: now - 1_000,
+      turns: [
+        {
+          id: 101,
+          question: '第一问（会话一）',
+          answer: longAnswer('会话一第一轮'),
+          model: 'hy4std',
+          effort: 'high',
+          status: 'DONE',
+          createdAt: now - 4_000,
+        },
+        {
+          id: 102,
+          question: '第二问（会话一）',
+          answer: longAnswer('会话一最新一轮'),
+          model: 'hy4std',
+          effort: 'high',
+          status: 'DONE',
+          createdAt: now - 1_000,
+        },
+      ],
+    },
+    {
+      id: 'session-long-2',
+      gid: 1,
+      title: '长会话二',
+      agentId: 'agent-1',
+      provider: 'acp',
+      model: 'hy4std',
+      effort: 'high',
+      createdAt: now - 6_000,
+      updatedAt: now - 2_000,
+      turns: [
+        {
+          id: 201,
+          question: '第一问（会话二）',
+          answer: longAnswer('会话二第一轮'),
+          model: 'hy4std',
+          effort: 'high',
+          status: 'DONE',
+          createdAt: now - 5_000,
+        },
+        {
+          id: 202,
+          question: '第二问（会话二）',
+          answer: longAnswer('会话二最新一轮'),
+          model: 'hy4std',
+          effort: 'high',
+          status: 'DONE',
+          createdAt: now - 2_000,
+        },
+      ],
+    },
+  ];
+
+  await openChat(page);
+  await page.locator('.phoenix-companion-button').click();
+  const dialog = page.locator('.phoenix-qa-dialog');
+  const body = dialog.locator('.phoenix-qa-body');
+
+  const expectAtBottom = async () => {
+    await expect
+      .poll(async () =>
+        body.evaluate((el) => ({
+          overflows: el.scrollHeight > el.clientHeight + 50,
+          gap: el.scrollHeight - el.clientHeight - el.scrollTop,
+        })),
+      )
+      .toEqual({ overflows: true, gap: expect.any(Number) });
+    await expect
+      .poll(async () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(2);
+  };
+
+  await dialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '会话' }).click();
+  await dialog.locator('.phoenix-qa-history-select', { hasText: '长会话一' }).click();
+  await expect(body).toContainText('会话一最新一轮 第 24 条调查结论内容');
+  await expectAtBottom();
+
+  await body.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await dialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '会话' }).click();
+  await dialog.locator('.phoenix-qa-history-select', { hasText: '长会话二' }).click();
+  await expect(body).toContainText('会话二最新一轮 第 24 条调查结论内容');
+  await expectAtBottom();
+
+  await body.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await dialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '会话' }).click();
+  await dialog.locator('.phoenix-qa-history-select', { hasText: '长会话二' }).click();
+  await expectAtBottom();
+});

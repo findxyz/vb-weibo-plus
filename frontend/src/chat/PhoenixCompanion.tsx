@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   fetchQaAgents,
   fetchQaSession,
@@ -128,6 +128,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const [sessionModel, setSessionModel] = useState('');
   const [sessionEffort, setSessionEffort] = useState('');
   const [turns, setTurns] = useState<GroupQaTurn[]>([]);
+  const [scrollVersion, setScrollVersion] = useState(0);
   const [draft, setDraft] = useState('');
   const [errorText, setErrorText] = useState('');
   const [markdown, setMarkdown] = useState<Markdown | null>(null);
@@ -300,11 +301,23 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     };
   }, [open, gid]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    void sessionId;
+    void scrollVersion;
+    void turns.length;
+    void errorText;
+    void markdown;
     if (!open || configOpen) return;
     const body = bodyRef.current;
-    if (body) body.scrollTop = body.scrollHeight;
-  }, [open, configOpen, turns.length, errorText]);
+    if (!body) return;
+    body.scrollTop = body.scrollHeight;
+    const frame = window.requestAnimationFrame(() => {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, configOpen, sessionId, scrollVersion, turns.length, errorText, markdown]);
 
   const busy = stage !== 'idle';
   const selectedAgent = agents.find((item) => item.id === selectedAgentId) ?? null;
@@ -376,6 +389,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
       setSessionModel(detail.model);
       setSessionEffort(detail.effort);
       setTurns(detail.turns);
+      setScrollVersion((value) => value + 1);
       if (detail.agentId && agents.some((item) => item.id === detail.agentId)) {
         setSelectedAgentId(detail.agentId);
       }
