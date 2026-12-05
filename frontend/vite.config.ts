@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
         '^/post/(?:bloggers|calendar|list|like|image|video|videoCover|range)(?:\\?.*)?$': {
           target: backendUrl,
         },
-        '^/chat/(?:groups(?:/autoCapture)?|attitudes|since|analyses(?:/(?:stream|\\d+))?|messages(?:/(?:cursor|weiboText|send|sendImage|sendVideo))?|media|image)(?:\\?.*)?$':
+        '^/chat/(?:groups(?:/autoCapture)?|attitudes|since|analyses(?:/(?:stream|\\d+))?|qa(?:/(?:agents(?:/(?:models|[^/?]+(?:/models)?))?|sessions(?:/[^/?]+)?|stream|stop))?|messages(?:/(?:brief|cursor|weiboText|send|sendImage|sendVideo))?|media|image)(?:\\?.*)?$':
           {
             target: backendUrl,
           },

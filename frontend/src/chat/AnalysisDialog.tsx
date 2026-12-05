@@ -9,28 +9,11 @@ import {
   type ChatGroup,
 } from './api';
 import { groupName } from './display';
+import { loadMarkdown, type Markdown } from './markdown';
 import { shanghaiToday } from '../shared/date';
 
 const PAGE_SIZE = 20;
 const DEFAULT_PROMPT = '请总结今天群聊的主要讨论话题和参与者';
-
-type Markdown = { render: (text: string) => string };
-
-let markdownPromise: Promise<Markdown> | null = null;
-function loadMarkdown(): Promise<Markdown> {
-  if (!markdownPromise) {
-    markdownPromise = Promise.all([import('marked'), import('dompurify')])
-      .then(([markedModule, purifyModule]) => ({
-        render: (text: string) =>
-          purifyModule.default.sanitize(markedModule.marked.parse(text) as string),
-      }))
-      .catch((error) => {
-        markdownPromise = null;
-        throw error;
-      });
-  }
-  return markdownPromise;
-}
 
 function friendlyError(message: string) {
   const match = message.match(/\{[\s\S]*\}/);

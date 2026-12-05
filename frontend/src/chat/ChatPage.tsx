@@ -8,6 +8,7 @@ import DreamLauncher from './DreamLauncher';
 import GroupList from './GroupList';
 import HistoryDialog from './HistoryDialog';
 import MessageList from './MessageList';
+import PhoenixCompanion from './PhoenixCompanion';
 import {
   type ChatGroup,
   fetchGroups,
@@ -397,6 +398,9 @@ export default function ChatPage() {
               <p className="messages-state">
                 {groupsQuery.isPending ? '正在加载群聊……' : '暂无群聊。'}
               </p>
+            )}
+            {selectedGroup && !immersive && (
+              <PhoenixCompanion gid={selectedGroup.gid} groupTitle={groupName(selectedGroup)} />
             )}
           </div>
           <Composer

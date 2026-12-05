@@ -267,6 +267,31 @@ function parseSseEvent(block: string) {
   return dataLines.length ? { event, data: dataLines.join('\n') } : null;
 }
 
+type ParsedSseEvent = { event: string; data: string };
+
+async function readSseEvents(
+  body: NonNullable<Response['body']>,
+  onEvent: (parsed: ParsedSseEvent) => void,
+) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      const parsed = parseSseEvent(block);
+      if (parsed) onEvent(parsed);
+    }
+  }
+  if (buffer.trim()) {
+    const parsed = parseSseEvent(buffer);
+    if (parsed) onEvent(parsed);
+  }
+}
+
 export async function streamAnalysis(
   gid: number,
   date: string,
@@ -283,24 +308,201 @@ export async function streamAnalysis(
   if (!response.ok || !response.body) {
     throw new HttpError(await readError(response), response.status);
   }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
   let doneView: AnalysisView | null = null;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    const blocks = buffer.split(/\r?\n\r?\n/);
-    buffer = blocks.pop() ?? '';
-    for (const block of blocks) {
-      const parsed = parseSseEvent(block);
-      if (!parsed) continue;
-      if (parsed.event === 'delta') onDelta(parsed.data);
-      else if (parsed.event === 'done') doneView = JSON.parse(parsed.data) as AnalysisView;
-      else if (parsed.event === 'error') throw new HttpError(parsed.data, 500);
-    }
-  }
+  await readSseEvents(response.body, (parsed) => {
+    if (parsed.event === 'delta') onDelta(parsed.data);
+    else if (parsed.event === 'done') doneView = JSON.parse(parsed.data) as AnalysisView;
+    else if (parsed.event === 'error') throw new HttpError(parsed.data, 500);
+  });
   return doneView;
+}
+
+export type GroupQaAgent = {
+  id: string;
+  name: string;
+  provider: string;
+  commandPath: string;
+  proxy: string;
+  model: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type GroupQaAgentInput = {
+  name: string;
+  provider: string;
+  commandPath: string;
+  proxy: string;
+  model: string;
+  effort: string;
+};
+
+export type GroupQaSessionSummary = {
+  id: string;
+  gid: number;
+  title: string;
+  agentId: string;
+  provider: string;
+  model: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type GroupQaSessionPage = {
+  items: GroupQaSessionSummary[];
+  page: number;
+  size: number;
+  total: number;
+  hasMore: boolean;
+};
+
+export type GroupQaTurn = {
+  id: number;
+  question: string;
+  answer: string;
+  model: string;
+  effort: string;
+  status: string;
+  createdAt: number;
+};
+
+export type GroupQaSession = {
+  id: string;
+  gid: number;
+  title: string;
+  agentId: string;
+  provider: string;
+  model: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+  turns: GroupQaTurn[];
+};
+
+export type GroupQaOption = {
+  value: string;
+  name: string;
+};
+
+export type GroupQaAgentOptions = {
+  models: GroupQaOption[];
+  efforts: GroupQaOption[];
+};
+
+export type GroupQaStreamEvent = {
+  type: string;
+  sessionId: string;
+  turnId?: number | null;
+  stage?: string;
+  delta?: string;
+  answer?: string;
+  message?: string;
+};
+
+export function fetchQaAgents(signal: AbortSignal) {
+  return getJson<GroupQaAgent[]>('/chat/qa/agents', signal);
+}
+
+export async function createQaAgent(input: GroupQaAgentInput) {
+  const response = await fetch('/chat/qa/agents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+  return response.json() as Promise<GroupQaAgent>;
+}
+
+export async function updateQaAgent(id: string, input: GroupQaAgentInput) {
+  const response = await fetch(`/chat/qa/agents/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+  return response.json() as Promise<GroupQaAgent>;
+}
+
+export async function deleteQaAgent(id: string) {
+  const response = await fetch(`/chat/qa/agents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+}
+
+export async function fetchQaAgentOptions(id: string) {
+  const response = await fetch(`/chat/qa/agents/${encodeURIComponent(id)}/models`);
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+  return response.json() as Promise<GroupQaAgentOptions>;
+}
+
+export async function probeQaAgentOptions(commandPath: string, proxy: string) {
+  const response = await fetch('/chat/qa/agents/models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ commandPath, proxy }),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+  return response.json() as Promise<GroupQaAgentOptions>;
+}
+
+export type GroupQaSessionScope = 'recent' | 'history';
+
+export function fetchQaSessions(
+  gid: number,
+  scope: GroupQaSessionScope,
+  page: number,
+  size: number,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    gid: String(gid),
+    scope,
+    page: String(page),
+    size: String(size),
+  });
+  return getJson<GroupQaSessionPage>(`/chat/qa/sessions?${params}`, signal);
+}
+
+export function fetchQaSession(gid: number, sessionId: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ gid: String(gid) });
+  return getJson<GroupQaSession>(
+    `/chat/qa/sessions/${encodeURIComponent(sessionId)}?${params}`,
+    signal,
+  );
+}
+
+export async function stopQaTurn(gid: number, sessionId: string) {
+  const response = await fetch('/chat/qa/stop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ gid, sessionId }),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+}
+
+export async function streamQaTurn(
+  gid: number,
+  sessionId: string | null,
+  agentId: string,
+  question: string,
+  signal: AbortSignal,
+  onEvent: (event: GroupQaStreamEvent) => void,
+) {
+  const response = await fetch('/chat/qa/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ gid, sessionId, agentId, question }),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    throw new HttpError(await readError(response), response.status);
+  }
+  await readSseEvents(response.body, (parsed) => {
+    onEvent(JSON.parse(parsed.data) as GroupQaStreamEvent);
+  });
 }
 
 export type HistoryFilters = { start: string; end: string; sender: string; keyword: string };

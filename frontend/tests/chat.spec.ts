@@ -61,6 +61,49 @@ let analysisDone: AnalysisView;
 let analysisStreamError: string | null;
 let analysisStreamBodies: string[];
 let analysisStreamDelay: number;
+let qaAgents: {
+  id: string;
+  name: string;
+  provider: string;
+  commandPath: string;
+  proxy: string;
+  model: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+}[];
+let qaSessions: {
+  id: string;
+  gid: number;
+  title: string;
+  agentId: string;
+  provider: string;
+  model: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+  turns: {
+    id: number;
+    question: string;
+    answer: string;
+    model: string;
+    effort: string;
+    status: string;
+    createdAt: number;
+  }[];
+}[];
+let qaAskBodies: string[];
+let qaStopBodies: string[];
+let qaStreamEvents: {
+  type: string;
+  sessionId: string;
+  turnId?: number;
+  stage?: string;
+  delta?: string;
+  answer?: string;
+  message?: string;
+}[];
+let qaStreamDelay: number;
 
 function makeGroup(gid: number, name: string, extra: Partial<ChatGroup> = {}): ChatGroup {
   return {
@@ -448,6 +491,152 @@ test.beforeAll(async () => {
       send();
       return;
     }
+    if (path === '/chat/qa/agents' && request.method === 'GET') {
+      sendJson(response, 200, qaAgents);
+      return;
+    }
+    if (path === '/chat/qa/agents' && request.method === 'POST') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        name: string;
+        provider: string;
+        commandPath: string;
+        proxy: string;
+        model: string;
+        effort: string;
+      };
+      const created = {
+        id: `agent-${qaAgents.length + 1}`,
+        name: body.name,
+        provider: body.provider,
+        commandPath: body.commandPath,
+        proxy: body.proxy ?? '',
+        model: body.model ?? '',
+        effort: body.effort ?? '',
+        createdAt: BASE_TIME,
+        updatedAt: BASE_TIME,
+      };
+      qaAgents = [created, ...qaAgents];
+      sendJson(response, 200, created);
+      return;
+    }
+    if (path === '/chat/qa/agents/models' && request.method === 'POST') {
+      sendJson(response, 200, {
+        models: [
+          { value: 'neon-medium', name: 'Gemini 4 Neon (Medium)' },
+          { value: 'neon-high', name: 'Gemini 4 Neon (High)' },
+        ],
+        efforts: [
+          { value: 'low', name: 'Low' },
+          { value: 'medium', name: 'Medium' },
+        ],
+      });
+      return;
+    }
+    if (
+      path.startsWith('/chat/qa/agents/') &&
+      path.endsWith('/models') &&
+      request.method === 'GET'
+    ) {
+      sendJson(response, 200, {
+        models: [
+          { value: 'neon-medium', name: 'Gemini 4 Neon (Medium)' },
+          { value: 'neon-high', name: 'Gemini 4 Neon (High)' },
+        ],
+        efforts: [
+          { value: 'low', name: 'Low' },
+          { value: 'medium', name: 'Medium' },
+        ],
+      });
+      return;
+    }
+    if (path.startsWith('/chat/qa/agents/') && request.method === 'PUT') {
+      const id = decodeURIComponent(path.slice('/chat/qa/agents/'.length));
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        name: string;
+        provider: string;
+        commandPath: string;
+        proxy: string;
+        model: string;
+        effort: string;
+      };
+      const updated = {
+        id,
+        name: body.name,
+        provider: body.provider,
+        commandPath: body.commandPath,
+        proxy: body.proxy ?? '',
+        model: body.model ?? '',
+        effort: body.effort ?? '',
+        createdAt: BASE_TIME,
+        updatedAt: BASE_TIME + 1000,
+      };
+      qaAgents = qaAgents.map((item) => (item.id === id ? updated : item));
+      sendJson(response, 200, updated);
+      return;
+    }
+    if (path.startsWith('/chat/qa/agents/') && request.method === 'DELETE') {
+      const id = decodeURIComponent(path.slice('/chat/qa/agents/'.length));
+      qaAgents = qaAgents.filter((item) => item.id !== id);
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+    if (path === '/chat/qa/sessions' && request.method === 'GET') {
+      const gid = Number(url.searchParams.get('gid'));
+      const scope = url.searchParams.get('scope') ?? 'all';
+      const pageNum = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
+      const sizeNum = Math.max(1, Number(url.searchParams.get('size') ?? '5'));
+      const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+      const all = qaSessions.filter((item) => {
+        if (item.gid !== gid) return false;
+        if (scope === 'recent') return item.updatedAt >= cutoff;
+        if (scope === 'history') return item.updatedAt < cutoff;
+        return true;
+      });
+      const startIndex = (pageNum - 1) * sizeNum;
+      const slice = all
+        .slice(startIndex, startIndex + sizeNum)
+        .map(({ turns: _turns, ...summary }) => summary);
+      sendJson(response, 200, {
+        items: slice,
+        page: pageNum,
+        size: sizeNum,
+        total: all.length,
+        hasMore: startIndex + sizeNum < all.length,
+      });
+      return;
+    }
+    if (path.startsWith('/chat/qa/sessions/') && request.method === 'GET') {
+      const id = decodeURIComponent(path.slice('/chat/qa/sessions/'.length));
+      const gid = Number(url.searchParams.get('gid'));
+      const found = qaSessions.find((item) => item.id === id && item.gid === gid);
+      sendJson(response, found ? 200 : 404, found ?? { msg: '问答会话不存在。' });
+      return;
+    }
+    if (path === '/chat/qa/stop' && request.method === 'POST') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      qaStopBodies.push(Buffer.concat(chunks).toString('utf8'));
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+    if (path === '/chat/qa/stream' && request.method === 'POST') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      qaAskBodies.push(Buffer.concat(chunks).toString('utf8'));
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      for (const item of qaStreamEvents) {
+        if (qaStreamDelay > 0) await new Promise((resolve) => setTimeout(resolve, qaStreamDelay));
+        response.write(`event: ${item.type}\ndata: ${JSON.stringify(item)}\n\n`);
+      }
+      response.end();
+      return;
+    }
     if (path === '/chat/attitudes') {
       const mids = (url.searchParams.get('mids') ?? '').split(',');
       const result: typeof attitudesPayload = {};
@@ -541,6 +730,12 @@ test.beforeEach(({ page }) => {
   analysisStreamError = null;
   analysisStreamBodies = [];
   analysisStreamDelay = 60;
+  qaAgents = [];
+  qaSessions = [];
+  qaAskBodies = [];
+  qaStopBodies = [];
+  qaStreamEvents = [];
+  qaStreamDelay = 40;
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('request', (request) => {
     if (['GET', 'HEAD'].includes(request.method())) return;
@@ -550,6 +745,8 @@ test.beforeEach(({ page }) => {
     if (request.method() === 'POST' && request.url().includes('/weibo/login/qr')) return;
     if (request.method() === 'POST' && request.url().includes('/chat/analyses')) return;
     if (request.method() === 'POST' && request.url().includes('/chat/groups/autoCapture')) return;
+    if (['POST', 'PUT', 'DELETE'].includes(request.method()) && request.url().includes('/chat/qa/'))
+      return;
     writeRequests.push(`${request.method()} ${request.url()}`);
   });
 });
@@ -4068,4 +4265,166 @@ test('chat_auto_capture_switch_hides_in_immersive_mode', async ({ page }) => {
   await page.getByRole('button', { name: '退出沉浸阅读' }).click();
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
+});
+
+test('chat_phoenix_companion_requires_agent_config_supports_stream_and_history_load_more', async ({
+  page,
+}) => {
+  groups = [makeGroup(1, '第一群')];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  const nowMs = Date.now();
+  const fourDaysAgo = nowMs - 4 * 24 * 60 * 60 * 1000;
+  qaSessions = [
+    {
+      id: 'recent-1',
+      gid: 1,
+      title: '近期会话 1',
+      agentId: 'agent-1',
+      provider: 'acp',
+      model: '',
+      effort: 'medium',
+      createdAt: nowMs - 60_000,
+      updatedAt: nowMs - 60_000,
+      turns: [
+        {
+          id: 99,
+          question: '近期提问 1',
+          answer: '近期回答 **1**',
+          model: '',
+          effort: 'medium',
+          status: 'DONE',
+          createdAt: nowMs - 60_000,
+        },
+      ],
+    },
+    ...Array.from({ length: 7 }, (_, idx) => ({
+      id: `hist-${idx + 1}`,
+      gid: 1,
+      title: `历史会话 ${idx + 1}`,
+      agentId: 'agent-1',
+      provider: 'acp',
+      model: '',
+      effort: 'medium',
+      createdAt: fourDaysAgo - idx * 1000,
+      updatedAt: fourDaysAgo - idx * 1000,
+      turns: [
+        {
+          id: 100 + idx,
+          question: `历史提问 ${idx + 1}`,
+          answer: `历史回答 **${idx + 1}**`,
+          model: '',
+          effort: 'medium',
+          status: 'DONE',
+          createdAt: fourDaysAgo - idx * 1000,
+        },
+      ],
+    })),
+  ];
+  qaStreamEvents = [
+    { type: 'session', sessionId: 'sess-new', turnId: 21, stage: 'thinking' },
+    { type: 'stage', sessionId: 'sess-new', turnId: 21, stage: 'reading' },
+    {
+      type: 'delta',
+      sessionId: 'sess-new',
+      turnId: 21,
+      stage: 'answering',
+      delta: '## 调查结论\n\n',
+    },
+    {
+      type: 'delta',
+      sessionId: 'sess-new',
+      turnId: 21,
+      stage: 'answering',
+      delta: '- 最近三天聊了 **新版本**。',
+    },
+    {
+      type: 'done',
+      sessionId: 'sess-new',
+      turnId: 21,
+      stage: 'done',
+      answer: '## 调查结论\n\n- 最近三天聊了 **新版本**。',
+    },
+  ];
+  await openChat(page);
+
+  const companion = page.locator('.phoenix-companion');
+  const button = companion.locator('.phoenix-companion-button');
+  await expect(companion).toBeVisible();
+  await expect(button).not.toHaveAttribute('title');
+
+  await button.click();
+  const dialog = page.locator('.phoenix-qa-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.phoenix-qa-unconfigured')).toBeVisible();
+  await expect(dialog.locator('.phoenix-qa-input')).toBeDisabled();
+
+  await expect(dialog.locator('.phoenix-qa-history-row')).toHaveCount(1);
+  await expect(dialog.locator('.phoenix-qa-history-delete')).toHaveCount(0);
+  await expect(dialog.locator('.phoenix-qa-search')).toHaveCount(0);
+  await dialog.locator('.phoenix-qa-history-toggle').click();
+  await expect(dialog.locator('.phoenix-qa-history-archive .phoenix-qa-history-row')).toHaveCount(
+    5,
+  );
+  await dialog.getByRole('button', { name: '加载更多' }).click();
+  await expect(dialog.locator('.phoenix-qa-history-archive .phoenix-qa-history-row')).toHaveCount(
+    7,
+  );
+
+  await dialog.getByRole('button', { name: '立即配置' }).click();
+  await expect(dialog.locator('#phoenix-qa-model-field option')).toHaveCount(1);
+  await expect(dialog.getByLabel('思考强度').locator('option')).toHaveCount(1);
+  await dialog.getByPlaceholder('例如：主力智能体').fill('主力智能体');
+  await dialog.getByPlaceholder('例如：C:/tools/agent.exe acp').fill('C:/tools/agent.exe acp');
+  await dialog.getByPlaceholder('例如：http://127.0.0.1:7897').fill('http://localhost:7897');
+  await dialog.getByRole('button', { name: '探测选项' }).click();
+  await expect(
+    dialog.locator('#phoenix-qa-model-field option', { hasText: 'Gemini 4 Neon (Medium)' }),
+  ).toHaveCount(1);
+  await expect(dialog.getByLabel('思考强度').locator('option', { hasText: 'Medium' })).toHaveCount(
+    1,
+  );
+  await dialog.getByRole('button', { name: '添加配置' }).click();
+  await expect(dialog.locator('.phoenix-qa-agent-card')).toHaveCount(1);
+
+  await dialog.locator('.phoenix-qa-agent-card').getByRole('button', { name: '编辑' }).click();
+  await dialog.getByRole('button', { name: '探测选项' }).click();
+  await expect(
+    dialog.locator('#phoenix-qa-model-field option', { hasText: 'Gemini 4 Neon (Medium)' }),
+  ).toHaveCount(1);
+  await dialog.getByRole('button', { name: '取消编辑' }).click();
+
+  await dialog.getByRole('button', { name: '返回对话' }).click();
+  await expect(dialog.locator('.phoenix-qa-input')).toBeEnabled();
+
+  await dialog.locator('.phoenix-qa-history-select').first().click();
+  await expect(dialog.locator('.phoenix-qa-answer')).toContainText('近期回答 1');
+  await expect(dialog.locator('.phoenix-qa-agent-select')).toBeDisabled();
+
+  await dialog.getByRole('button', { name: '新对话' }).click();
+  await expect(dialog.locator('.phoenix-qa-agent-select')).toBeEnabled();
+  await dialog.locator('.phoenix-qa-input').fill('最近三天群里发生了什么？');
+  await dialog.getByRole('button', { name: '提问' }).click();
+
+  await expect(dialog.locator('.phoenix-qa-markdown h2')).toHaveText('调查结论');
+  await expect(dialog.locator('.phoenix-qa-markdown strong')).toHaveText('新版本');
+  expect(JSON.parse(qaAskBodies[0])).toEqual({
+    gid: 1,
+    sessionId: null,
+    agentId: 'agent-1',
+    question: '最近三天群里发生了什么？',
+  });
+  await expect(companion).toHaveAttribute('data-pose', /desk-slam|pointing/);
+
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole('button', { name: '进入沉浸阅读' }).click();
+  await expect(companion).toHaveCount(0);
+});
+
+test('chat_phoenix_companion_hides_when_no_group_is_selected', async ({ page }) => {
+  groups = [];
+  await openChat(page);
+
+  await expect(page.locator('.phoenix-companion')).toHaveCount(0);
 });
