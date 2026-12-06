@@ -1,8 +1,5 @@
 package xyz.fz.weibo.client;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
-
 public interface QaAgentClient {
 
     QaAgentResult run(
@@ -10,10 +7,9 @@ public interface QaAgentClient {
             String externalSessionId,
             String prompt,
             QaAgentListener listener,
-            Consumer<Runnable> cancelRegistrar,
-            AtomicBoolean cancelled);
+            QaCancelToken cancelToken);
 
     QaAgentOptions discoverOptions(QaAgentRunConfig config);
 
-    void evict(QaAgentRunConfig config);
+    void evict(String agentId);
 }

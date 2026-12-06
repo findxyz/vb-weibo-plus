@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.qa;
 
 import java.util.Locale;
 import xyz.fz.weibo.exception.InvalidRequestException;

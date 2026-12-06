@@ -1,27 +1,18 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.client;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-final class GroupQaActiveRun {
+public final class QaCancelToken {
 
-    private final long gid;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicReference<Runnable> cancelAction = new AtomicReference<>();
 
-    GroupQaActiveRun(long gid) {
-        this.gid = gid;
+    public boolean isCancelled() {
+        return cancelled.get();
     }
 
-    long gid() {
-        return gid;
-    }
-
-    AtomicBoolean cancelled() {
-        return cancelled;
-    }
-
-    void bindCancelAction(Runnable action) {
+    public void onCancel(Runnable action) {
         if (action == null) {
             return;
         }
@@ -31,11 +22,15 @@ final class GroupQaActiveRun {
         }
     }
 
-    void cancel() {
+    public void cancel() {
         cancelled.set(true);
         Runnable action = cancelAction.getAndSet(null);
         if (action != null) {
             action.run();
         }
+    }
+
+    void clearCancelAction() {
+        cancelAction.set(null);
     }
 }

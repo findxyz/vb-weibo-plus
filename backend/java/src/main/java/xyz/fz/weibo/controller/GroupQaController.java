@@ -21,48 +21,52 @@ import xyz.fz.weibo.model.request.GroupQaAgentProbeRequest;
 import xyz.fz.weibo.model.request.GroupQaAgentRequest;
 import xyz.fz.weibo.model.request.GroupQaAskRequest;
 import xyz.fz.weibo.model.request.GroupQaStopRequest;
-import xyz.fz.weibo.service.GroupQaService;
+import xyz.fz.weibo.service.qa.GroupQaAgentService;
+import xyz.fz.weibo.service.qa.GroupQaService;
 
 @RestController
 @RequestMapping("/chat/qa")
 public class GroupQaController {
 
+    private final GroupQaAgentService groupQaAgentService;
     private final GroupQaService groupQaService;
 
-    public GroupQaController(GroupQaService groupQaService) {
+    public GroupQaController(
+            GroupQaAgentService groupQaAgentService, GroupQaService groupQaService) {
+        this.groupQaAgentService = groupQaAgentService;
         this.groupQaService = groupQaService;
     }
 
     @GetMapping("/agents")
     public List<GroupQaAgent> listAgents() {
-        return groupQaService.listAgents();
+        return groupQaAgentService.listAgents();
     }
 
     @PostMapping("/agents")
     public GroupQaAgent createAgent(@RequestBody GroupQaAgentRequest request) {
-        return groupQaService.createAgent(request);
+        return groupQaAgentService.createAgent(request);
     }
 
     @PutMapping("/agents/{id}")
     public GroupQaAgent updateAgent(
             @PathVariable String id, @RequestBody GroupQaAgentRequest request) {
-        return groupQaService.updateAgent(id, request);
+        return groupQaAgentService.updateAgent(id, request);
     }
 
     @DeleteMapping("/agents/{id}")
     public ResponseEntity<Void> deleteAgent(@PathVariable String id) {
-        groupQaService.deleteAgent(id);
+        groupQaAgentService.deleteAgent(id);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/agents/models")
     public GroupQaAgentOptions probeAgentOptions(@RequestBody GroupQaAgentProbeRequest request) {
-        return groupQaService.probeAgentOptions(request);
+        return groupQaAgentService.probeAgentOptions(request);
     }
 
     @GetMapping("/agents/{id}/models")
     public GroupQaAgentOptions discoverAgentOptions(@PathVariable String id) {
-        return groupQaService.discoverAgentOptions(id);
+        return groupQaAgentService.discoverAgentOptions(id);
     }
 
     @GetMapping("/sessions")
@@ -81,8 +85,16 @@ public class GroupQaController {
 
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestBody GroupQaAskRequest request) {
-        return groupQaService.ask(
-                request.gid(), request.sessionId(), request.agentId(), request.question());
+        GroupQaSseAdapter adapter = new GroupQaSseAdapter(groupQaService.streamTimeoutMillis());
+        Runnable cancelHandle =
+                groupQaService.ask(
+                        request.gid(),
+                        request.sessionId(),
+                        request.agentId(),
+                        request.question(),
+                        adapter);
+        adapter.bindTimeout(cancelHandle);
+        return adapter.emitter();
     }
 
     @PostMapping("/stop")

@@ -7,4 +7,10 @@ public record QaAgentRunConfig(
         String proxy,
         String model,
         String effort,
-        int timeoutSeconds) {}
+        int timeoutSeconds) {
+
+    public static QaAgentRunConfig forProbe(
+            String provider, String commandPath, String proxy, int timeoutSeconds) {
+        return new QaAgentRunConfig("", provider, commandPath, proxy, "", "", timeoutSeconds);
+    }
+}

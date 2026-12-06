@@ -16,8 +16,6 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -28,9 +26,9 @@ public class AcpAgentClient implements QaAgentClient {
 
     private static final String LOOPBACK_ADDRESS =
             InetAddress.getLoopbackAddress().getHostAddress();
-    static final String LOOPBACK_NO_PROXY = LOOPBACK_ADDRESS + ",localhost";
+    private static final String LOOPBACK_NO_PROXY = LOOPBACK_ADDRESS + ",localhost";
 
-    private final HiddenProcessLauncher launcher;
+    private final HiddenProcessStarter processStarter;
     private final ObjectMapper objectMapper;
     private final Path workingDirectory;
     private final long idleTimeoutMillis;
@@ -40,22 +38,22 @@ public class AcpAgentClient implements QaAgentClient {
 
     @Autowired
     public AcpAgentClient(
-            HiddenProcessLauncher launcher,
+            HiddenProcessStarter processStarter,
             ObjectMapper objectMapper,
             @Value("${weibo.qa.idle-timeout-seconds:900}") long idleTimeoutSeconds) {
         this(
-                launcher,
+                processStarter,
                 objectMapper,
                 Path.of(System.getProperty("java.io.tmpdir"), "weibo-plus-qa-workspace"),
                 idleTimeoutSeconds);
     }
 
     AcpAgentClient(
-            HiddenProcessLauncher launcher,
+            HiddenProcessStarter processStarter,
             ObjectMapper objectMapper,
             Path workingDirectory,
             long idleTimeoutSeconds) {
-        this.launcher = launcher;
+        this.processStarter = processStarter;
         this.objectMapper = objectMapper;
         this.workingDirectory = workingDirectory;
         this.idleTimeoutMillis = Math.max(30L, idleTimeoutSeconds) * 1000L;
@@ -74,20 +72,15 @@ public class AcpAgentClient implements QaAgentClient {
             String externalSessionId,
             String prompt,
             QaAgentListener listener,
-            Consumer<Runnable> cancelRegistrar,
-            AtomicBoolean cancelled) {
+            QaCancelToken cancelToken) {
         validateConfig(config);
+        QaCancelToken effectiveToken = cancelToken != null ? cancelToken : new QaCancelToken();
+        if (effectiveToken.isCancelled()) {
+            return new QaAgentResult(externalSessionId == null ? "" : externalSessionId, "");
+        }
         AcpConnection connection = acquireConnection(config);
         try {
-            return connection.runTurn(
-                    externalSessionId,
-                    config.model(),
-                    config.effort(),
-                    prompt,
-                    config.timeoutSeconds(),
-                    listener,
-                    cancelRegistrar,
-                    cancelled);
+            return connection.runTurn(config, externalSessionId, prompt, listener, effectiveToken);
         } catch (WeiboException e) {
             if (!connection.isAlive()) {
                 connections.remove(connectionKey(config), connection);
@@ -119,16 +112,11 @@ public class AcpAgentClient implements QaAgentClient {
     }
 
     @Override
-    public void evict(QaAgentRunConfig config) {
-        if (config == null) {
+    public void evict(String agentId) {
+        if (agentId == null || agentId.isBlank()) {
             return;
         }
-        if ((config.agentId() == null || config.agentId().isBlank())
-                && (config.commandPath() == null || config.commandPath().isBlank())) {
-            return;
-        }
-        String key = connectionKey(config);
-        AcpConnection existing = connections.remove(key);
+        AcpConnection existing = connections.remove(agentKey(agentId));
         if (existing != null) {
             existing.close();
         }
@@ -149,11 +137,14 @@ public class AcpAgentClient implements QaAgentClient {
     }
 
     void evictIdleConnections() {
-        long now = System.currentTimeMillis();
+        evictIdleConnectionsAt(System.currentTimeMillis());
+    }
+
+    void evictIdleConnectionsAt(long nowMillis) {
         connections.forEach((key, connection) -> {
             if (!connection.isAlive()
                     || (!connection.hasActiveTurns()
-                            && now - connection.lastUsedMillis() >= idleTimeoutMillis)) {
+                            && nowMillis - connection.lastUsedMillis() >= idleTimeoutMillis)) {
                 if (connections.remove(key, connection)) {
                     connection.close();
                 }
@@ -188,11 +179,12 @@ public class AcpAgentClient implements QaAgentClient {
     private AcpConnection startConnection(QaAgentRunConfig config) {
         try {
             return AcpConnection.start(
-                    launcher,
+                    processStarter,
                     objectMapper,
                     buildCommand(config),
                     workingDirectory,
-                    buildProxyEnvironment(config.proxy()));
+                    buildProxyEnvironment(config.proxy()),
+                    LOOPBACK_NO_PROXY);
         } catch (IOException e) {
             throw new WeiboException("启动 ACP 智能体失败：" + e.getMessage(), e);
         }
@@ -283,9 +275,13 @@ public class AcpAgentClient implements QaAgentClient {
         return merged.toString();
     }
 
+    private static String agentKey(String agentId) {
+        return "agent:" + agentId.trim();
+    }
+
     private static String connectionKey(QaAgentRunConfig config) {
         if (config.agentId() != null && !config.agentId().isBlank()) {
-            return "agent:" + config.agentId().trim();
+            return agentKey(config.agentId());
         }
         String provider =
                 config.provider() == null ? "" : config.provider().trim().toLowerCase(Locale.ROOT);

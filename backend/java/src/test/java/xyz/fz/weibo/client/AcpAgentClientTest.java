@@ -8,20 +8,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.BufferedReader;
-import java.io.FileDescriptor;
-import java.io.FileOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import xyz.fz.weibo.client.exception.WeiboException;
@@ -31,10 +35,9 @@ class AcpAgentClientTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
-    void build_command_parses_generic_acp_command_and_args() {
-        HiddenProcessLauncher launcher = new HiddenProcessLauncher();
+    void build_command_parses_generic_acp_command_and_args(@TempDir Path tempDir) {
         AcpAgentClient client =
-                new AcpAgentClient(launcher, objectMapper, Path.of("target/qa-workspace"), 900);
+                new AcpAgentClient(unusedStarter(), objectMapper, tempDir.resolve("ws"), 900);
         try {
             List<String> agyAcpCmd =
                     client.buildCommand(
@@ -62,15 +65,13 @@ class AcpAgentClientTest {
             assertThat(genericCmd).containsExactly("C:/Program Files/Agent/cli.exe", "--acp");
         } finally {
             client.shutdown();
-            launcher.close();
         }
     }
 
     @Test
-    void build_proxy_environment_only_sets_proxy_when_configured() {
-        HiddenProcessLauncher launcher = new HiddenProcessLauncher();
+    void build_proxy_environment_only_sets_proxy_when_configured(@TempDir Path tempDir) {
         AcpAgentClient client =
-                new AcpAgentClient(launcher, objectMapper, Path.of("target/qa-workspace"), 900);
+                new AcpAgentClient(unusedStarter(), objectMapper, tempDir.resolve("ws"), 900);
         try {
             assertThat(client.buildProxyEnvironment("")).isEmpty();
             Map<String, String> env = client.buildProxyEnvironment("http://127.0.0.1:7897");
@@ -79,25 +80,31 @@ class AcpAgentClientTest {
             assertThat(env.get("NO_PROXY")).contains("localhost");
         } finally {
             client.shutdown();
-            launcher.close();
         }
     }
 
     @Test
-    void run_reuses_persistent_acp_process_streams_chunks_executes_terminal_and_discovers_models(
-            @TempDir Path tempDir) throws Exception {
-        Path bootCounter = tempDir.resolve("boot-count.txt");
-        Path wrapper = createFakeAcpAgent(tempDir, bootCounter, true);
+    void run_reuses_persistent_process_streams_chunks_executes_terminal_and_discovers_models(
+            @TempDir Path tempDir) {
+        AtomicInteger agentBoots = new AtomicInteger(0);
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    if ("fake-acp".equals(command.get(0))) {
+                        agentBoots.incrementAndGet();
+                        return InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(true, false, false));
+                    }
+                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                };
 
-        HiddenProcessLauncher launcher = new HiddenProcessLauncher();
         AcpAgentClient client =
-                new AcpAgentClient(launcher, objectMapper, tempDir.resolve("workspace"), 900);
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
         try {
             QaAgentRunConfig config =
                     new QaAgentRunConfig(
                             "agent-1",
                             "acp",
-                            wrapper.toString(),
+                            "fake-acp",
                             "",
                             "Gemini 4 Neon (Medium)",
                             "medium",
@@ -110,143 +117,187 @@ class AcpAgentClientTest {
             assertThat(options.efforts()).extracting(QaAgentOption::value).contains("medium");
             assertThat(client.activeConnectionCount()).isEqualTo(1);
 
-            QaAgentRunConfig unsavedProbe =
-                    new QaAgentRunConfig("", "acp", wrapper.toString(), "", "", "", 30);
+            QaAgentRunConfig unsavedProbe = QaAgentRunConfig.forProbe("acp", "fake-acp", "", 30);
             QaAgentOptions probed = client.discoverOptions(unsavedProbe);
             assertThat(probed.models()).hasSize(2);
             assertThat(client.activeConnectionCount()).isEqualTo(1);
 
-            List<String> sessions = new ArrayList<>();
-            List<String> tools = new ArrayList<>();
-            List<String> deltas = new ArrayList<>();
-            QaAgentListener listener =
-                    new QaAgentListener() {
-                        @Override
-                        public void onSession(String externalSessionId) {
-                            sessions.add(externalSessionId);
-                        }
-
-                        @Override
-                        public void onToolCall(String toolName) {
-                            tools.add(toolName);
-                        }
-
-                        @Override
-                        public void onDelta(String delta) {
-                            deltas.add(delta);
-                        }
-                    };
-
-            QaAgentResult first =
-                    client.run(
-                            config, "", "第一轮测试", listener, ignored -> {}, new AtomicBoolean(false));
+            RecordingListener listener = new RecordingListener();
+            QaCancelToken firstToken = new QaCancelToken();
+            QaAgentResult first = client.run(config, "", "第一轮测试", listener, firstToken);
             assertThat(first.externalSessionId()).isEqualTo("acp-sess-2");
             assertThat(first.answer()).contains("模型=neon-medium").contains("终端=TERM_OK");
-            assertThat(sessions).containsExactly("acp-sess-2");
-            assertThat(tools).contains("查询本地消息");
-            assertThat(deltas).isNotEmpty();
+            assertThat(listener.sessions).containsExactly("acp-sess-2");
+            assertThat(listener.tools).contains("查询本地消息");
+            assertThat(listener.deltas).isNotEmpty();
 
+            firstToken.cancel();
             QaAgentResult second =
                     client.run(
                             config,
                             first.externalSessionId(),
                             "第二轮续聊",
                             listener,
-                            ignored -> {},
-                            new AtomicBoolean(false));
+                            new QaCancelToken());
             assertThat(second.externalSessionId()).isEqualTo("acp-sess-2");
             assertThat(second.answer()).contains("续聊=第二轮续聊");
-
-            assertThat(Files.readAllLines(bootCounter, StandardCharsets.UTF_8)).hasSize(2);
+            assertThat(agentBoots.get()).isEqualTo(2);
 
             QaAgentRunConfig unknownModel =
-                    new QaAgentRunConfig(
-                            "agent-1", "acp", wrapper.toString(), "", "bad-model", "", 30);
+                    new QaAgentRunConfig("agent-1", "acp", "fake-acp", "", "bad-model", "", 30);
             assertThatThrownBy(() ->
-                            client.run(
-                                    unknownModel,
-                                    "",
-                                    "测试未知模型",
-                                    listener,
-                                    ignored -> {},
-                                    new AtomicBoolean(false)))
+                            client.run(unknownModel, "", "测试未知模型", listener, new QaCancelToken()))
                     .isInstanceOf(WeiboException.class)
                     .hasMessageContaining("Gemini 4 Neon (Medium)");
 
             QaAgentRunConfig secondAgentConfig =
-                    new QaAgentRunConfig("agent-2", "acp", wrapper.toString(), "", "", "", 30);
+                    new QaAgentRunConfig("agent-2", "acp", "fake-acp", "", "", "", 30);
             client.discoverOptions(secondAgentConfig);
             assertThat(client.activeConnectionCount()).isEqualTo(2);
 
-            client.evict(config);
+            client.evict("agent-1");
             assertThat(client.activeConnectionCount()).isEqualTo(1);
-            client.evict(secondAgentConfig);
+            client.evict("agent-2");
             assertThat(client.activeConnectionCount()).isZero();
         } finally {
             client.shutdown();
-            launcher.close();
         }
     }
 
     @Test
-    void run_reuses_live_session_without_load_session_capability(@TempDir Path tempDir)
-            throws Exception {
-        Path bootCounter = tempDir.resolve("boot-no-load.txt");
-        Path wrapper = createFakeAcpAgent(tempDir, bootCounter, false);
+    void run_reuses_live_session_without_load_session_capability(@TempDir Path tempDir) {
+        AtomicInteger agentBoots = new AtomicInteger(0);
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    if ("fake-acp".equals(command.get(0))) {
+                        agentBoots.incrementAndGet();
+                        return InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(false, false, false));
+                    }
+                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                };
 
-        HiddenProcessLauncher launcher = new HiddenProcessLauncher();
         AcpAgentClient client =
-                new AcpAgentClient(launcher, objectMapper, tempDir.resolve("workspace"), 900);
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
         try {
             QaAgentRunConfig config =
-                    new QaAgentRunConfig(
-                            "agent-no-load", "acp", wrapper.toString(), "", "", "", 30);
-            QaAgentListener noop =
-                    new QaAgentListener() {
-                        @Override
-                        public void onSession(String externalSessionId) {}
+                    new QaAgentRunConfig("agent-no-load", "acp", "fake-acp", "", "", "", 30);
+            RecordingListener listener = new RecordingListener();
 
-                        @Override
-                        public void onToolCall(String toolName) {}
-
-                        @Override
-                        public void onDelta(String delta) {}
-                    };
-
-            QaAgentResult first =
-                    client.run(config, "", "第一轮", noop, ignored -> {}, new AtomicBoolean(false));
+            QaAgentResult first = client.run(config, "", "第一轮", listener, new QaCancelToken());
             QaAgentResult second =
                     client.run(
                             config,
                             first.externalSessionId(),
                             "第二轮",
-                            noop,
-                            ignored -> {},
-                            new AtomicBoolean(false));
+                            listener,
+                            new QaCancelToken());
 
             assertThat(second.externalSessionId()).isEqualTo(first.externalSessionId());
             assertThat(second.answer()).contains("续聊=第二轮");
-            assertThat(Files.readAllLines(bootCounter, StandardCharsets.UTF_8)).hasSize(1);
+            assertThat(agentBoots.get()).isEqualTo(1);
         } finally {
             client.shutdown();
-            launcher.close();
         }
     }
 
     @Test
-    void run_sends_session_cancel_notification_when_cancelled(@TempDir Path tempDir)
-            throws Exception {
-        Path bootCounter = tempDir.resolve("boot-cancel.txt");
-        Path wrapper = createFakeAcpAgent(tempDir, bootCounter, true);
+    void run_suppresses_replay_on_session_load_and_falls_back_when_load_fails(
+            @TempDir Path tempDir) {
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    if ("fake-acp".equals(command.get(0))) {
+                        return InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(true, false, false));
+                    }
+                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                };
 
-        HiddenProcessLauncher launcher = new HiddenProcessLauncher();
         AcpAgentClient client =
-                new AcpAgentClient(launcher, objectMapper, tempDir.resolve("workspace"), 900);
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
         try {
             QaAgentRunConfig config =
-                    new QaAgentRunConfig("agent-cancel", "acp", wrapper.toString(), "", "", "", 30);
-            AtomicBoolean cancelled = new AtomicBoolean(false);
-            AtomicReference<Runnable> cancelHook = new AtomicReference<>();
+                    new QaAgentRunConfig("agent-load", "acp", "fake-acp", "", "", "", 30);
+            RecordingListener loadedListener = new RecordingListener();
+
+            QaAgentResult resumed =
+                    client.run(config, "persisted-ok", "追问", loadedListener, new QaCancelToken());
+            assertThat(resumed.externalSessionId()).isEqualTo("persisted-ok");
+            assertThat(loadedListener.deltas).noneMatch(delta -> delta.contains("HISTORY_REPLAY"));
+            assertThat(resumed.answer()).contains("续聊=追问");
+
+            RecordingListener fallbackListener = new RecordingListener();
+            QaAgentResult fellBack =
+                    client.run(
+                            config, "missing-session", "新问", fallbackListener, new QaCancelToken());
+            assertThat(fellBack.externalSessionId()).isEqualTo("acp-sess-1");
+            assertThat(fellBack.answer()).contains("模型=neon-high").contains("终端=TERM_OK");
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    void run_supports_legacy_models_fallback_response_and_auth_error_mapping(
+            @TempDir Path tempDir) {
+        HiddenProcessStarter starter =
+                (command, cwd, env) ->
+                        InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(true, true, false));
+
+        AcpAgentClient client =
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
+        try {
+            QaAgentRunConfig config =
+                    new QaAgentRunConfig(
+                            "agent-legacy", "acp", "fake-acp", "", "Legacy Two", "", 30);
+            RecordingListener listener = new RecordingListener();
+
+            QaAgentResult result =
+                    client.run(config, "", "FALLBACK_ONLY", listener, new QaCancelToken());
+            assertThat(result.answer()).isEqualTo("兜底回答:legacy-2");
+            assertThat(listener.deltas).containsExactly("兜底回答:legacy-2");
+
+            assertThatThrownBy(() ->
+                            client.run(
+                                    config,
+                                    "auth-fail-session",
+                                    "问",
+                                    listener,
+                                    new QaCancelToken()))
+                    .isInstanceOf(WeiboException.class)
+                    .hasMessageContaining("尚未登录");
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    void run_sends_session_cancel_and_pre_cancelled_token_returns_without_booting(
+            @TempDir Path tempDir) {
+        AtomicInteger boots = new AtomicInteger(0);
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    boots.incrementAndGet();
+                    return InMemoryAcpProcess.start(
+                            objectMapper, new ScriptedAcpBehavior(true, false, false));
+                };
+
+        AcpAgentClient client =
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
+        try {
+            QaAgentRunConfig config =
+                    new QaAgentRunConfig("agent-cancel", "acp", "fake-acp", "", "", "", 30);
+
+            QaCancelToken preCancelled = new QaCancelToken();
+            preCancelled.cancel();
+            QaAgentResult skipped =
+                    client.run(config, "ext-pre", "跳过", new RecordingListener(), preCancelled);
+            assertThat(skipped.externalSessionId()).isEqualTo("ext-pre");
+            assertThat(skipped.answer()).isEmpty();
+            assertThat(boots.get()).isZero();
+
+            QaCancelToken liveToken = new QaCancelToken();
             QaAgentListener listener =
                     new QaAgentListener() {
                         @Override
@@ -257,292 +308,646 @@ class AcpAgentClientTest {
 
                         @Override
                         public void onDelta(String delta) {
-                            if (cancelled.compareAndSet(false, true)) {
-                                Runnable hook = cancelHook.get();
-                                if (hook != null) {
-                                    hook.run();
-                                }
-                            }
+                            liveToken.cancel();
                         }
                     };
 
-            QaAgentResult result =
-                    client.run(config, "", "CANCEL_ME", listener, cancelHook::set, cancelled);
-            assertThat(cancelled.get()).isTrue();
-            assertThat(result.answer()).contains("正在思考");
+            QaAgentResult cancelled = client.run(config, "", "CANCEL_ME", listener, liveToken);
+            assertThat(liveToken.isCancelled()).isTrue();
+            assertThat(cancelled.answer()).contains("正在思考");
             assertThat(client.activeConnectionCount()).isEqualTo(1);
         } finally {
             client.shutdown();
-            launcher.close();
         }
     }
 
-    private Path createFakeAcpAgent(Path tempDir, Path bootCounter, boolean loadSessionSupported)
-            throws IOException {
-        String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        String classpath = System.getProperty("java.class.path");
-        boolean windows =
-                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        if (windows) {
-            Path script = tempDir.resolve("fake-acp.cmd");
-            String content =
-                    "@echo off\r\n\""
-                            + javaBin
-                            + "\" -cp \""
-                            + classpath
-                            + "\" "
-                            + FakeAcpServerMain.class.getName()
-                            + " \""
-                            + bootCounter
-                            + "\" "
-                            + loadSessionSupported
-                            + "\r\n";
-            Files.writeString(script, content, StandardCharsets.UTF_8);
-            return script;
+    @Test
+    void crash_reports_stderr_and_evicts_dead_connection_and_idle_reaper_cleans_up(
+            @TempDir Path tempDir) {
+        AtomicBoolean crashOnPrompt = new AtomicBoolean(true);
+        HiddenProcessStarter starter =
+                (command, cwd, env) ->
+                        InMemoryAcpProcess.start(
+                                objectMapper,
+                                new ScriptedAcpBehavior(true, false, crashOnPrompt.get()));
+
+        AcpAgentClient client =
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 30);
+        try {
+            QaAgentRunConfig config =
+                    new QaAgentRunConfig("agent-crash", "acp", "fake-acp", "", "", "", 30);
+
+            assertThatThrownBy(() ->
+                            client.run(
+                                    config,
+                                    "",
+                                    "CRASH_NOW",
+                                    new RecordingListener(),
+                                    new QaCancelToken()))
+                    .isInstanceOf(WeiboException.class)
+                    .hasMessageContaining("ACP 进程意外退出")
+                    .hasMessageContaining("fatal-stderr-trace");
+            assertThat(client.activeConnectionCount()).isZero();
+
+            crashOnPrompt.set(false);
+            client.discoverOptions(config);
+            assertThat(client.activeConnectionCount()).isEqualTo(1);
+
+            client.evictIdleConnectionsAt(System.currentTimeMillis() + 60_000L);
+            assertThat(client.activeConnectionCount()).isZero();
+        } finally {
+            client.shutdown();
         }
-        Path script = tempDir.resolve("fake-acp.sh");
-        String content =
-                "#!/bin/sh\nexec \""
-                        + javaBin
-                        + "\" -cp \""
-                        + classpath
-                        + "\" "
-                        + FakeAcpServerMain.class.getName()
-                        + " \""
-                        + bootCounter
-                        + "\" "
-                        + loadSessionSupported
-                        + "\n";
-        Files.writeString(script, content, StandardCharsets.UTF_8);
-        script.toFile().setExecutable(true);
-        return script;
     }
 
-    public static final class FakeAcpServerMain {
+    private HiddenProcessStarter unusedStarter() {
+        return (command, cwd, env) -> {
+            throw new IOException("unexpected process start");
+        };
+    }
 
-        private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final class RecordingListener implements QaAgentListener {
 
-        public static void main(String[] args) throws Exception {
-            Path bootFile = Path.of(args[0]);
-            boolean loadSessionSupported = args.length < 2 || Boolean.parseBoolean(args[1]);
-            String existing =
-                    Files.exists(bootFile)
-                            ? Files.readString(bootFile, StandardCharsets.UTF_8)
-                            : "";
-            Files.writeString(bootFile, existing + "boot\n", StandardCharsets.UTF_8);
+        private final List<String> sessions = new ArrayList<>();
+        private final List<String> tools = new ArrayList<>();
+        private final List<String> deltas = new ArrayList<>();
 
-            boolean windows =
-                    System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-            int sessionSeq = 0;
-            int serverReqId = 100;
-            String selectedModel = "neon-default";
+        @Override
+        public void onSession(String externalSessionId) {
+            sessions.add(externalSessionId);
+        }
 
-            try (BufferedReader reader =
-                            new BufferedReader(
-                                    new InputStreamReader(System.in, StandardCharsets.UTF_8));
-                    OutputStream out = new FileOutputStream(FileDescriptor.out)) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (line.isBlank()) {
-                        continue;
+        @Override
+        public void onToolCall(String toolName) {
+            tools.add(toolName);
+        }
+
+        @Override
+        public void onDelta(String delta) {
+            deltas.add(delta);
+        }
+    }
+
+    private static final class StaticTerminalProcess implements HiddenProcess {
+
+        private final InputStream stdout;
+        private final OutputStream stdin = new ByteArrayOutputStream();
+        private final int exitCode;
+
+        private StaticTerminalProcess(String output, int exitCode) {
+            this.stdout = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        public OutputStream stdin() {
+            return stdin;
+        }
+
+        @Override
+        public InputStream stdout() {
+            return stdout;
+        }
+
+        @Override
+        public InputStream stderr() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public boolean isAlive() {
+            return false;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) {
+            return true;
+        }
+
+        @Override
+        public int exitValue() {
+            return exitCode;
+        }
+
+        @Override
+        public long pid() {
+            return 999L;
+        }
+
+        @Override
+        public void destroyTree() {}
+    }
+
+    private static final class BytePipe {
+
+        private static final byte[] EOF = new byte[0];
+
+        private final BlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final OutputStream out =
+                new OutputStream() {
+                    @Override
+                    public void write(int b) throws IOException {
+                        write(new byte[] {(byte) b}, 0, 1);
                     }
-                    JsonNode msg = MAPPER.readTree(line);
-                    String method = msg.path("method").asText("");
-                    JsonNode id = msg.get("id");
-                    if ("initialize".equals(method)) {
-                        ObjectNode result = MAPPER.createObjectNode();
-                        result.put("protocolVersion", 1);
-                        result.putObject("agentCapabilities")
-                                .put("loadSession", loadSessionSupported);
-                        writeJson(out, response(id, result));
-                    } else if ("session/new".equals(method)) {
-                        sessionSeq++;
-                        ObjectNode result = MAPPER.createObjectNode();
-                        result.put("sessionId", "acp-sess-" + sessionSeq);
-                        result.set("configOptions", buildConfigOptions(selectedModel));
-                        writeJson(out, response(id, result));
-                    } else if ("session/load".equals(method)) {
-                        ObjectNode result = MAPPER.createObjectNode();
-                        result.set("configOptions", buildConfigOptions(selectedModel));
-                        writeJson(out, response(id, result));
-                    } else if ("session/set_config_option".equals(method)) {
-                        String configId = msg.path("params").path("configId").asText("");
-                        String value = msg.path("params").path("value").asText("");
-                        if ("model".equals(configId)) {
-                            selectedModel = value;
+
+                    @Override
+                    public void write(byte[] b, int off, int len) throws IOException {
+                        if (closed.get()) {
+                            throw new IOException("pipe closed");
                         }
-                        ObjectNode result = MAPPER.createObjectNode();
-                        result.set("configOptions", buildConfigOptions(selectedModel));
-                        writeJson(out, response(id, result));
-                    } else if ("session/prompt".equals(method)) {
-                        String sessionId = msg.path("params").path("sessionId").asText("");
-                        String text =
-                                msg.path("params").path("prompt").path(0).path("text").asText("");
-                        if ("CANCEL_ME".equals(text)) {
-                            writeJson(out, chunk(sessionId, "正在思考"));
-                            String cancelLine = reader.readLine();
-                            if (cancelLine != null && cancelLine.contains("session/cancel")) {
-                                ObjectNode result = MAPPER.createObjectNode();
-                                result.put("stopReason", "cancelled");
-                                writeJson(out, response(id, result));
+                        if (len == 0) {
+                            return;
+                        }
+                        byte[] copy = new byte[len];
+                        System.arraycopy(b, off, copy, 0, len);
+                        queue.offer(copy);
+                    }
+
+                    @Override
+                    public void close() {
+                        closePipe();
+                    }
+                };
+        private final InputStream in =
+                new InputStream() {
+                    private byte[] current;
+                    private int pos;
+                    private boolean eof;
+
+                    @Override
+                    public int read() throws IOException {
+                        byte[] single = new byte[1];
+                        int n = read(single, 0, 1);
+                        return n == -1 ? -1 : single[0] & 0xFF;
+                    }
+
+                    @Override
+                    public int read(byte[] b, int off, int len) throws IOException {
+                        if (eof) {
+                            return -1;
+                        }
+                        while (current == null || pos >= current.length) {
+                            try {
+                                byte[] next = queue.take();
+                                if (next.length == 0) {
+                                    eof = true;
+                                    return -1;
+                                }
+                                current = next;
+                                pos = 0;
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IOException("interrupted", e);
                             }
-                            continue;
                         }
-                        if ("第一轮测试".equals(text)) {
-                            writeJson(out, toolUpdate(sessionId, "查询本地消息"));
-                            int permId = serverReqId++;
-                            writeJson(out, permissionRequest(permId, sessionId));
-                            reader.readLine();
-
-                            int createId = serverReqId++;
-                            writeJson(out, terminalCreate(createId, sessionId, windows));
-                            JsonNode createdResp = MAPPER.readTree(reader.readLine());
-                            String termId =
-                                    createdResp.path("result").path("terminalId").asText("");
-
-                            int waitId = serverReqId++;
-                            writeJson(
-                                    out,
-                                    terminalMethod(
-                                            waitId, "terminal/wait_for_exit", sessionId, termId));
-                            reader.readLine();
-
-                            int outId = serverReqId++;
-                            writeJson(
-                                    out,
-                                    terminalMethod(outId, "terminal/output", sessionId, termId));
-                            JsonNode outResp = MAPPER.readTree(reader.readLine());
-                            String termOut =
-                                    outResp.path("result").path("output").asText("").trim();
-
-                            int relId = serverReqId++;
-                            writeJson(
-                                    out,
-                                    terminalMethod(relId, "terminal/release", sessionId, termId));
-                            reader.readLine();
-
-                            writeJson(
-                                    out,
-                                    chunk(sessionId, "模型=" + selectedModel + "，终端=" + termOut));
-                        } else {
-                            writeJson(out, chunk(sessionId, "续聊=" + text));
-                        }
-                        ObjectNode result = MAPPER.createObjectNode();
-                        result.put("stopReason", "end_turn");
-                        writeJson(out, response(id, result));
+                        int count = Math.min(len, current.length - pos);
+                        System.arraycopy(current, pos, b, off, count);
+                        pos += count;
+                        return count;
                     }
-                }
+                };
+
+        private OutputStream outputStream() {
+            return out;
+        }
+
+        private InputStream inputStream() {
+            return in;
+        }
+
+        private void closePipe() {
+            if (closed.compareAndSet(false, true)) {
+                queue.offer(EOF);
+            }
+        }
+    }
+
+    private static final class InMemoryAcpProcess implements HiddenProcess {
+
+        private final BytePipe clientToServer = new BytePipe();
+        private final BytePipe serverToClient = new BytePipe();
+        private final BytePipe serverErr = new BytePipe();
+        private final AtomicBoolean alive = new AtomicBoolean(true);
+        private final CountDownLatch exited = new CountDownLatch(1);
+
+        private InMemoryAcpProcess() {}
+
+        private static InMemoryAcpProcess start(ObjectMapper mapper, ScriptedAcpBehavior behavior) {
+            InMemoryAcpProcess proc = new InMemoryAcpProcess();
+            Thread.ofPlatform()
+                    .daemon()
+                    .name("fake-acp-server")
+                    .start(() -> proc.runLoop(mapper, behavior));
+            return proc;
+        }
+
+        private void runLoop(ObjectMapper mapper, ScriptedAcpBehavior behavior) {
+            BlockingQueue<JsonNode> incomingResponses = new LinkedBlockingQueue<>();
+            AtomicBoolean cancelled = new AtomicBoolean(false);
+            CountDownLatch cancelSignal = new CountDownLatch(1);
+            Thread reader =
+                    Thread.ofPlatform()
+                            .daemon()
+                            .name("fake-acp-reader")
+                            .start(() -> {
+                                try (BufferedReader br =
+                                        new BufferedReader(
+                                                new InputStreamReader(
+                                                        clientToServer.inputStream(),
+                                                        StandardCharsets.UTF_8))) {
+                                    String line;
+                                    while ((line = br.readLine()) != null) {
+                                        JsonNode msg = mapper.readTree(line);
+                                        if (msg.has("method")) {
+                                            String method = msg.path("method").asText("");
+                                            if ("session/cancel".equals(method)) {
+                                                cancelled.set(true);
+                                                cancelSignal.countDown();
+                                            } else {
+                                                Thread.ofPlatform()
+                                                        .daemon()
+                                                        .name("fake-acp-handler")
+                                                        .start(() ->
+                                                                behavior.handle(
+                                                                        mapper,
+                                                                        msg,
+                                                                        this,
+                                                                        incomingResponses,
+                                                                        cancelled,
+                                                                        cancelSignal));
+                                            }
+                                        } else if (msg.has("id")) {
+                                            incomingResponses.offer(msg);
+                                        }
+                                    }
+                                } catch (IOException ignored) {
+                                    return;
+                                }
+                            });
+            try {
+                reader.join();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                destroyTree();
             }
         }
 
-        private static ArrayNode buildConfigOptions(String currentModel) {
-            ArrayNode list = MAPPER.createArrayNode();
-            ObjectNode model = list.addObject();
-            model.put("id", "model");
-            model.put("name", "Model");
-            model.put("category", "model");
-            model.put("type", "select");
-            model.put("currentValue", currentModel);
-            ArrayNode modelOpts = model.putArray("options");
-            modelOpts.addObject().put("value", "neon-medium").put("name", "Gemini 4 Neon (Medium)");
-            modelOpts.addObject().put("value", "neon-high").put("name", "Gemini 4 Neon (High)");
-
-            ObjectNode effort = list.addObject();
-            effort.put("id", "effort");
-            effort.put("name", "Effort");
-            effort.put("category", "thought_level");
-            effort.put("type", "select");
-            effort.put("currentValue", "medium");
-            ArrayNode effortOpts = effort.putArray("options");
-            effortOpts.addObject().put("value", "low").put("name", "Low");
-            effortOpts.addObject().put("value", "medium").put("name", "Medium");
-            return list;
+        synchronized void sendJson(ObjectMapper mapper, ObjectNode payload) throws IOException {
+            byte[] line =
+                    (mapper.writeValueAsString(payload) + "\n").getBytes(StandardCharsets.UTF_8);
+            serverToClient.outputStream().write(line);
+            serverToClient.outputStream().flush();
         }
 
-        private static ObjectNode response(JsonNode id, ObjectNode result) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.set("id", id);
-            node.set("result", result);
-            return node;
+        synchronized void writeStderr(String text) throws IOException {
+            serverErr.outputStream().write((text + "\n").getBytes(StandardCharsets.UTF_8));
+            serverErr.outputStream().flush();
         }
 
-        private static ObjectNode chunk(String sessionId, String text) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.put("method", "session/update");
-            ObjectNode params = node.putObject("params");
+        @Override
+        public OutputStream stdin() {
+            return clientToServer.outputStream();
+        }
+
+        @Override
+        public InputStream stdout() {
+            return serverToClient.inputStream();
+        }
+
+        @Override
+        public InputStream stderr() {
+            return serverErr.inputStream();
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive.get();
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            return exited.await(timeout, unit);
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive.get()) {
+                throw new IllegalThreadStateException();
+            }
+            return 0;
+        }
+
+        @Override
+        public long pid() {
+            return 42L;
+        }
+
+        @Override
+        public void destroyTree() {
+            if (!alive.compareAndSet(true, false)) {
+                return;
+            }
+            serverToClient.closePipe();
+            serverErr.closePipe();
+            clientToServer.closePipe();
+            exited.countDown();
+        }
+    }
+
+    private static final class ScriptedAcpBehavior {
+
+        private final boolean loadSessionSupported;
+        private final boolean legacyModelsMode;
+        private final boolean crashOnPrompt;
+        private final AtomicInteger sessionSeq = new AtomicInteger(0);
+        private final AtomicInteger serverReqId = new AtomicInteger(100);
+        private final Map<String, String> sessionModels = new HashMap<>();
+        private final Map<String, Integer> sessionTurns = new HashMap<>();
+
+        private ScriptedAcpBehavior(
+                boolean loadSessionSupported, boolean legacyModelsMode, boolean crashOnPrompt) {
+            this.loadSessionSupported = loadSessionSupported;
+            this.legacyModelsMode = legacyModelsMode;
+            this.crashOnPrompt = crashOnPrompt;
+        }
+
+        private void handle(
+                ObjectMapper mapper,
+                JsonNode msg,
+                InMemoryAcpProcess proc,
+                BlockingQueue<JsonNode> responses,
+                AtomicBoolean cancelled,
+                CountDownLatch cancelSignal) {
+            String method = msg.path("method").asText("");
+            JsonNode id = msg.get("id");
+            JsonNode params = msg.path("params");
+            try {
+                switch (method) {
+                    case "initialize" -> handleInitialize(mapper, proc, id);
+                    case "session/new" -> handleSessionNew(mapper, proc, id);
+                    case "session/load" -> handleSessionLoad(mapper, proc, id, params);
+                    case "session/set_config_option" -> handleSetConfig(mapper, proc, id, params);
+                    case "session/set_model" -> handleSetLegacyModel(mapper, proc, id, params);
+                    case "session/prompt" ->
+                            handlePrompt(
+                                    mapper, proc, id, params, responses, cancelled, cancelSignal);
+                    default -> sendError(mapper, proc, id, -32601, "Method not found: " + method);
+                }
+            } catch (Exception ignored) {
+                proc.destroyTree();
+            }
+        }
+
+        private void handleInitialize(ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id)
+                throws IOException {
+            ObjectNode result = mapper.createObjectNode();
+            result.put("protocolVersion", 1);
+            result.putObject("agentCapabilities").put("loadSession", loadSessionSupported);
+            sendResult(mapper, proc, id, result);
+        }
+
+        private void handleSessionNew(ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id)
+                throws IOException {
+            String sessionId = "acp-sess-" + sessionSeq.incrementAndGet();
+            sessionModels.put(sessionId, legacyModelsMode ? "legacy-1" : "neon-high");
+            sessionTurns.put(sessionId, 0);
+            ObjectNode result = mapper.createObjectNode();
+            result.put("sessionId", sessionId);
+            if (legacyModelsMode) {
+                ObjectNode models = result.putObject("models");
+                models.put("currentModelId", "legacy-1");
+                ArrayNode available = models.putArray("availableModels");
+                available.addObject().put("modelId", "legacy-1").put("name", "Legacy One");
+                available.addObject().put("modelId", "legacy-2").put("name", "Legacy Two");
+            } else {
+                result.set("configOptions", buildConfigOptions(mapper, "neon-high", "medium"));
+            }
+            sendResult(mapper, proc, id, result);
+        }
+
+        private void handleSessionLoad(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
+                throws IOException {
+            String sessionId = params.path("sessionId").asText("");
+            if ("auth-fail-session".equals(sessionId)) {
+                sendError(mapper, proc, id, -32001, "Authentication required");
+                return;
+            }
+            if ("missing-session".equals(sessionId)) {
+                sendError(mapper, proc, id, -32002, "Session not found");
+                return;
+            }
+            sendTextChunk(mapper, proc, sessionId, "HISTORY_REPLAY");
+            sessionModels.putIfAbsent(sessionId, "neon-high");
+            sessionTurns.putIfAbsent(sessionId, 1);
+            ObjectNode result = mapper.createObjectNode();
+            result.set("configOptions", buildConfigOptions(mapper, "neon-high", "medium"));
+            sendResult(mapper, proc, id, result);
+        }
+
+        private void handleSetConfig(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
+                throws IOException {
+            String sessionId = params.path("sessionId").asText("");
+            String value = params.path("value").asText("");
+            if ("model".equals(params.path("configId").asText(""))) {
+                sessionModels.put(sessionId, value);
+            }
+            ObjectNode result = mapper.createObjectNode();
+            result.set(
+                    "configOptions",
+                    buildConfigOptions(
+                            mapper, sessionModels.getOrDefault(sessionId, "neon-high"), "medium"));
+            sendResult(mapper, proc, id, result);
+        }
+
+        private void handleSetLegacyModel(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
+                throws IOException {
+            sessionModels.put(
+                    params.path("sessionId").asText(""), params.path("modelId").asText(""));
+            sendResult(mapper, proc, id, mapper.createObjectNode());
+        }
+
+        private void handlePrompt(
+                ObjectMapper mapper,
+                InMemoryAcpProcess proc,
+                JsonNode id,
+                JsonNode params,
+                BlockingQueue<JsonNode> responses,
+                AtomicBoolean cancelled,
+                CountDownLatch cancelSignal)
+                throws Exception {
+            String sessionId = params.path("sessionId").asText("");
+            String prompt = params.path("prompt").path(0).path("text").asText("");
+
+            if (crashOnPrompt && prompt.contains("CRASH_NOW")) {
+                proc.writeStderr("fatal-stderr-trace");
+                TimeUnit.MILLISECONDS.sleep(30L);
+                proc.destroyTree();
+                return;
+            }
+            if (prompt.contains("CANCEL_ME")) {
+                sendTextChunk(mapper, proc, sessionId, "正在思考...");
+                cancelSignal.await(5, TimeUnit.SECONDS);
+                ObjectNode result = mapper.createObjectNode();
+                result.put("stopReason", cancelled.get() ? "cancelled" : "end_turn");
+                sendResult(mapper, proc, id, result);
+                return;
+            }
+            if (prompt.contains("FALLBACK_ONLY")) {
+                ObjectNode result = mapper.createObjectNode();
+                result.put("response", "兜底回答:" + sessionModels.getOrDefault(sessionId, "legacy-1"));
+                sendResult(mapper, proc, id, result);
+                return;
+            }
+
+            int turn = sessionTurns.merge(sessionId, 1, Integer::sum);
+            if (turn == 1) {
+                sendToolCall(mapper, proc, sessionId, "查询本地消息");
+                JsonNode permResp =
+                        callClient(
+                                mapper,
+                                proc,
+                                responses,
+                                "session/request_permission",
+                                buildPermissionParams(mapper, sessionId));
+                if (!"selected"
+                        .equals(permResp.path("result").path("outcome").path("outcome").asText())) {
+                    sendError(mapper, proc, id, -32000, "permission denied");
+                    return;
+                }
+
+                ObjectNode createParams = mapper.createObjectNode();
+                createParams.put("sessionId", sessionId);
+                createParams.put("command", "curl.exe");
+                JsonNode createResp =
+                        callClient(mapper, proc, responses, "terminal/create", createParams);
+                String termId = createResp.path("result").path("terminalId").asText();
+
+                ObjectNode termParams = mapper.createObjectNode().put("terminalId", termId);
+                callClient(mapper, proc, responses, "terminal/wait_for_exit", termParams);
+                JsonNode outResp =
+                        callClient(mapper, proc, responses, "terminal/output", termParams);
+                String termOutput = outResp.path("result").path("output").asText("").trim();
+                callClient(mapper, proc, responses, "terminal/release", termParams);
+
+                sendTextChunk(
+                        mapper,
+                        proc,
+                        sessionId,
+                        "模型="
+                                + sessionModels.getOrDefault(sessionId, "neon-high")
+                                + "，终端="
+                                + termOutput);
+            } else {
+                sendTextChunk(mapper, proc, sessionId, "续聊=" + prompt);
+            }
+            ObjectNode result = mapper.createObjectNode();
+            result.put("stopReason", "end_turn");
+            sendResult(mapper, proc, id, result);
+        }
+
+        private JsonNode callClient(
+                ObjectMapper mapper,
+                InMemoryAcpProcess proc,
+                BlockingQueue<JsonNode> responses,
+                String method,
+                ObjectNode params)
+                throws Exception {
+            int reqId = serverReqId.incrementAndGet();
+            ObjectNode req = mapper.createObjectNode();
+            req.put("jsonrpc", "2.0");
+            req.put("id", reqId);
+            req.put("method", method);
+            req.set("params", params);
+            proc.sendJson(mapper, req);
+            return responses.poll(5, TimeUnit.SECONDS);
+        }
+
+        private ObjectNode buildPermissionParams(ObjectMapper mapper, String sessionId) {
+            ObjectNode params = mapper.createObjectNode();
+            params.put("sessionId", sessionId);
+            params.putArray("options")
+                    .addObject()
+                    .put("optionId", "allow-once")
+                    .put("kind", "allow_once");
+            return params;
+        }
+
+        private ArrayNode buildConfigOptions(
+                ObjectMapper mapper, String currentModel, String currentEffort) {
+            ArrayNode options = mapper.createArrayNode();
+            ObjectNode modelOpt = options.addObject();
+            modelOpt.put("id", "model");
+            modelOpt.put("category", "model");
+            modelOpt.put("currentValue", currentModel);
+            ArrayNode modelChoices = modelOpt.putArray("options");
+            modelChoices
+                    .addObject()
+                    .put("value", "neon-medium")
+                    .put("name", "Gemini 4 Neon (Medium)");
+            modelChoices.addObject().put("value", "neon-high").put("name", "Gemini 4 Neon (High)");
+
+            ObjectNode effortOpt = options.addObject();
+            effortOpt.put("id", "thought_level");
+            effortOpt.put("category", "thought_level");
+            effortOpt.put("currentValue", currentEffort);
+            ArrayNode effortChoices = effortOpt.putArray("options");
+            effortChoices.addObject().put("value", "low").put("name", "Low");
+            effortChoices.addObject().put("value", "medium").put("name", "Medium");
+            effortChoices.addObject().put("value", "high").put("name", "High");
+            return options;
+        }
+
+        private void sendTextChunk(
+                ObjectMapper mapper, InMemoryAcpProcess proc, String sessionId, String text)
+                throws IOException {
+            ObjectNode notif = mapper.createObjectNode();
+            notif.put("jsonrpc", "2.0");
+            notif.put("method", "session/update");
+            ObjectNode params = notif.putObject("params");
             params.put("sessionId", sessionId);
             ObjectNode update = params.putObject("update");
             update.put("sessionUpdate", "agent_message_chunk");
-            ObjectNode content = update.putObject("content");
-            content.put("type", "text");
-            content.put("text", text);
-            return node;
+            update.putObject("content").put("type", "text").put("text", text);
+            proc.sendJson(mapper, notif);
         }
 
-        private static ObjectNode toolUpdate(String sessionId, String title) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.put("method", "session/update");
-            ObjectNode params = node.putObject("params");
+        private void sendToolCall(
+                ObjectMapper mapper, InMemoryAcpProcess proc, String sessionId, String title)
+                throws IOException {
+            ObjectNode notif = mapper.createObjectNode();
+            notif.put("jsonrpc", "2.0");
+            notif.put("method", "session/update");
+            ObjectNode params = notif.putObject("params");
             params.put("sessionId", sessionId);
             ObjectNode update = params.putObject("update");
             update.put("sessionUpdate", "tool_call");
             update.put("title", title);
-            return node;
+            proc.sendJson(mapper, notif);
         }
 
-        private static ObjectNode permissionRequest(int id, String sessionId) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.put("id", id);
-            node.put("method", "session/request_permission");
-            ObjectNode params = node.putObject("params");
-            params.put("sessionId", sessionId);
-            ArrayNode opts = params.putArray("options");
-            opts.addObject()
-                    .put("optionId", "allow-1")
-                    .put("name", "Allow")
-                    .put("kind", "allow_once");
-            return node;
+        private void sendResult(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, ObjectNode result)
+                throws IOException {
+            ObjectNode resp = mapper.createObjectNode();
+            resp.put("jsonrpc", "2.0");
+            resp.set("id", id);
+            resp.set("result", result);
+            proc.sendJson(mapper, resp);
         }
 
-        private static ObjectNode terminalCreate(int id, String sessionId, boolean windows) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.put("id", id);
-            node.put("method", "terminal/create");
-            ObjectNode params = node.putObject("params");
-            params.put("sessionId", sessionId);
-            if (windows) {
-                params.put("command", "cmd.exe");
-                ArrayNode args = params.putArray("args");
-                args.add("/c").add("echo TERM_OK");
-            } else {
-                params.put("command", "sh");
-                ArrayNode args = params.putArray("args");
-                args.add("-c").add("printf TERM_OK");
-            }
-            return node;
-        }
-
-        private static ObjectNode terminalMethod(
-                int id, String method, String sessionId, String terminalId) {
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("jsonrpc", "2.0");
-            node.put("id", id);
-            node.put("method", method);
-            ObjectNode params = node.putObject("params");
-            params.put("sessionId", sessionId);
-            params.put("terminalId", terminalId);
-            return node;
-        }
-
-        private static void writeJson(OutputStream out, ObjectNode node) throws IOException {
-            byte[] data = (MAPPER.writeValueAsString(node) + "\n").getBytes(StandardCharsets.UTF_8);
-            out.write(data);
-            out.flush();
+        private void sendError(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, int code, String message)
+                throws IOException {
+            ObjectNode resp = mapper.createObjectNode();
+            resp.put("jsonrpc", "2.0");
+            resp.set("id", id);
+            resp.putObject("error").put("code", code).put("message", message);
+            proc.sendJson(mapper, resp);
         }
     }
 }

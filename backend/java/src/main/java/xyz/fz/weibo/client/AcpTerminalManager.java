@@ -12,10 +12,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
@@ -23,19 +21,23 @@ import java.util.concurrent.TimeUnit;
 final class AcpTerminalManager {
 
     private static final int DEFAULT_OUTPUT_LIMIT = 1_048_576;
+    private static final long READER_JOIN_TIMEOUT_MILLIS = 2000L;
 
-    private final HiddenProcessLauncher launcher;
+    private final HiddenProcessStarter processStarter;
     private final ObjectMapper objectMapper;
     private final Path defaultWorkingDirectory;
+    private final String loopbackNoProxy;
     private final ConcurrentMap<String, TerminalHandle> terminals = new ConcurrentHashMap<>();
 
     AcpTerminalManager(
-            HiddenProcessLauncher launcher,
+            HiddenProcessStarter processStarter,
             ObjectMapper objectMapper,
-            Path defaultWorkingDirectory) {
-        this.launcher = launcher;
+            Path defaultWorkingDirectory,
+            String loopbackNoProxy) {
+        this.processStarter = processStarter;
         this.objectMapper = objectMapper;
         this.defaultWorkingDirectory = defaultWorkingDirectory;
+        this.loopbackNoProxy = loopbackNoProxy;
     }
 
     ObjectNode create(JsonNode params) throws IOException {
@@ -61,14 +63,14 @@ final class AcpTerminalManager {
                 }
             }
         }
-        env.putIfAbsent("NO_PROXY", AcpAgentClient.LOOPBACK_NO_PROXY);
-        env.putIfAbsent("no_proxy", AcpAgentClient.LOOPBACK_NO_PROXY);
+        env.putIfAbsent("NO_PROXY", loopbackNoProxy);
+        env.putIfAbsent("no_proxy", loopbackNoProxy);
 
         Path cwd = resolveWorkingDirectory(params.path("cwd").asText(""));
         int limit = params.path("outputByteLimit").asInt(DEFAULT_OUTPUT_LIMIT);
         int effectiveLimit = limit > 0 ? limit : DEFAULT_OUTPUT_LIMIT;
 
-        HiddenProcess process = launcher.start(argv, cwd, env);
+        HiddenProcess process = processStarter.start(argv, cwd, env);
         try {
             process.stdin().close();
         } catch (IOException ignored) {
@@ -171,8 +173,8 @@ final class AcpTerminalManager {
         private final ByteArrayOutputStream outputBuffer = new ByteArrayOutputStream();
         private final Object bufferLock = new Object();
         private boolean truncated;
-        private CompletableFuture<Void> stdoutFuture;
-        private CompletableFuture<Void> stderrFuture;
+        private Thread stdoutThread;
+        private Thread stderrThread;
 
         private TerminalHandle(String sessionId, HiddenProcess process, int outputByteLimit) {
             this.sessionId = sessionId;
@@ -181,8 +183,16 @@ final class AcpTerminalManager {
         }
 
         private void startReaders() {
-            stdoutFuture = CompletableFuture.runAsync(() -> drain(process.stdout()));
-            stderrFuture = CompletableFuture.runAsync(() -> drain(process.stderr()));
+            stdoutThread =
+                    Thread.ofPlatform()
+                            .daemon()
+                            .name("acp-terminal-stdout-" + process.pid())
+                            .start(() -> drain(process.stdout()));
+            stderrThread =
+                    Thread.ofPlatform()
+                            .daemon()
+                            .name("acp-terminal-stderr-" + process.pid())
+                            .start(() -> drain(process.stderr()));
         }
 
         private void drain(InputStream stream) {
@@ -215,8 +225,8 @@ final class AcpTerminalManager {
 
         private void awaitExit() throws InterruptedException {
             process.waitFor(120, TimeUnit.SECONDS);
-            joinReader(stdoutFuture);
-            joinReader(stderrFuture);
+            joinReader(stdoutThread);
+            joinReader(stderrThread);
         }
 
         private Integer exitCode() {
@@ -254,25 +264,10 @@ final class AcpTerminalManager {
             process.destroyTree();
         }
 
-        private static void joinReader(CompletableFuture<Void> future) {
-            if (future == null) {
-                return;
-            }
-            try {
-                future.get(2, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                return;
+        private static void joinReader(Thread thread) throws InterruptedException {
+            if (thread != null) {
+                thread.join(READER_JOIN_TIMEOUT_MILLIS);
             }
         }
-    }
-
-    static boolean isAuthErrorMessage(String message) {
-        if (message == null || message.isBlank()) {
-            return false;
-        }
-        String lower = message.toLowerCase(Locale.ROOT);
-        return lower.contains("authentication required")
-                || lower.contains("please sign in")
-                || lower.contains("not authenticated");
     }
 }

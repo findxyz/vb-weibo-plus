@@ -1,5 +1,6 @@
 package xyz.fz.weibo.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -18,20 +19,24 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import xyz.fz.weibo.domain.GroupQaAgent;
 import xyz.fz.weibo.domain.GroupQaAgentOptions;
 import xyz.fz.weibo.domain.GroupQaOption;
 import xyz.fz.weibo.domain.GroupQaSession;
 import xyz.fz.weibo.domain.GroupQaSessionPage;
 import xyz.fz.weibo.domain.GroupQaSessionSummary;
+import xyz.fz.weibo.domain.GroupQaStreamEvent;
 import xyz.fz.weibo.domain.GroupQaTurn;
-import xyz.fz.weibo.service.GroupQaService;
+import xyz.fz.weibo.service.qa.GroupQaAgentService;
+import xyz.fz.weibo.service.qa.GroupQaService;
+import xyz.fz.weibo.service.qa.GroupQaStreamSink;
 
 @WebMvcTest(GroupQaController.class)
 class GroupQaControllerTest {
 
     @Autowired private MockMvc mockMvc;
+
+    @MockitoBean private GroupQaAgentService groupQaAgentService;
 
     @MockitoBean private GroupQaService groupQaService;
 
@@ -48,9 +53,9 @@ class GroupQaControllerTest {
                         "medium",
                         1L,
                         2L);
-        when(groupQaService.listAgents()).thenReturn(List.of(agent));
-        when(groupQaService.createAgent(any())).thenReturn(agent);
-        when(groupQaService.updateAgent(eq("a-1"), any())).thenReturn(agent);
+        when(groupQaAgentService.listAgents()).thenReturn(List.of(agent));
+        when(groupQaAgentService.createAgent(any())).thenReturn(agent);
+        when(groupQaAgentService.updateAgent(eq("a-1"), any())).thenReturn(agent);
 
         mockMvc.perform(get("/chat/qa/agents"))
                 .andExpect(status().isOk())
@@ -80,8 +85,8 @@ class GroupQaControllerTest {
                 new GroupQaAgentOptions(
                         List.of(new GroupQaOption("neon-m", "Gemini 4 Neon (Medium)")),
                         List.of(new GroupQaOption("medium", "Medium")));
-        when(groupQaService.discoverAgentOptions("a-1")).thenReturn(options);
-        when(groupQaService.probeAgentOptions(any())).thenReturn(options);
+        when(groupQaAgentService.discoverAgentOptions("a-1")).thenReturn(options);
+        when(groupQaAgentService.probeAgentOptions(any())).thenReturn(options);
 
         mockMvc.perform(get("/chat/qa/agents/a-1/models"))
                 .andExpect(status().isOk())
@@ -99,7 +104,7 @@ class GroupQaControllerTest {
                 .andExpect(jsonPath("$.models[0].value").value("neon-m"));
 
         mockMvc.perform(delete("/chat/qa/agents/a-1")).andExpect(status().isNoContent());
-        verify(groupQaService).deleteAgent("a-1");
+        verify(groupQaAgentService).deleteAgent("a-1");
     }
 
     @Test
@@ -145,9 +150,14 @@ class GroupQaControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.turns[0].answer").value("答"));
 
-        SseEmitter emitter = new SseEmitter();
-        emitter.complete();
-        when(groupQaService.ask(100L, null, "a-1", "最近三天？")).thenReturn(emitter);
+        when(groupQaService.streamTimeoutMillis()).thenReturn(1860_000L);
+        when(groupQaService.ask(eq(100L), eq(null), eq("a-1"), eq("最近三天？"), any()))
+                .thenAnswer(invocation -> {
+                    GroupQaStreamSink sink = invocation.getArgument(4);
+                    sink.emit(GroupQaStreamEvent.session("s-1", 1L));
+                    sink.complete();
+                    return (Runnable) () -> {};
+                });
 
         mockMvc.perform(
                         post("/chat/qa/stream")
@@ -155,7 +165,7 @@ class GroupQaControllerTest {
                                 .content(
                                         "{\"gid\":100,\"agentId\":\"a-1\",\"question\":\"最近三天？\"}"))
                 .andExpect(status().isOk());
-        verify(groupQaService).ask(100L, null, "a-1", "最近三天？");
+        verify(groupQaService).ask(eq(100L), eq(null), eq("a-1"), eq("最近三天？"), any());
 
         mockMvc.perform(
                         post("/chat/qa/stop")
@@ -163,5 +173,14 @@ class GroupQaControllerTest {
                                 .content("{\"gid\":100,\"sessionId\":\"s-1\"}"))
                 .andExpect(status().isNoContent());
         verify(groupQaService).stop(100L, "s-1");
+    }
+
+    @Test
+    void sse_adapter_tolerates_emitting_after_complete() {
+        GroupQaSseAdapter adapter = new GroupQaSseAdapter(60_000L);
+        adapter.complete();
+        adapter.emit(GroupQaStreamEvent.done("s-1", 1L, "最终回答"));
+        adapter.complete();
+        assertThat(adapter.emitter().getTimeout()).isEqualTo(60_000L);
     }
 }

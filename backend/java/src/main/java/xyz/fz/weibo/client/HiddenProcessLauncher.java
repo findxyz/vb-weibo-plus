@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.stereotype.Component;
 
 @Component
-public class HiddenProcessLauncher {
+public class HiddenProcessLauncher implements HiddenProcessStarter {
 
     static final String HIDDEN_DESKTOP_NAME = "WeiboPlusQaHidden";
     private static final boolean IS_WINDOWS =
@@ -32,6 +32,7 @@ public class HiddenProcessLauncher {
     private Pointer hiddenDesktopHandle;
     private boolean desktopAttempted;
 
+    @Override
     public HiddenProcess start(
             List<String> command, Path workingDirectory, Map<String, String> extraEnv)
             throws IOException {
