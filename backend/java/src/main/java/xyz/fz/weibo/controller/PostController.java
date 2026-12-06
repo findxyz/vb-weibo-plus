@@ -24,7 +24,7 @@ import xyz.fz.weibo.domain.PostLikeState;
 import xyz.fz.weibo.domain.PostQueryResult;
 import xyz.fz.weibo.domain.SaveResult;
 import xyz.fz.weibo.exception.InvalidRequestException;
-import xyz.fz.weibo.service.PostService;
+import xyz.fz.weibo.service.post.PostService;
 
 @RestController
 @RequestMapping("/post")

@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.chat;
 
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;

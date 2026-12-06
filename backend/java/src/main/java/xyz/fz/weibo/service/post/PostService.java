@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.post;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -53,7 +53,6 @@ import xyz.fz.weibo.repository.BloggerRepository;
 import xyz.fz.weibo.repository.DailyPostCount;
 import xyz.fz.weibo.repository.PostRepository;
 import xyz.fz.weibo.service.exception.ResourceNotFoundException;
-import xyz.fz.weibo.service.mapper.PostMapper;
 
 @Service
 public class PostService {

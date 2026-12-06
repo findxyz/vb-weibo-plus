@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.chat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

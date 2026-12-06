@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.analysis;
 
 import java.time.Instant;
 import java.time.LocalDate;

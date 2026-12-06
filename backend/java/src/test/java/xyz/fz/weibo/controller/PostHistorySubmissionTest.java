@@ -31,8 +31,8 @@ import xyz.fz.weibo.api.SearchProfileApi;
 import xyz.fz.weibo.model.response.SearchProfileResponse;
 import xyz.fz.weibo.repository.BloggerRepository;
 import xyz.fz.weibo.repository.PostRepository;
-import xyz.fz.weibo.service.PostService;
-import xyz.fz.weibo.service.mapper.PostMapper;
+import xyz.fz.weibo.service.post.PostMapper;
+import xyz.fz.weibo.service.post.PostService;
 
 @WebMvcTest(PostController.class)
 @Import(PostService.class)

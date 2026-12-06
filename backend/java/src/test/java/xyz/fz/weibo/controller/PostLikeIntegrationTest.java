@@ -35,8 +35,8 @@ import xyz.fz.weibo.client.WeiboHttpClient;
 import xyz.fz.weibo.config.NoOpResponseErrorHandler;
 import xyz.fz.weibo.entity.PostEntity;
 import xyz.fz.weibo.repository.PostRepository;
-import xyz.fz.weibo.service.PostService;
-import xyz.fz.weibo.service.mapper.PostMapper;
+import xyz.fz.weibo.service.post.PostMapper;
+import xyz.fz.weibo.service.post.PostService;
 
 class PostLikeIntegrationTest {
 

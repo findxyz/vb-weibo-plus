@@ -9,8 +9,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import xyz.fz.weibo.api.GroupPushEvent;
-import xyz.fz.weibo.service.ChatService;
-import xyz.fz.weibo.service.PostService;
+import xyz.fz.weibo.service.chat.ChatService;
+import xyz.fz.weibo.service.post.PostService;
 
 @Component
 public class SyncTask implements CommandLineRunner {

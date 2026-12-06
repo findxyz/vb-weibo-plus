@@ -27,7 +27,7 @@ import xyz.fz.weibo.domain.AnalysisPageResult;
 import xyz.fz.weibo.domain.AnalysisSummary;
 import xyz.fz.weibo.domain.AnalysisView;
 import xyz.fz.weibo.exception.InvalidRequestException;
-import xyz.fz.weibo.service.AnalysisService;
+import xyz.fz.weibo.service.analysis.AnalysisService;
 
 @WebMvcTest(AnalysisController.class)
 class AnalysisControllerTest {

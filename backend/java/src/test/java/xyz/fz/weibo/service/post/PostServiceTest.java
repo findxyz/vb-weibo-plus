@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.post;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,7 +61,6 @@ import xyz.fz.weibo.model.response.UserResponse;
 import xyz.fz.weibo.repository.BloggerRepository;
 import xyz.fz.weibo.repository.PostRepository;
 import xyz.fz.weibo.service.exception.ResourceNotFoundException;
-import xyz.fz.weibo.service.mapper.PostMapper;
 
 class PostServiceTest {
 

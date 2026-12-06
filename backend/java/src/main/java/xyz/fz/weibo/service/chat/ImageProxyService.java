@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.chat;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;

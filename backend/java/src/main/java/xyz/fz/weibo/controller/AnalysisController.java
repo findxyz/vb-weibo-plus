@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import xyz.fz.weibo.domain.AnalysisPageResult;
 import xyz.fz.weibo.domain.AnalysisView;
-import xyz.fz.weibo.service.AnalysisService;
+import xyz.fz.weibo.service.analysis.AnalysisService;
 
 @RestController
 @RequestMapping("/chat/analyses")

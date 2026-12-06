@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service.mapper;
+package xyz.fz.weibo.service.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

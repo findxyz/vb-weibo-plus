@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 import xyz.fz.weibo.api.GroupListApi;
 import xyz.fz.weibo.api.LoginApi;
 import xyz.fz.weibo.model.response.LoginResponse;
-import xyz.fz.weibo.service.ChatService;
+import xyz.fz.weibo.service.chat.ChatService;
 
 @RestController
 @RequestMapping("/weibo/login")

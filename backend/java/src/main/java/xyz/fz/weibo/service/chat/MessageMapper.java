@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service.mapper;
+package xyz.fz.weibo.service.chat;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;

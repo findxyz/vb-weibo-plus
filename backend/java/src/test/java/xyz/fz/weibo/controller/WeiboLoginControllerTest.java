@@ -18,7 +18,7 @@ import xyz.fz.weibo.api.GroupListApi;
 import xyz.fz.weibo.api.LoginApi;
 import xyz.fz.weibo.model.response.GroupListResponse;
 import xyz.fz.weibo.model.response.LoginResponse;
-import xyz.fz.weibo.service.ChatService;
+import xyz.fz.weibo.service.chat.ChatService;
 
 @WebMvcTest(WeiboLoginController.class)
 class WeiboLoginControllerTest {

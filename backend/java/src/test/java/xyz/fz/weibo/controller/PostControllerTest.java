@@ -25,8 +25,8 @@ import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.PostQueryResult;
 import xyz.fz.weibo.domain.SaveResult;
 import xyz.fz.weibo.exception.InvalidRequestException;
-import xyz.fz.weibo.service.PostService;
 import xyz.fz.weibo.service.exception.ResourceNotFoundException;
+import xyz.fz.weibo.service.post.PostService;
 
 @WebMvcTest(PostController.class)
 class PostControllerTest {

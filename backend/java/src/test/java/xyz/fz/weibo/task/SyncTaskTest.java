@@ -24,8 +24,8 @@ import xyz.fz.weibo.api.GroupPushEvent;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.domain.Blogger;
-import xyz.fz.weibo.service.ChatService;
-import xyz.fz.weibo.service.PostService;
+import xyz.fz.weibo.service.chat.ChatService;
+import xyz.fz.weibo.service.post.PostService;
 
 @ExtendWith(MockitoExtension.class)
 class SyncTaskTest {

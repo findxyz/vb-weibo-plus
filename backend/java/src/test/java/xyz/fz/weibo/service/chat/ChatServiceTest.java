@@ -1,4 +1,4 @@
-package xyz.fz.weibo.service;
+package xyz.fz.weibo.service.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,7 +86,6 @@ import xyz.fz.weibo.repository.MessageRepository;
 import xyz.fz.weibo.service.exception.MediaProcessingException;
 import xyz.fz.weibo.service.exception.MessageSentButSyncFailedException;
 import xyz.fz.weibo.service.exception.ResourceNotFoundException;
-import xyz.fz.weibo.service.mapper.MessageMapper;
 
 @ExtendWith(MockitoExtension.class)
 class ChatServiceTest {
