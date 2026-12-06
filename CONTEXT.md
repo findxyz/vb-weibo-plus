@@ -59,3 +59,19 @@ _Avoid_: media upload, file send, media post
 **Analysis**:
 An AI-generated analysis of locally captured Group Messages for one group on a specific date, driven by a user-supplied prompt. The prompt, result (Markdown), message count, and timestamp are persisted for later retrieval.
 _Avoid_: chat summary, AI report, message analysis
+
+**Group QA**:
+Multi-turn conversational AI Q&A over locally captured **Group Messages** of a single group, retrieving context on demand for a user's question rather than producing a single-date **Analysis**.
+_Avoid_: Phoenix QA, chat copilot, bot
+
+**QA Agent**:
+A local AI agent configuration that executes **Group QA**, specifying its provider, executable command, optional proxy, and default model or reasoning effort.
+_Avoid_: ACP client, runner, bot profile
+
+**QA Session**:
+A persisted **Group QA** history scoped to one group and one **QA Agent**, storing its external continuity identifier and its ordered **QA Turns**.
+_Avoid_: thread, conversation, chat room
+
+**QA Turn**:
+A single question and streamed answer within a **QA Session**, tracked as running, done, stopped, or failed.
+_Avoid_: message, round, prompt run
