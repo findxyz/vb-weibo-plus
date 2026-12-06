@@ -1599,10 +1599,10 @@ h1 {
 
 .phoenix-qa-dialog {
   position: fixed;
-  right: 6px;
+  right: 28px;
   bottom: 268px;
   z-index: 30;
-  width: min(540px, calc(100vw - 12px));
+  width: min(518px, calc(100vw - 36px));
   height: min(540px, calc(100vh - 284px));
   min-height: 340px;
   padding: 0;
