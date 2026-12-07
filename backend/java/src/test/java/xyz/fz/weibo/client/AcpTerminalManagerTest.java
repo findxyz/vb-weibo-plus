@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -108,6 +109,40 @@ class AcpTerminalManagerTest {
         assertThatThrownBy(() ->
                         manager.output(objectMapper.createObjectNode().put("terminalId", termB)))
                 .isInstanceOf(IOException.class);
+        manager.closeAll();
+    }
+
+    @Test
+    void create_uses_bound_session_cwd_by_default_and_honors_explicit_cwd(@TempDir Path tempDir)
+            throws Exception {
+        Path defaultDir = tempDir.resolve("default");
+        Path sessionDir = tempDir.resolve("sessions").resolve("s-1");
+        Path explicitDir = tempDir.resolve("explicit");
+        Files.createDirectories(explicitDir);
+
+        AtomicReference<Path> capturedCwd = new AtomicReference<>();
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    capturedCwd.set(cwd);
+                    return new StaticHiddenProcess(new byte[0], 0);
+                };
+
+        AcpTerminalManager manager =
+                new AcpTerminalManager(starter, objectMapper, defaultDir, "127.0.0.1,localhost");
+        manager.bindSessionWorkingDirectory("s-1", sessionDir);
+
+        manager.create(
+                objectMapper.createObjectNode().put("sessionId", "s-1").put("command", "cmd"));
+        assertThat(capturedCwd.get()).isEqualTo(sessionDir);
+
+        manager.create(
+                objectMapper
+                        .createObjectNode()
+                        .put("sessionId", "s-1")
+                        .put("command", "cmd")
+                        .put("cwd", explicitDir.toString()));
+        assertThat(capturedCwd.get()).isEqualTo(explicitDir);
+
         manager.closeAll();
     }
 

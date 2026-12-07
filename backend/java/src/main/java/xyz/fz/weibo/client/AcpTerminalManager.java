@@ -28,6 +28,7 @@ final class AcpTerminalManager {
     private final Path defaultWorkingDirectory;
     private final String loopbackNoProxy;
     private final ConcurrentMap<String, TerminalHandle> terminals = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Path> sessionWorkingDirectories = new ConcurrentHashMap<>();
 
     AcpTerminalManager(
             HiddenProcessStarter processStarter,
@@ -38,6 +39,13 @@ final class AcpTerminalManager {
         this.objectMapper = objectMapper;
         this.defaultWorkingDirectory = defaultWorkingDirectory;
         this.loopbackNoProxy = loopbackNoProxy;
+    }
+
+    void bindSessionWorkingDirectory(String sessionId, Path workingDirectory) {
+        if (sessionId == null || sessionId.isBlank() || workingDirectory == null) {
+            return;
+        }
+        sessionWorkingDirectories.put(sessionId, workingDirectory);
     }
 
     ObjectNode create(JsonNode params) throws IOException {
@@ -66,7 +74,8 @@ final class AcpTerminalManager {
         env.putIfAbsent("NO_PROXY", loopbackNoProxy);
         env.putIfAbsent("no_proxy", loopbackNoProxy);
 
-        Path cwd = resolveWorkingDirectory(params.path("cwd").asText(""));
+        String sessionId = params.path("sessionId").asText("");
+        Path cwd = resolveWorkingDirectory(sessionId, params.path("cwd").asText(""));
         int limit = params.path("outputByteLimit").asInt(DEFAULT_OUTPUT_LIMIT);
         int effectiveLimit = limit > 0 ? limit : DEFAULT_OUTPUT_LIMIT;
 
@@ -78,7 +87,6 @@ final class AcpTerminalManager {
             throw ignored;
         }
 
-        String sessionId = params.path("sessionId").asText("");
         String terminalId = "term-" + UUID.randomUUID();
         TerminalHandle handle = new TerminalHandle(sessionId, process, effectiveLimit);
         terminals.put(terminalId, handle);
@@ -138,6 +146,7 @@ final class AcpTerminalManager {
     }
 
     void closeAll() {
+        sessionWorkingDirectories.clear();
         List<TerminalHandle> remaining = new ArrayList<>(terminals.values());
         terminals.clear();
         for (TerminalHandle handle : remaining) {
@@ -154,15 +163,19 @@ final class AcpTerminalManager {
         return handle;
     }
 
-    private Path resolveWorkingDirectory(String rawCwd) throws IOException {
+    private Path resolveWorkingDirectory(String sessionId, String rawCwd) throws IOException {
         if (rawCwd != null && !rawCwd.isBlank()) {
             Path candidate = Path.of(rawCwd.trim());
             if (Files.isDirectory(candidate)) {
                 return candidate;
             }
         }
-        Files.createDirectories(defaultWorkingDirectory);
-        return defaultWorkingDirectory;
+        Path fallback =
+                sessionId != null && !sessionId.isBlank()
+                        ? sessionWorkingDirectories.getOrDefault(sessionId, defaultWorkingDirectory)
+                        : defaultWorkingDirectory;
+        Files.createDirectories(fallback);
+        return fallback;
     }
 
     private static final class TerminalHandle {

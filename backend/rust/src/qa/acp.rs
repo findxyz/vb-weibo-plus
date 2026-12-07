@@ -60,9 +60,11 @@ pub type CancelRegistrar = Box<dyn FnOnce(CancelAction) + Send>;
 pub trait QaAgentBackend: Send + Sync {
     fn discover_options(&self, config: &QaAgentRunConfig) -> Result<QaAgentOptions, String>;
 
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         config: &QaAgentRunConfig,
+        session_id: &str,
         external_session_id: &str,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
@@ -181,9 +183,11 @@ impl QaAgentBackend for AcpAgentClient {
         connection.discover_options()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         config: &QaAgentRunConfig,
+        session_id: &str,
         external_session_id: &str,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
@@ -192,6 +196,7 @@ impl QaAgentBackend for AcpAgentClient {
     ) -> Result<QaAgentResult, String> {
         let connection = self.acquire_connection(config)?;
         let result = connection.run_turn(
+            session_id,
             external_session_id,
             &config.model,
             &config.effort,
@@ -437,7 +442,7 @@ impl AcpConnection {
 
     fn discover_options(&self) -> Result<QaAgentOptions, String> {
         self.touch();
-        let init = self.create_session()?;
+        let init = self.create_session(&self.working_directory)?;
         Ok(extract_options(
             init.config_options.as_ref(),
             init.legacy_models.as_ref(),
@@ -447,6 +452,7 @@ impl AcpConnection {
     #[allow(clippy::too_many_arguments)]
     fn run_turn(
         self: &Arc<Self>,
+        local_session_id: &str,
         external_session_id: &str,
         model: &str,
         effort: &str,
@@ -457,7 +463,9 @@ impl AcpConnection {
         cancelled: Arc<AtomicBool>,
     ) -> Result<QaAgentResult, String> {
         self.touch();
-        let session_init = self.open_or_resume_session(external_session_id)?;
+        let session_working_directory = self.prepare_session_directory(local_session_id)?;
+        let session_init =
+            self.open_or_resume_session(external_session_id, &session_working_directory)?;
         let session_id = session_init.session_id.clone();
         listener.on_session(&session_id);
 
@@ -566,9 +574,17 @@ impl AcpConnection {
         Ok(())
     }
 
+    fn prepare_session_directory(&self, local_session_id: &str) -> Result<PathBuf, String> {
+        let target = resolve_session_directory(&self.working_directory, local_session_id);
+        std::fs::create_dir_all(&target)
+            .map_err(|error| format!("创建 ACP 会话工作目录失败：{error}"))?;
+        Ok(target)
+    }
+
     fn open_or_resume_session(
         &self,
         external_session_id: &str,
+        session_working_directory: &Path,
     ) -> Result<SessionInitResult, String> {
         let candidate = external_session_id.trim();
         if !candidate.is_empty() {
@@ -578,6 +594,8 @@ impl AcpConnection {
                 .map(|sessions| sessions.contains(candidate))
                 .unwrap_or(false);
             if is_live {
+                self.terminal_manager
+                    .bind_session_working_directory(candidate, session_working_directory);
                 let cached = self
                     .session_config_cache
                     .lock()
@@ -593,7 +611,7 @@ impl AcpConnection {
                 if let Ok(mut loading) = self.loading_sessions.lock() {
                     loading.insert(candidate.to_owned());
                 }
-                let cwd = self.working_directory.to_string_lossy().to_string();
+                let cwd = session_working_directory.to_string_lossy().to_string();
                 let params = json!({
                     "sessionId": candidate,
                     "cwd": cwd,
@@ -617,6 +635,8 @@ impl AcpConnection {
                         if let Ok(mut live) = self.live_sessions.lock() {
                             live.insert(candidate.to_owned());
                         }
+                        self.terminal_manager
+                            .bind_session_working_directory(candidate, session_working_directory);
                         return Ok(SessionInitResult {
                             session_id: candidate.to_owned(),
                             config_options,
@@ -631,11 +651,14 @@ impl AcpConnection {
                 }
             }
         }
-        self.create_session()
+        self.create_session(session_working_directory)
     }
 
-    fn create_session(&self) -> Result<SessionInitResult, String> {
-        let cwd = self.working_directory.to_string_lossy().to_string();
+    fn create_session(
+        &self,
+        session_working_directory: &Path,
+    ) -> Result<SessionInitResult, String> {
+        let cwd = session_working_directory.to_string_lossy().to_string();
         let params = json!({
             "cwd": cwd,
             "mcpServers": [],
@@ -657,6 +680,8 @@ impl AcpConnection {
         if let Ok(mut live) = self.live_sessions.lock() {
             live.insert(session_id.clone());
         }
+        self.terminal_manager
+            .bind_session_working_directory(&session_id, session_working_directory);
         Ok(SessionInitResult {
             session_id,
             config_options,
@@ -1116,10 +1141,29 @@ impl TurnContext {
     }
 }
 
+fn resolve_session_directory(base_working_directory: &Path, local_session_id: &str) -> PathBuf {
+    let trimmed = local_session_id.trim();
+    if trimmed.is_empty() {
+        return base_working_directory.to_path_buf();
+    }
+    let sanitized: String = trimmed
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    base_working_directory.join("sessions").join(sanitized)
+}
+
 struct AcpTerminalManager {
     launcher: Arc<HiddenProcessLauncher>,
     default_working_directory: PathBuf,
     terminals: Mutex<HashMap<String, Arc<TerminalHandle>>>,
+    session_working_directories: Mutex<HashMap<String, PathBuf>>,
     next_id: AtomicU64,
 }
 
@@ -1129,7 +1173,18 @@ impl AcpTerminalManager {
             launcher,
             default_working_directory,
             terminals: Mutex::new(HashMap::new()),
+            session_working_directories: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn bind_session_working_directory(&self, session_id: &str, working_directory: &Path) {
+        let trimmed = session_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut map) = self.session_working_directories.lock() {
+            map.insert(trimmed.to_owned(), working_directory.to_path_buf());
         }
     }
 
@@ -1161,7 +1216,9 @@ impl AcpTerminalManager {
         env.entry("no_proxy".to_owned())
             .or_insert_with(|| LOOPBACK_NO_PROXY.to_owned());
 
-        let cwd = self.resolve_working_directory(params["cwd"].as_str().unwrap_or_default())?;
+        let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
+        let cwd = self
+            .resolve_working_directory(&session_id, params["cwd"].as_str().unwrap_or_default())?;
         let limit = params["outputByteLimit"]
             .as_u64()
             .filter(|value| *value > 0)
@@ -1174,7 +1231,6 @@ impl AcpTerminalManager {
             .map_err(|error| error.to_string())?;
         let _ = process.take_stdin();
 
-        let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
         let terminal_id = format!("term-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let handle = Arc::new(TerminalHandle::new(session_id, process, limit));
         handle.start_readers();
@@ -1240,6 +1296,9 @@ impl AcpTerminalManager {
     }
 
     fn close_all(&self) {
+        if let Ok(mut map) = self.session_working_directories.lock() {
+            map.clear();
+        }
         let handles: Vec<Arc<TerminalHandle>> = {
             let Ok(mut map) = self.terminals.lock() else {
                 return;
@@ -1260,7 +1319,11 @@ impl AcpTerminalManager {
             .ok_or_else(|| format!("终端不存在或已释放：{terminal_id}"))
     }
 
-    fn resolve_working_directory(&self, raw_cwd: &str) -> Result<PathBuf, String> {
+    fn resolve_working_directory(
+        &self,
+        session_id: &str,
+        raw_cwd: &str,
+    ) -> Result<PathBuf, String> {
         let trimmed = raw_cwd.trim();
         if !trimmed.is_empty() {
             let candidate = PathBuf::from(trimmed);
@@ -1268,9 +1331,17 @@ impl AcpTerminalManager {
                 return Ok(candidate);
             }
         }
-        std::fs::create_dir_all(&self.default_working_directory)
-            .map_err(|error| error.to_string())?;
-        Ok(self.default_working_directory.clone())
+        let fallback = if !session_id.trim().is_empty() {
+            self.session_working_directories
+                .lock()
+                .ok()
+                .and_then(|map| map.get(session_id.trim()).cloned())
+                .unwrap_or_else(|| self.default_working_directory.clone())
+        } else {
+            self.default_working_directory.clone()
+        };
+        std::fs::create_dir_all(&fallback).map_err(|error| error.to_string())?;
+        Ok(fallback)
     }
 }
 
@@ -1708,6 +1779,7 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let nextReqId = 100;
 const pending = new Map();
 let sessionSeq = 0;
+const sessionCwds = new Map();
 let currentModel = 'gemini-4-neon';
 let currentEffort = 'low';
 let cancelledSessions = new Set();
@@ -1748,11 +1820,13 @@ rl.on('line', async (line) => {
     });
   } else if (msg.method === 'session/new') {
     sessionSeq += 1;
+    const newSid = 'acp-sess-' + sessionSeq;
+    sessionCwds.set(newSid, msg.params && msg.params.cwd ? msg.params.cwd : '');
     send({
       jsonrpc: '2.0',
       id: msg.id,
       result: {
-        sessionId: 'acp-sess-' + sessionSeq,
+        sessionId: newSid,
         configOptions: [
           {
             id: 'model',
@@ -1842,12 +1916,12 @@ rl.on('line', async (line) => {
       options: [{ optionId: 'allow-1', kind: 'allow_once' }]
     });
     const cmd = process.platform === 'win32' ? 'cmd.exe' : 'sh';
-    const args = process.platform === 'win32' ? ['/c', 'echo terminal-ok'] : ['-c', 'echo terminal-ok'];
+    const args = process.platform === 'win32' ? ['/c', 'cd'] : ['-c', 'pwd'];
     const created = await callHost('terminal/create', { sessionId: sid, command: cmd, args });
     await callHost('terminal/wait_for_exit', { terminalId: created.terminalId });
     const out = await callHost('terminal/output', { terminalId: created.terminalId });
     await callHost('terminal/release', { terminalId: created.terminalId });
-    const text = `model=${currentModel},effort=${currentEffort},perm=${perm.outcome.optionId},term=${out.output.trim()}`;
+    const text = `model=${currentModel},effort=${currentEffort},perm=${perm.outcome.optionId},cwd=${sessionCwds.get(sid) || ''},term=${out.output.trim()}`;
     send({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -1865,8 +1939,9 @@ rl.on('line', async (line) => {
 "#;
         std::fs::write(&script_path, fake_acp_script).unwrap();
 
+        let base_workspace = temp.path().join("workspace");
         let client =
-            AcpAgentClient::with_workspace(temp.path().join("workspace"), Duration::from_secs(60));
+            AcpAgentClient::with_workspace(base_workspace.clone(), Duration::from_secs(60));
         let config = QaAgentRunConfig {
             agent_id: "a-1".to_owned(),
             provider: "acp".to_owned(),
@@ -1887,6 +1962,7 @@ rl.on('line', async (line) => {
         let result = client
             .run(
                 &config,
+                "sess-alpha",
                 "",
                 "first question",
                 Arc::clone(&listener) as Arc<dyn QaAgentListener>,
@@ -1894,14 +1970,49 @@ rl.on('line', async (line) => {
                 cancelled,
             )
             .unwrap();
+        let alpha_dir = base_workspace.join("sessions").join("sess-alpha");
+        let alpha_dir_str = alpha_dir.to_string_lossy();
         assert_eq!(client.active_connection_count(), 1);
+        assert!(alpha_dir.is_dir());
         assert!(result.answer.contains("model=gemini-pro"));
         assert!(result.answer.contains("effort=high"));
         assert!(result.answer.contains("perm=allow-1"));
-        assert!(result.answer.contains("term=terminal-ok"));
+        assert!(result.answer.contains(&format!("cwd={alpha_dir_str}")));
+        assert!(result.answer.contains(&format!("term={alpha_dir_str}")));
         assert_eq!(
             listener.tools.lock().unwrap().as_slice(),
             ["run_brief_lookup"]
+        );
+
+        let second_result = client
+            .run(
+                &config,
+                "sess-beta",
+                "",
+                "second session question",
+                Arc::new(RecordingListener::new()),
+                Box::new(|_| {}),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+        let beta_dir = base_workspace.join("sessions").join("sess-beta");
+        let beta_dir_str = beta_dir.to_string_lossy();
+        assert!(beta_dir.is_dir());
+        assert!(
+            second_result
+                .answer
+                .contains(&format!("cwd={beta_dir_str}"))
+        );
+        assert!(
+            second_result
+                .answer
+                .contains(&format!("term={beta_dir_str}"))
+        );
+
+        let sanitized = resolve_session_directory(&base_workspace, "../escape/dir");
+        assert_eq!(
+            sanitized,
+            base_workspace.join("sessions").join("___escape_dir")
         );
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -1931,6 +2042,7 @@ rl.on('line', async (line) => {
         let cancel_result = client
             .run(
                 &config,
+                "sess-alpha",
                 &result.external_session_id,
                 "SLOW_CANCEL",
                 Arc::new(CancelTriggerListener {

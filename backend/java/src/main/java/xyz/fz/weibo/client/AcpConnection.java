@@ -94,12 +94,13 @@ final class AcpConnection {
 
     QaAgentOptions discoverOptions() {
         touch();
-        SessionInitResult init = createSession();
+        SessionInitResult init = createSession(workingDirectory);
         return AcpProtocol.extractOptions(init.configOptions(), init.legacyModels());
     }
 
     QaAgentResult runTurn(
             QaAgentRunConfig config,
+            String localSessionId,
             String externalSessionId,
             String prompt,
             QaAgentListener listener,
@@ -109,7 +110,9 @@ final class AcpConnection {
             return new QaAgentResult(externalSessionId == null ? "" : externalSessionId, "");
         }
 
-        SessionInitResult sessionInit = openOrResumeSession(externalSessionId, cancelToken);
+        Path sessionWorkingDirectory = prepareSessionDirectory(localSessionId);
+        SessionInitResult sessionInit =
+                openOrResumeSession(externalSessionId, sessionWorkingDirectory, cancelToken);
         if (sessionInit == null) {
             return new QaAgentResult(externalSessionId == null ? "" : externalSessionId, "");
         }
@@ -193,11 +196,41 @@ final class AcpConnection {
         this.loadSessionSupported = AcpProtocol.isLoadSessionSupported(result);
     }
 
+    private Path prepareSessionDirectory(String localSessionId) {
+        Path target = resolveSessionDirectory(workingDirectory, localSessionId);
+        try {
+            Files.createDirectories(target);
+            return target;
+        } catch (IOException e) {
+            throw new WeiboException("创建 ACP 会话工作目录失败：" + e.getMessage(), e);
+        }
+    }
+
+    static Path resolveSessionDirectory(Path baseWorkingDirectory, String localSessionId) {
+        if (localSessionId == null || localSessionId.isBlank()) {
+            return baseWorkingDirectory;
+        }
+        String trimmed = localSessionId.trim();
+        StringBuilder sanitized = new StringBuilder(trimmed.length());
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            boolean safe =
+                    (c >= 'a' && c <= 'z')
+                            || (c >= 'A' && c <= 'Z')
+                            || (c >= '0' && c <= '9')
+                            || c == '-'
+                            || c == '_';
+            sanitized.append(safe ? c : '_');
+        }
+        return baseWorkingDirectory.resolve("sessions").resolve(sanitized.toString());
+    }
+
     private SessionInitResult openOrResumeSession(
-            String externalSessionId, QaCancelToken cancelToken) {
+            String externalSessionId, Path sessionWorkingDirectory, QaCancelToken cancelToken) {
         if (externalSessionId != null && !externalSessionId.isBlank()) {
             String candidateId = externalSessionId.trim();
             if (liveSessions.contains(candidateId)) {
+                terminalManager.bindSessionWorkingDirectory(candidateId, sessionWorkingDirectory);
                 return new SessionInitResult(
                         candidateId, sessionConfigCache.get(candidateId), null);
             }
@@ -206,7 +239,7 @@ final class AcpConnection {
                 try {
                     ObjectNode params = objectMapper.createObjectNode();
                     params.put("sessionId", candidateId);
-                    params.put("cwd", workingDirectory.toAbsolutePath().toString());
+                    params.put("cwd", sessionWorkingDirectory.toAbsolutePath().toString());
                     params.putArray("mcpServers");
                     JsonNode result =
                             transport.sendRequest("session/load", params, SESSION_TIMEOUT_SECONDS);
@@ -215,6 +248,8 @@ final class AcpConnection {
                         sessionConfigCache.put(candidateId, configOptions);
                     }
                     liveSessions.add(candidateId);
+                    terminalManager.bindSessionWorkingDirectory(
+                            candidateId, sessionWorkingDirectory);
                     return new SessionInitResult(candidateId, configOptions, result.path("models"));
                 } catch (WeiboException e) {
                     if (AcpProtocol.isAuthErrorMessage(e.getMessage())) {
@@ -228,12 +263,12 @@ final class AcpConnection {
         if (cancelToken.isCancelled()) {
             return null;
         }
-        return createSession();
+        return createSession(sessionWorkingDirectory);
     }
 
-    private SessionInitResult createSession() {
+    private SessionInitResult createSession(Path sessionWorkingDirectory) {
         ObjectNode params = objectMapper.createObjectNode();
-        params.put("cwd", workingDirectory.toAbsolutePath().toString());
+        params.put("cwd", sessionWorkingDirectory.toAbsolutePath().toString());
         params.putArray("mcpServers");
         JsonNode result = transport.sendRequest("session/new", params, SESSION_TIMEOUT_SECONDS);
         String sessionId = result.path("sessionId").asText("");
@@ -245,6 +280,7 @@ final class AcpConnection {
             sessionConfigCache.put(sessionId, configOptions);
         }
         liveSessions.add(sessionId);
+        terminalManager.bindSessionWorkingDirectory(sessionId, sessionWorkingDirectory);
         return new SessionInitResult(sessionId, configOptions, result.path("models"));
     }
 

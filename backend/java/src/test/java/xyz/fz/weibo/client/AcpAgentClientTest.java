@@ -124,7 +124,7 @@ class AcpAgentClientTest {
 
             RecordingListener listener = new RecordingListener();
             QaCancelToken firstToken = new QaCancelToken();
-            QaAgentResult first = client.run(config, "", "第一轮测试", listener, firstToken);
+            QaAgentResult first = client.run(config, "local-1", "", "第一轮测试", listener, firstToken);
             assertThat(first.externalSessionId()).isEqualTo("acp-sess-2");
             assertThat(first.answer()).contains("模型=neon-medium").contains("终端=TERM_OK");
             assertThat(listener.sessions).containsExactly("acp-sess-2");
@@ -135,6 +135,7 @@ class AcpAgentClientTest {
             QaAgentResult second =
                     client.run(
                             config,
+                            "local-1",
                             first.externalSessionId(),
                             "第二轮续聊",
                             listener,
@@ -146,7 +147,13 @@ class AcpAgentClientTest {
             QaAgentRunConfig unknownModel =
                     new QaAgentRunConfig("agent-1", "acp", "fake-acp", "", "bad-model", "", 30);
             assertThatThrownBy(() ->
-                            client.run(unknownModel, "", "测试未知模型", listener, new QaCancelToken()))
+                            client.run(
+                                    unknownModel,
+                                    "local-unknown",
+                                    "",
+                                    "测试未知模型",
+                                    listener,
+                                    new QaCancelToken()))
                     .isInstanceOf(WeiboException.class)
                     .hasMessageContaining("Gemini 4 Neon (Medium)");
 
@@ -184,10 +191,12 @@ class AcpAgentClientTest {
                     new QaAgentRunConfig("agent-no-load", "acp", "fake-acp", "", "", "", 30);
             RecordingListener listener = new RecordingListener();
 
-            QaAgentResult first = client.run(config, "", "第一轮", listener, new QaCancelToken());
+            QaAgentResult first =
+                    client.run(config, "local-no-load", "", "第一轮", listener, new QaCancelToken());
             QaAgentResult second =
                     client.run(
                             config,
+                            "local-no-load",
                             first.externalSessionId(),
                             "第二轮",
                             listener,
@@ -221,7 +230,13 @@ class AcpAgentClientTest {
             RecordingListener loadedListener = new RecordingListener();
 
             QaAgentResult resumed =
-                    client.run(config, "persisted-ok", "追问", loadedListener, new QaCancelToken());
+                    client.run(
+                            config,
+                            "local-load-1",
+                            "persisted-ok",
+                            "追问",
+                            loadedListener,
+                            new QaCancelToken());
             assertThat(resumed.externalSessionId()).isEqualTo("persisted-ok");
             assertThat(loadedListener.deltas).noneMatch(delta -> delta.contains("HISTORY_REPLAY"));
             assertThat(resumed.answer()).contains("续聊=追问");
@@ -229,7 +244,12 @@ class AcpAgentClientTest {
             RecordingListener fallbackListener = new RecordingListener();
             QaAgentResult fellBack =
                     client.run(
-                            config, "missing-session", "新问", fallbackListener, new QaCancelToken());
+                            config,
+                            "local-load-2",
+                            "missing-session",
+                            "新问",
+                            fallbackListener,
+                            new QaCancelToken());
             assertThat(fellBack.externalSessionId()).isEqualTo("acp-sess-1");
             assertThat(fellBack.answer()).contains("模型=neon-high").contains("终端=TERM_OK");
         } finally {
@@ -254,13 +274,20 @@ class AcpAgentClientTest {
             RecordingListener listener = new RecordingListener();
 
             QaAgentResult result =
-                    client.run(config, "", "FALLBACK_ONLY", listener, new QaCancelToken());
+                    client.run(
+                            config,
+                            "local-legacy",
+                            "",
+                            "FALLBACK_ONLY",
+                            listener,
+                            new QaCancelToken());
             assertThat(result.answer()).isEqualTo("兜底回答:legacy-2");
             assertThat(listener.deltas).containsExactly("兜底回答:legacy-2");
 
             assertThatThrownBy(() ->
                             client.run(
                                     config,
+                                    "local-auth-fail",
                                     "auth-fail-session",
                                     "问",
                                     listener,
@@ -292,7 +319,13 @@ class AcpAgentClientTest {
             QaCancelToken preCancelled = new QaCancelToken();
             preCancelled.cancel();
             QaAgentResult skipped =
-                    client.run(config, "ext-pre", "跳过", new RecordingListener(), preCancelled);
+                    client.run(
+                            config,
+                            "local-pre",
+                            "ext-pre",
+                            "跳过",
+                            new RecordingListener(),
+                            preCancelled);
             assertThat(skipped.externalSessionId()).isEqualTo("ext-pre");
             assertThat(skipped.answer()).isEmpty();
             assertThat(boots.get()).isZero();
@@ -312,7 +345,8 @@ class AcpAgentClientTest {
                         }
                     };
 
-            QaAgentResult cancelled = client.run(config, "", "CANCEL_ME", listener, liveToken);
+            QaAgentResult cancelled =
+                    client.run(config, "local-cancel", "", "CANCEL_ME", listener, liveToken);
             assertThat(liveToken.isCancelled()).isTrue();
             assertThat(cancelled.answer()).contains("正在思考");
             assertThat(client.activeConnectionCount()).isEqualTo(1);
@@ -340,6 +374,7 @@ class AcpAgentClientTest {
             assertThatThrownBy(() ->
                             client.run(
                                     config,
+                                    "local-crash",
                                     "",
                                     "CRASH_NOW",
                                     new RecordingListener(),
@@ -355,6 +390,62 @@ class AcpAgentClientTest {
 
             client.evictIdleConnectionsAt(System.currentTimeMillis() + 60_000L);
             assertThat(client.activeConnectionCount()).isZero();
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    void run_isolates_working_directory_per_session_for_new_load_and_terminal(
+            @TempDir Path tempDir) {
+        Path baseWs = tempDir.resolve("ws");
+        ScriptedAcpBehavior behavior = new ScriptedAcpBehavior(true, false, false);
+        List<Path> terminalCwds = new ArrayList<>();
+        HiddenProcessStarter starter =
+                (command, cwd, env) -> {
+                    if ("fake-acp".equals(command.get(0))) {
+                        return InMemoryAcpProcess.start(objectMapper, behavior);
+                    }
+                    terminalCwds.add(cwd);
+                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                };
+
+        AcpAgentClient client = new AcpAgentClient(starter, objectMapper, baseWs, 900);
+        try {
+            QaAgentRunConfig config =
+                    new QaAgentRunConfig("agent-iso", "acp", "fake-acp", "", "", "", 30);
+
+            client.discoverOptions(config);
+            client.run(
+                    config, "sess-alpha", "", "第一会话", new RecordingListener(), new QaCancelToken());
+            client.run(
+                    config, "sess-beta", "", "第二会话", new RecordingListener(), new QaCancelToken());
+            client.run(
+                    config,
+                    "sess-gamma",
+                    "persisted-ok",
+                    "恢复第三会话",
+                    new RecordingListener(),
+                    new QaCancelToken());
+
+            Path alphaDir = baseWs.resolve("sessions").resolve("sess-alpha").toAbsolutePath();
+            Path betaDir = baseWs.resolve("sessions").resolve("sess-beta").toAbsolutePath();
+            Path gammaDir = baseWs.resolve("sessions").resolve("sess-gamma").toAbsolutePath();
+
+            assertThat(behavior.newSessionCwds)
+                    .containsExactly(
+                            baseWs.toAbsolutePath().toString(),
+                            alphaDir.toString(),
+                            betaDir.toString());
+            assertThat(behavior.loadSessionCwds).containsExactly(gammaDir.toString());
+            assertThat(terminalCwds).containsExactly(alphaDir, betaDir);
+            assertThat(alphaDir).isDirectory();
+            assertThat(betaDir).isDirectory();
+            assertThat(gammaDir).isDirectory();
+
+            Path sanitized = AcpConnection.resolveSessionDirectory(baseWs, "../escape/dir");
+            assertThat(sanitized.getParent()).isEqualTo(baseWs.resolve("sessions"));
+            assertThat(sanitized.getFileName().toString()).isEqualTo("___escape_dir");
         } finally {
             client.shutdown();
         }
@@ -665,6 +756,8 @@ class AcpAgentClientTest {
         private final AtomicInteger serverReqId = new AtomicInteger(100);
         private final Map<String, String> sessionModels = new HashMap<>();
         private final Map<String, Integer> sessionTurns = new HashMap<>();
+        private final List<String> newSessionCwds = new ArrayList<>();
+        private final List<String> loadSessionCwds = new ArrayList<>();
 
         private ScriptedAcpBehavior(
                 boolean loadSessionSupported, boolean legacyModelsMode, boolean crashOnPrompt) {
@@ -686,7 +779,7 @@ class AcpAgentClientTest {
             try {
                 switch (method) {
                     case "initialize" -> handleInitialize(mapper, proc, id);
-                    case "session/new" -> handleSessionNew(mapper, proc, id);
+                    case "session/new" -> handleSessionNew(mapper, proc, id, params);
                     case "session/load" -> handleSessionLoad(mapper, proc, id, params);
                     case "session/set_config_option" -> handleSetConfig(mapper, proc, id, params);
                     case "session/set_model" -> handleSetLegacyModel(mapper, proc, id, params);
@@ -708,8 +801,10 @@ class AcpAgentClientTest {
             sendResult(mapper, proc, id, result);
         }
 
-        private void handleSessionNew(ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id)
+        private void handleSessionNew(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
                 throws IOException {
+            newSessionCwds.add(params.path("cwd").asText(""));
             String sessionId = "acp-sess-" + sessionSeq.incrementAndGet();
             sessionModels.put(sessionId, legacyModelsMode ? "legacy-1" : "neon-high");
             sessionTurns.put(sessionId, 0);
@@ -730,6 +825,7 @@ class AcpAgentClientTest {
         private void handleSessionLoad(
                 ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
                 throws IOException {
+            loadSessionCwds.add(params.path("cwd").asText(""));
             String sessionId = params.path("sessionId").asText("");
             if ("auth-fail-session".equals(sessionId)) {
                 sendError(mapper, proc, id, -32001, "Authentication required");

@@ -303,6 +303,7 @@ public class GroupQaService {
             QaAgentResult result =
                     agentClient.run(
                             runConfig,
+                            session.getId(),
                             session.getExternalSessionId(),
                             prompt,
                             listener,

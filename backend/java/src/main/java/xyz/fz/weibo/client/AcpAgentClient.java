@@ -69,6 +69,7 @@ public class AcpAgentClient implements QaAgentClient {
     @Override
     public QaAgentResult run(
             QaAgentRunConfig config,
+            String sessionId,
             String externalSessionId,
             String prompt,
             QaAgentListener listener,
@@ -80,7 +81,8 @@ public class AcpAgentClient implements QaAgentClient {
         }
         AcpConnection connection = acquireConnection(config);
         try {
-            return connection.runTurn(config, externalSessionId, prompt, listener, effectiveToken);
+            return connection.runTurn(
+                    config, sessionId, externalSessionId, prompt, listener, effectiveToken);
         } catch (WeiboException e) {
             if (!connection.isAlive()) {
                 connections.remove(connectionKey(config), connection);

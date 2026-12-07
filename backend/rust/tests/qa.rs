@@ -20,6 +20,7 @@ use weibo_plus::{AppState, Config, app};
 struct MockQaBackend {
     options: Mutex<QaAgentOptions>,
     captured_configs: Mutex<Vec<QaAgentRunConfig>>,
+    captured_session_ids: Mutex<Vec<String>>,
     captured_prompts: Mutex<Vec<String>>,
     evicted_keys: Mutex<Vec<String>>,
     delay_ms: Mutex<u64>,
@@ -53,6 +54,7 @@ impl MockQaBackend {
                 ],
             }),
             captured_configs: Mutex::new(Vec::new()),
+            captured_session_ids: Mutex::new(Vec::new()),
             captured_prompts: Mutex::new(Vec::new()),
             evicted_keys: Mutex::new(Vec::new()),
             delay_ms: Mutex::new(0),
@@ -70,6 +72,7 @@ impl QaAgentBackend for MockQaBackend {
     fn run(
         &self,
         config: &QaAgentRunConfig,
+        session_id: &str,
         external_session_id: &str,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
@@ -77,6 +80,10 @@ impl QaAgentBackend for MockQaBackend {
         cancelled: Arc<AtomicBool>,
     ) -> Result<QaAgentResult, String> {
         self.captured_configs.lock().unwrap().push(config.clone());
+        self.captured_session_ids
+            .lock()
+            .unwrap()
+            .push(session_id.to_owned());
         self.captured_prompts
             .lock()
             .unwrap()
@@ -447,6 +454,7 @@ async fn qa_stream_persists_session_turns_locks_model_and_rejects_agent_switch()
     );
 
     let first_prompt = backend.captured_prompts.lock().unwrap()[0].clone();
+    assert_eq!(backend.captured_session_ids.lock().unwrap()[0], session_id);
     assert!(first_prompt.contains("http://localhost:18080/chat/messages/brief"));
     let expected_curl = if cfg!(windows) {
         "curl.exe --noproxy localhost"

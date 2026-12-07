@@ -4,6 +4,7 @@ public interface QaAgentClient {
 
     QaAgentResult run(
             QaAgentRunConfig config,
+            String sessionId,
             String externalSessionId,
             String prompt,
             QaAgentListener listener,

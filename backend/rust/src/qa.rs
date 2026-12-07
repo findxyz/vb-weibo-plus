@@ -750,12 +750,14 @@ async fn execute_turn(
     });
 
     let backend = Arc::clone(&state.qa.backend);
+    let local_session_id = session.id.clone();
     let external_session_id = session.external_session_id.clone();
     let run_for_cancel = Arc::clone(&active_run);
     let cancelled = Arc::clone(&active_run.cancelled);
     let outcome = tokio::task::spawn_blocking(move || {
         backend.run(
             &run_config,
+            &local_session_id,
             &external_session_id,
             &prompt,
             listener,
