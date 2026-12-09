@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { STORAGE_KEYS } from '../shared/storage-keys';
 import {
   fetchQaAgents,
   fetchQaSession,
@@ -96,6 +97,24 @@ function clearTimerList(timers: number[]) {
   timers.length = 0;
 }
 
+function readLastQaAgentId(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.CHAT_QA_LAST_AGENT) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeLastQaAgentId(id: string) {
+  try {
+    if (id) {
+      localStorage.setItem(STORAGE_KEYS.CHAT_QA_LAST_AGENT, id);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.CHAT_QA_LAST_AGENT);
+    }
+  } catch {}
+}
+
 type Props = {
   gid: number;
   groupTitle: string;
@@ -113,7 +132,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
 
   const [agents, setAgents] = useState<GroupQaAgent[]>([]);
   const [agentsLoaded, setAgentsLoaded] = useState(false);
-  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [selectedAgentId, setSelectedAgentId] = useState(readLastQaAgentId);
 
   const [recentSessions, setRecentSessions] = useState<GroupQaSessionSummary[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
@@ -266,9 +285,13 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
         if (!active) return;
         setAgents(list);
         setAgentsLoaded(true);
-        setSelectedAgentId((current) =>
-          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ''),
-        );
+        setSelectedAgentId((current) => {
+          const preferred = current || readLastQaAgentId();
+          if (list.some((item) => item.id === preferred)) return preferred;
+          const fallback = list[0]?.id ?? '';
+          writeLastQaAgentId(fallback);
+          return fallback;
+        });
       })
       .catch(() => {
         if (active) setAgentsLoaded(true);
@@ -415,6 +438,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
 
   function handleAgentChange(nextId: string) {
     setSelectedAgentId(nextId);
+    writeLastQaAgentId(nextId);
     setAgentMenuOpen(false);
     if (nextId && sessionAgentId && nextId !== sessionAgentId) {
       setSessionId(null);
@@ -432,6 +456,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     });
     if (!sessionId) {
       setSelectedAgentId(saved.id);
+      writeLastQaAgentId(saved.id);
     }
   }
 
@@ -441,6 +466,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
       if (selectedAgentId === id) {
         const fallbackId = remaining[0]?.id ?? '';
         setSelectedAgentId(fallbackId);
+        writeLastQaAgentId(fallbackId);
         if (sessionAgentId === id) {
           setSessionId(null);
           setSessionAgentId('');

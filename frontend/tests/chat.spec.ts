@@ -4625,6 +4625,61 @@ test('chat_phoenix_selecting_session_scrolls_to_latest_bottom', async ({ page })
   await expectAtBottom();
 });
 
+test('chat_phoenix_remembers_last_selected_agent_across_reloads', async ({ page }) => {
+  groups = [makeGroup(1, '第一群')];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  const now = Date.now();
+  qaAgents = [
+    {
+      id: 'agent-1',
+      name: 'AGY',
+      provider: 'acp',
+      commandPath: 'C:/tools/agy.exe acp',
+      proxy: '',
+      model: 'gemini-4-hydrogen',
+      effort: 'low',
+      createdAt: now - 10_000,
+      updatedAt: now - 1_000,
+    },
+    {
+      id: 'agent-2',
+      name: 'WorkBuddy',
+      provider: 'acp',
+      commandPath: 'C:/tools/workbuddy.exe acp',
+      proxy: '',
+      model: 'hy4std',
+      effort: 'high',
+      createdAt: now - 20_000,
+      updatedAt: now - 5_000,
+    },
+  ];
+
+  await openChat(page);
+  await page.locator('.phoenix-companion-button').click();
+  const dialog = page.locator('.phoenix-qa-dialog');
+  const trigger = dialog.locator('.phoenix-qa-agent-trigger');
+  await expect(trigger).toContainText('AGY');
+
+  await trigger.click();
+  await dialog.locator('.phoenix-qa-agent-option', { hasText: 'WorkBuddy' }).click();
+  await expect(trigger).toContainText('WorkBuddy');
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), STORAGE_KEYS.CHAT_QA_LAST_AGENT))
+    .toBe('agent-2');
+
+  await page.reload();
+  await page.locator('.phoenix-companion-button').click();
+  await expect(dialog.locator('.phoenix-qa-agent-trigger')).toContainText('WorkBuddy');
+
+  qaAgents = [qaAgents[0]];
+  await page.reload();
+  await page.locator('.phoenix-companion-button').click();
+  await expect(dialog.locator('.phoenix-qa-agent-trigger')).toContainText('AGY');
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), STORAGE_KEYS.CHAT_QA_LAST_AGENT))
+    .toBe('agent-1');
+});
+
 test('chat_disables_browser_autocomplete_on_all_inputs_and_forms', async ({ page }) => {
   groups = [makeGroup(1, '第一群')];
   messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
