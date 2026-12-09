@@ -11,18 +11,18 @@ import {
   type GroupQaStreamEvent,
   type GroupQaTurn,
 } from './api';
-import chugsGif from './assets/phoenix/chugs.gif';
-import coffeeGif from './assets/phoenix/coffee.gif';
-import confidentGif from './assets/phoenix/confident.gif';
-import deskSlamGif from './assets/phoenix/desk-slam.gif';
-import documentGif from './assets/phoenix/document.gif';
-import headShakeGif from './assets/phoenix/head-shake.gif';
-import noddingGif from './assets/phoenix/nodding.gif';
-import normalGif from './assets/phoenix/normal.gif';
-import pointingGif from './assets/phoenix/pointing.gif';
-import sheepishGif from './assets/phoenix/sheepish.gif';
-import sweatingGif from './assets/phoenix/sweating.gif';
-import thinkingGif from './assets/phoenix/thinking.gif';
+import chugsSprite from './assets/phoenix/chugs.webp';
+import coffeeSprite from './assets/phoenix/coffee.webp';
+import confidentSprite from './assets/phoenix/confident.webp';
+import deskSlamSprite from './assets/phoenix/desk-slam.webp';
+import documentSprite from './assets/phoenix/document.webp';
+import headShakeSprite from './assets/phoenix/head-shake.webp';
+import noddingSprite from './assets/phoenix/nodding.webp';
+import normalSprite from './assets/phoenix/normal.webp';
+import pointingSprite from './assets/phoenix/pointing.webp';
+import sheepishSprite from './assets/phoenix/sheepish.webp';
+import sweatingSprite from './assets/phoenix/sweating.webp';
+import thinkingSprite from './assets/phoenix/thinking.webp';
 import { loadMarkdown, type Markdown } from './markdown';
 import PhoenixAgentConfigView from './PhoenixAgentConfigView';
 import PhoenixSessionSidebar from './PhoenixSessionSidebar';
@@ -47,18 +47,18 @@ const RECENT_SESSION_PAGE_SIZE = 50;
 const HISTORY_SESSION_PAGE_SIZE = 5;
 
 const POSE_ASSETS: Record<PhoenixPose, string> = {
-  normal: normalGif,
-  document: documentGif,
-  thinking: thinkingGif,
-  'desk-slam': deskSlamGif,
-  pointing: pointingGif,
-  sweating: sweatingGif,
-  confident: confidentGif,
-  sheepish: sheepishGif,
-  'head-shake': headShakeGif,
-  nodding: noddingGif,
-  coffee: coffeeGif,
-  chugs: chugsGif,
+  normal: normalSprite,
+  document: documentSprite,
+  thinking: thinkingSprite,
+  'desk-slam': deskSlamSprite,
+  pointing: pointingSprite,
+  sweating: sweatingSprite,
+  confident: confidentSprite,
+  sheepish: sheepishSprite,
+  'head-shake': headShakeSprite,
+  nodding: noddingSprite,
+  coffee: coffeeSprite,
+  chugs: chugsSprite,
 };
 
 const RANDOM_IDLE_POSES: readonly PhoenixPose[] = [

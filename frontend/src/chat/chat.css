@@ -1582,7 +1582,6 @@ h1 {
   height: 120%;
   object-fit: fill;
   transform: scaleX(-1);
-  image-rendering: pixelated;
   pointer-events: none;
   user-select: none;
   filter: drop-shadow(0 2px 3px rgb(16 24 32 / 14%));
