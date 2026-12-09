@@ -25,6 +25,7 @@ type WeiboStatus = {
     media_info?: unknown;
   } | null;
   extend_info?: { video_summary?: { video_oid?: string | null } | null } | null;
+  biz_ids?: (number | string)[] | null;
   retweeted_status?: WeiboStatus | null;
 };
 
@@ -149,7 +150,8 @@ function WeiboContent({
     status.page_info?.object_type === 'video' ||
     Boolean(status.page_info?.media_info) ||
     String(status.page_info?.type) === '5' ||
-    Boolean(status.extend_info?.video_summary?.video_oid);
+    Boolean(status.extend_info?.video_summary?.video_oid) ||
+    Boolean(status.biz_ids?.some((bid) => String(bid) === '230444'));
   const author = status.user?.screen_name?.trim() ?? '';
   const avatar =
     status.user?.avatar_hd || status.user?.avatar_large || status.user?.profile_image_url;

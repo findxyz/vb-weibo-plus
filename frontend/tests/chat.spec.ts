@@ -1922,6 +1922,53 @@ test('chat_keeps_playback_available_when_a_known_weibo_video_has_no_cover', asyn
     .toBeGreaterThan(0);
 });
 
+test('chat_detects_shared_weibo_video_from_biz_ids_without_page_info', async ({ page }) => {
+  const items = makeMessages(1, 2, '分享微博');
+  for (const item of items) item.mediaType = 14;
+  items[0].urlObjects = [
+    {
+      status: {
+        idstr: '5374153906717096',
+        text: '只有 biz_ids 的视频 http://t.cn/AXHTOHEO',
+        biz_ids: [230444],
+      },
+    },
+  ];
+  items[1].urlObjects = [
+    {
+      status: {
+        idstr: '5325300754027355',
+        text: '非视频短链 http://t.cn/RV9q7Y5',
+        biz_ids: [100101],
+      },
+    },
+  ];
+  messagesByGid.set(1, items);
+  const coverMids: string[] = [];
+  await page.route('**/chat/media?*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('variant') === 'weiboVideo') {
+      return route.fulfill({ path: 'tests/fixtures/history-video.mp4', contentType: 'video/mp4' });
+    }
+    coverMids.push(url.searchParams.get('mid') ?? '');
+    return route.fulfill({
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>',
+    });
+  });
+  await openChat(page);
+
+  const videoCard = page.locator('[data-mid="1"] .weibo-card');
+  const button = videoCard.getByRole('button', { name: '播放微博视频' });
+  await expect(button.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(page.locator('[data-mid="2"] .weibo-card-video-cover')).toHaveCount(0);
+  expect(coverMids).toEqual(['1']);
+  await button.click();
+  await expect
+    .poll(() => videoCard.locator('video').evaluate((el: HTMLVideoElement) => el.currentTime))
+    .toBeGreaterThan(0);
+});
+
 test('chat_renders_shared_weibo_full_text_as_literal_text', async ({ page }) => {
   const items = makeMessages(1, 1, '分享微博');
   items[0].mediaType = 14;
