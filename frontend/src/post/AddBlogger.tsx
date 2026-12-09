@@ -115,7 +115,7 @@ export default function AddBlogger({
               <XIcon aria-hidden="true" />
             </DialogClose>
           </header>
-          <form className="search-overlay-body" onSubmit={submit}>
+          <form className="search-overlay-body" autoComplete="off" onSubmit={submit}>
             <DialogDescription className="search-overlay-tip">
               输入博主 UID 或主页链接，例如
               https://weibo.com/u/1234567890，添加后会立即拉取最新一页微博。

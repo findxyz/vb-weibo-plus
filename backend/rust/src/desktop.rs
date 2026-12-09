@@ -56,6 +56,7 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut context = WebContext::new(profile);
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(url)
+        .with_general_autofill_enabled(false)
         .with_additional_browser_args("")
         .with_navigation_handler(navigate.clone())
         .with_new_window_req_handler(move |url, _| {

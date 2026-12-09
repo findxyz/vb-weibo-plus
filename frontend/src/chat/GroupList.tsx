@@ -40,6 +40,7 @@ export default function GroupList({
         <span className="visually-hidden">搜索群聊</span>
         <input
           type="search"
+          autoComplete="off"
           value={keyword}
           placeholder="搜索群聊"
           onChange={(event) => setKeyword(event.target.value)}

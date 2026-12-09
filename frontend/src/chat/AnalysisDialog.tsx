@@ -246,12 +246,13 @@ export default function AnalysisDialog({ gid, group, open, onClose, onAuthExpire
           />
         </header>
         <div className="analysis-layout">
-          <form className="analysis-filters" onSubmit={submit}>
+          <form className="analysis-filters" autoComplete="off" onSubmit={submit}>
             <h3>分析条件</h3>
             <label htmlFor="analysis-date">分析日期</label>
             <input
               id="analysis-date"
               type="date"
+              autoComplete="off"
               value={date}
               onChange={(event) => setDate(event.target.value)}
             />
@@ -259,6 +260,7 @@ export default function AnalysisDialog({ gid, group, open, onClose, onAuthExpire
             <textarea
               id="analysis-prompt"
               rows={6}
+              autoComplete="off"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
             />

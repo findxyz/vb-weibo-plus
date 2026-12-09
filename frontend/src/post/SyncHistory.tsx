@@ -197,18 +197,18 @@ export default function SyncHistory({
                     <XIcon aria-hidden="true" />
                   </DialogClose>
                 </header>
-                <form className="search-overlay-body" onSubmit={submit}>
+                <form className="search-overlay-body" autoComplete="off" onSubmit={submit}>
                   <DialogDescription className="search-overlay-tip">
                     按天拉取 <b>@{blogger.screenName}</b>{' '}
                     在选定范围内的微博，已存在的会自动跳过。同步在后台执行，可在工具栏查看进度和结果。刷新页面可查看已保存的微博。
                   </DialogDescription>
                   <Field className="search-field">
                     <FieldLabel>开始日期</FieldLabel>
-                    <Input type="date" value={start} onValueChange={setStart} />
+                    <Input type="date" autoComplete="off" value={start} onValueChange={setStart} />
                   </Field>
                   <Field className="search-field">
                     <FieldLabel>结束日期</FieldLabel>
-                    <Input type="date" value={end} onValueChange={setEnd} />
+                    <Input type="date" autoComplete="off" value={end} onValueChange={setEnd} />
                   </Field>
                   <p className="management-status" role="alert">
                     {validation}

@@ -235,6 +235,7 @@ export default function PhoenixAgentConfigView({
             <span>配置名称</span>
             <input
               type="text"
+              autoComplete="off"
               value={agentForm.name}
               placeholder="例如：主力智能体"
               onChange={(event) => setAgentForm((prev) => ({ ...prev, name: event.target.value }))}
@@ -246,6 +247,7 @@ export default function PhoenixAgentConfigView({
               <input
                 id="phoenix-qa-proxy-field"
                 type="text"
+                autoComplete="off"
                 value={agentForm.proxy}
                 placeholder="例如：http://127.0.0.1:7897"
                 onChange={(event) => updateConnectionField('proxy', event.target.value)}
@@ -272,6 +274,7 @@ export default function PhoenixAgentConfigView({
               <input
                 id="phoenix-qa-command-field"
                 type="text"
+                autoComplete="off"
                 value={agentForm.commandPath}
                 placeholder="例如：C:/tools/agent.exe acp"
                 onChange={(event) => updateConnectionField('commandPath', event.target.value)}

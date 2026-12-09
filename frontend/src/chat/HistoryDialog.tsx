@@ -412,12 +412,13 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
           />
         </header>
         <div className="history-layout">
-          <form className="history-filters" onSubmit={submit}>
+          <form className="history-filters" autoComplete="off" onSubmit={submit}>
             <h3>筛选条件</h3>
             <label htmlFor="history-start">开始日期</label>
             <input
               id="history-start"
               type="date"
+              autoComplete="off"
               value={filters.start}
               onChange={(event) => setFilters({ ...filters, start: event.target.value })}
             />
@@ -425,6 +426,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
             <input
               id="history-end"
               type="date"
+              autoComplete="off"
               value={filters.end}
               onChange={(event) => setFilters({ ...filters, end: event.target.value })}
             />
@@ -432,6 +434,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
             <input
               id="history-sender"
               type="search"
+              autoComplete="off"
               placeholder="精确昵称"
               value={filters.sender}
               onChange={(event) => setFilters({ ...filters, sender: event.target.value })}
@@ -440,6 +443,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
             <input
               id="history-keyword"
               type="search"
+              autoComplete="off"
               placeholder="包含关键词"
               value={filters.keyword}
               onChange={(event) => setFilters({ ...filters, keyword: event.target.value })}
@@ -451,6 +455,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
             <input
               id="history-sync-time"
               type="date"
+              autoComplete="off"
               value={syncDate}
               onChange={(event) => setSyncDate(event.target.value)}
             />

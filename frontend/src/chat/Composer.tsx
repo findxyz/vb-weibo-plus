@@ -281,6 +281,7 @@ export default function Composer({
           ref={inputRef}
           aria-label="输入消息"
           placeholder="输入消息后按 Enter 发送"
+          autoComplete="off"
           value={text}
           disabled={gid == null}
           readOnly={sending}

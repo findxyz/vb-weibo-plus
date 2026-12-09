@@ -107,7 +107,7 @@ function SearchBody({
           <XIcon aria-hidden="true" />
         </DialogClose>
       </header>
-      <form className="search-overlay-body" onSubmit={submit}>
+      <form className="search-overlay-body" autoComplete="off" onSubmit={submit}>
         <DialogDescription className="search-overlay-tip">
           在「{scopeLabel}」范围内搜索。
         </DialogDescription>
@@ -131,11 +131,11 @@ function SearchBody({
         <div className="search-date-row">
           <Field className="search-field">
             <FieldLabel>起止日期</FieldLabel>
-            <Input type="date" value={start} onValueChange={setStart} />
+            <Input type="date" autoComplete="off" value={start} onValueChange={setStart} />
           </Field>
           <Field className="search-field">
             <FieldLabel>至</FieldLabel>
-            <Input type="date" value={end} onValueChange={setEnd} />
+            <Input type="date" autoComplete="off" value={end} onValueChange={setEnd} />
           </Field>
         </div>
         <p className="search-status" role={validation || search.isError ? 'alert' : 'status'}>

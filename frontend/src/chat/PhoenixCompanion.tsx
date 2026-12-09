@@ -805,6 +805,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
                     <textarea
                       ref={inputRef}
                       className="phoenix-qa-input"
+                      autoComplete="off"
                       value={draft}
                       placeholder={
                         sessionAgentMissing

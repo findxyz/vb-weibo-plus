@@ -4624,3 +4624,37 @@ test('chat_phoenix_selecting_session_scrolls_to_latest_bottom', async ({ page })
   await dialog.locator('.phoenix-qa-history-select', { hasText: '长会话二' }).click();
   await expectAtBottom();
 });
+
+test('chat_disables_browser_autocomplete_on_all_inputs_and_forms', async ({ page }) => {
+  groups = [makeGroup(1, '第一群')];
+  messagesByGid.set(1, makeMessages(1, 2, '群一消息'));
+  await openChat(page);
+  await expect(page.locator('.message')).toHaveCount(2);
+
+  const missingAutocomplete = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('form, input:not([type="file"]), textarea')]
+        .filter((el) => el.getAttribute('autocomplete') !== 'off')
+        .map((el) => `${el.tagName.toLowerCase()}#${el.id || el.className}`),
+    );
+
+  expect(await missingAutocomplete()).toEqual([]);
+
+  await page.getByRole('button', { name: /聊天记录/ }).click();
+  await expect(page.getByRole('dialog', { name: /聊天记录/ })).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+  await page.getByRole('button', { name: '关闭聊天记录' }).click();
+
+  await page.getByRole('button', { name: /群聊分析/ }).click();
+  await expect(page.getByRole('dialog', { name: /群聊分析/ })).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+  await page.getByRole('button', { name: '关闭群聊分析' }).click();
+
+  await page.locator('.phoenix-companion-button').click();
+  const qaDialog = page.locator('.phoenix-qa-dialog');
+  await expect(qaDialog).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+  await qaDialog.locator('.phoenix-qa-topbar').getByRole('button', { name: '配置' }).click();
+  await expect(qaDialog.locator('#phoenix-qa-command-field')).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+});

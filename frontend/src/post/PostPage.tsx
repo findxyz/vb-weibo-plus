@@ -126,6 +126,7 @@ export default function PostPage() {
                 <SearchIcon aria-hidden="true" />
                 <Input
                   type="search"
+                  autoComplete="off"
                   aria-label="搜索博主"
                   placeholder="搜索博主"
                   value={bloggerSearch}

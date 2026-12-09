@@ -5106,3 +5106,37 @@ test('component_and_css_hot_updates_preserve_the_open_document', async ({ page }
   }
   await expect(page.getByRole('heading', { name: '博主管理', exact: true })).toBeVisible();
 });
+
+test('post_disables_browser_autocomplete_on_all_inputs_and_forms', async ({ page }) => {
+  await page.goto(`${baseUrl}post/index.html`);
+  await expect(page.locator('.blogger-list .blogger-name')).toHaveText(['第一位', '第二位']);
+
+  const missingAutocomplete = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('form, input:not([type="file"]), textarea')]
+        .filter(
+          (el) =>
+            !el.hasAttribute('aria-hidden') &&
+            el.getAttribute('tabindex') !== '-1' &&
+            el.getAttribute('autocomplete') !== 'off',
+        )
+        .map((el) => `${el.tagName.toLowerCase()}#${el.id || el.className}`),
+    );
+
+  expect(await missingAutocomplete()).toEqual([]);
+
+  await page.getByRole('button', { name: '添加博主', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '添加博主', exact: true })).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+  await page.getByRole('button', { name: '关闭添加博主' }).click();
+
+  await page.getByRole('button', { name: '高级搜索', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '高级搜索', exact: true })).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+  await page.getByRole('button', { name: '关闭高级搜索' }).click();
+
+  await page.getByRole('button', { name: '第一位', exact: true }).click();
+  await page.getByRole('button', { name: '同步历史', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '同步历史微博', exact: true })).toBeVisible();
+  expect(await missingAutocomplete()).toEqual([]);
+});
