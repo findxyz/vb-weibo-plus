@@ -276,15 +276,13 @@ pub(crate) async fn shared_weibo_cover(
     let status = shared_weibo(state, gid, mid, retweeted).await?;
     let id = shared_weibo_id(&status)?;
     let detail = post::post_detail(state, &id).await?;
-    let cover = video_cover(&detail);
-    if cover.trim().is_empty() || (!retweeted && cover == video_cover(&detail["retweeted_status"]))
-    {
-        return Err(WeiboError::new(
-            StatusCode::NOT_FOUND,
-            "该微博没有视频封面。",
-        ));
-    }
-    let page = &detail["page_info"];
+    let (cover, page) = video_cover_page(&detail)
+        .filter(|(cover, _)| {
+            retweeted
+                || video_cover_page(&detail["retweeted_status"])
+                    .is_none_or(|(original, _)| original != *cover)
+        })
+        .ok_or_else(|| WeiboError::new(StatusCode::NOT_FOUND, "该微博没有视频封面。"))?;
     let page_url = [&page["page_url"], &page["media_info"]["h5_url"]]
         .into_iter()
         .filter_map(Value::as_str)
@@ -307,16 +305,29 @@ pub(crate) async fn shared_weibo_video_source(
     post::video_source(state, &shared_weibo_id(&status)?).await
 }
 
-fn video_cover(status: &Value) -> &str {
+fn video_cover_page(status: &Value) -> Option<(&str, &Value)> {
     let page = &status["page_info"];
-    if page["object_type"].as_str() == Some("video")
+    if (page["object_type"].as_str() == Some("video")
         || page["type"].as_str() == Some("5")
         || page["type"].as_i64() == Some(5)
-        || page["media_info"].is_object()
+        || page["media_info"].is_object())
+        && let Some(cover) = page["page_pic"]
+            .as_str()
+            .filter(|url| !url.trim().is_empty())
     {
-        return page["page_pic"].as_str().unwrap_or_default();
+        return Some((cover, page));
     }
-    ""
+    status["mix_media_info"]["items"]
+        .as_array()?
+        .iter()
+        .filter(|item| item["type"].as_str() == Some("video"))
+        .find_map(|item| {
+            let data = &item["data"];
+            data["page_pic"]
+                .as_str()
+                .filter(|url| !url.trim().is_empty())
+                .map(|cover| (cover, data))
+        })
 }
 
 pub(super) async fn weibo_text(
@@ -702,4 +713,87 @@ fn message_type_name(kind: i64) -> String {
         _ => return format!("未知（{kind}）"),
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn shared_weibo_cover_reads_mix_media_video_and_skips_retweet_duplicate() {
+        let mixed_cover = "https://wx4.sinaimg.cn/orj480/mixed-cover.jpg";
+        let mixed_h5 = "https://video.weibo.com/show?fid=1034:mixed";
+        let mixed_items = json!([
+            {"type": "pic", "data": {"pic_id": "p1"}},
+            {
+                "type": "video",
+                "data": {
+                    "page_pic": mixed_cover,
+                    "page_url": "sinaweibo://video",
+                    "media_info": {"h5_url": mixed_h5}
+                }
+            }
+        ]);
+        let upstream = Router::new().route(
+            "/ajax/statuses/show",
+            get(move |Query(query): Query<HashMap<String, String>>| {
+                let mixed_items = mixed_items.clone();
+                async move {
+                    match query["id"].as_str() {
+                        "123" => Json(json!({
+                            "ok": 1,
+                            "idstr": "123",
+                            "mix_media_info": {"items": mixed_items}
+                        })),
+                        "456" => Json(json!({
+                            "ok": 1,
+                            "idstr": "456",
+                            "mix_media_info": {"items": mixed_items},
+                            "retweeted_status": {"mix_media_info": {"items": mixed_items}}
+                        })),
+                        _ => Json(json!({"ok": 0})),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        let state = AppState::new(crate::Config {
+            database_path: directory.path().join("weibo.db"),
+            cookie_file: directory.path().join(".weibo_cookie.txt"),
+            weibo_origin: Some(origin),
+            ..crate::Config::default()
+        })
+        .await
+        .unwrap();
+        state.credential.set(Some("SUB=fixture".into())).unwrap();
+        state
+            .db
+            .run(|db| {
+                let urls = json!([{
+                    "status": {
+                        "idstr": "456",
+                        "retweeted_status": {"idstr": "123"}
+                    }
+                }]);
+                db.execute(
+                    "INSERT INTO messages (mid, gid, media_type, url_objects, created_at, saved_at) VALUES (7, 3, 14, ?, 10, 20)",
+                    [urls.to_string()],
+                )
+            })
+            .await
+            .unwrap();
+
+        let (cover, page_url) = shared_weibo_cover(&state, 3, 7, true).await.unwrap();
+        assert_eq!(cover, mixed_cover);
+        assert_eq!(page_url.as_ref().map(Url::as_str), Some(mixed_h5));
+
+        let duplicate = shared_weibo_cover(&state, 3, 7, false).await.unwrap_err();
+        assert_eq!(duplicate.status, StatusCode::NOT_FOUND);
+        server.abort();
+    }
 }

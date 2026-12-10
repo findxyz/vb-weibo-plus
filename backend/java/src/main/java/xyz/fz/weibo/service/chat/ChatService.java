@@ -615,13 +615,13 @@ public class ChatService {
     public WeiboVideoCover queryMessageWeiboCover(long gid, long mid, boolean retweeted) {
         String id = requireSharedWeiboId(requireSharedWeibo(gid, mid, retweeted));
         JsonNode detail = postDetailApi.query(id);
-        String cover = videoCover(detail);
+        JsonNode page = videoCoverPage(detail);
+        String cover = page == null ? "" : page.path("page_pic").asText("");
         if (cover.isBlank()
                 || (!retweeted && cover.equals(videoCover(detail.path("retweeted_status"))))) {
             throw new ResourceNotFoundException("该微博没有视频封面。");
         }
-        return new WeiboVideoCover(
-                imageProxyService.fetch(cover), videoPageUrl(detail.path("page_info")));
+        return new WeiboVideoCover(imageProxyService.fetch(cover), videoPageUrl(page));
     }
 
     private String videoPageUrl(JsonNode page) {
@@ -672,13 +672,27 @@ public class ChatService {
     }
 
     private String videoCover(JsonNode status) {
+        JsonNode page = videoCoverPage(status);
+        return page == null ? "" : page.path("page_pic").asText("");
+    }
+
+    private JsonNode videoCoverPage(JsonNode status) {
         JsonNode page = status.path("page_info");
-        if ("video".equals(page.path("object_type").asText())
-                || "5".equals(page.path("type").asText())
-                || page.path("media_info").isObject()) {
-            return page.path("page_pic").asText("");
+        if (("video".equals(page.path("object_type").asText())
+                        || "5".equals(page.path("type").asText())
+                        || page.path("media_info").isObject())
+                && !page.path("page_pic").asText("").isBlank()) {
+            return page;
         }
-        return "";
+        for (JsonNode item : status.path("mix_media_info").path("items")) {
+            if ("video".equals(item.path("type").asText())) {
+                JsonNode data = item.path("data");
+                if (!data.path("page_pic").asText("").isBlank()) {
+                    return data;
+                }
+            }
+        }
+        return null;
     }
 
     public MediaBinary queryMessageMedia(long gid, long mid, String variant) {

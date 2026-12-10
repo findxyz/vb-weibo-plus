@@ -1373,6 +1373,48 @@ class ChatServiceTest {
         verify(imageProxyService).fetch(url);
     }
 
+    @Test
+    void shared_weibo_cover_reads_mix_media_video_and_skips_retweet_duplicate() {
+        stubSharedWeibo(Map.of("idstr", "456", "retweeted_status", Map.of("idstr", "123")));
+        String url = "https://wx4.sinaimg.cn/orj480/mixed-cover.jpg";
+        String pageUrl = "https://video.weibo.com/show?fid=1034:mixed";
+        var mapper = new ObjectMapper();
+        var mixMedia =
+                Map.of(
+                        "items",
+                        List.of(
+                                Map.of("type", "pic", "data", Map.of("pic_id", "p1")),
+                                Map.of(
+                                        "type",
+                                        "video",
+                                        "data",
+                                        Map.of(
+                                                "page_pic",
+                                                url,
+                                                "page_url",
+                                                "sinaweibo://video",
+                                                "media_info",
+                                                Map.of("h5_url", pageUrl)))));
+        var mixedStatus = Map.of("mix_media_info", mixMedia);
+        when(postDetailApi.query("123")).thenReturn(mapper.valueToTree(mixedStatus));
+        when(postDetailApi.query("456"))
+                .thenReturn(
+                        mapper.valueToTree(
+                                Map.of(
+                                        "mix_media_info",
+                                        mixMedia,
+                                        "retweeted_status",
+                                        mixedStatus)));
+        var image = new MediaBinary(new byte[] {3, 4}, "image/jpeg");
+        when(imageProxyService.fetch(url)).thenReturn(image);
+
+        assertThat(chatService.queryMessageWeiboCover(1, 100, true))
+                .isEqualTo(new WeiboVideoCover(image, pageUrl));
+        assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(imageProxyService).fetch(url);
+    }
+
     private void stubSharedWeibo(Map<String, Object> status) {
         MessageEntity entity = messageEntity(100, 1_000);
         Message message =
