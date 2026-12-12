@@ -53,11 +53,12 @@ function writeDismissed(version: string) {
 }
 
 export function useReleaseStatus() {
+  const [currentVersion, setCurrentVersion] = useState('');
   const [status, setStatus] = useState<ReleaseStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [dismissed, setDismissed] = useState(readDismissed);
 
-  const load = useCallback(async (refresh: boolean, signal?: AbortSignal) => {
+  const loadLatest = useCallback(async (refresh: boolean, signal?: AbortSignal) => {
     setChecking(true);
     try {
       const url = refresh ? '/weibo/release/latest?refresh=true' : '/weibo/release/latest';
@@ -65,6 +66,7 @@ export function useReleaseStatus() {
       if (!response.ok) return;
       const body = (await response.json()) as ReleaseStatus;
       if (typeof body?.currentVersion === 'string') {
+        setCurrentVersion(body.currentVersion);
         setStatus(body);
       }
     } catch {
@@ -75,13 +77,26 @@ export function useReleaseStatus() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void load(false, controller.signal);
+    void (async () => {
+      try {
+        const response = await fetch('/weibo/release/current', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const body = (await response.json()) as { currentVersion?: unknown };
+        if (typeof body?.currentVersion === 'string') {
+          setCurrentVersion(body.currentVersion);
+        }
+      } catch {}
+    })();
+    void loadLatest(false, controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [loadLatest]);
 
   const refresh = useCallback(() => {
-    void load(true);
-  }, [load]);
+    void loadLatest(true);
+  }, [loadLatest]);
 
   const dismiss = useCallback(() => {
     const target = status?.latestVersion;
@@ -94,5 +109,12 @@ export function useReleaseStatus() {
     status?.hasUpdate && status.latestVersion && dismissed !== status.latestVersion,
   );
 
-  return { status, checking, showDot, refresh, dismiss };
+  return {
+    currentVersion: status?.currentVersion || currentVersion,
+    status,
+    checking,
+    showDot,
+    refresh,
+    dismiss,
+  };
 }

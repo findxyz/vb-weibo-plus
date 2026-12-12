@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => {
         '^/weibo/login/(?:status|qr|qr/image)(?:\\?.*)?$': {
           target: backendUrl,
         },
-        '^/weibo/release/latest(?:\\?.*)?$': {
+        '^/weibo/release/(?:current|latest)(?:\\?.*)?$': {
           target: backendUrl,
         },
         '^/post/(?:bloggers|calendar|list|like|comments|commentReplies|commentLike|image|video|videoCover|range)(?:\\?.*)?$':

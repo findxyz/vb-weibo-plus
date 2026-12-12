@@ -71,6 +71,10 @@ public class ReleaseService {
         this.clock = clock;
     }
 
+    public String currentVersion() {
+        return currentVersion;
+    }
+
     public synchronized ReleaseStatus queryLatest(boolean refresh) {
         Instant now = clock.instant();
         if (!refresh

@@ -28,9 +28,21 @@ test('post_sidebar_bottom_left_shows_update_dot_popover_and_persists_dismissal',
     (route) => route.fulfill({ json: { months: [] } }),
   );
   await page.route(
+    (url) => url.pathname === '/weibo/release/current',
+    (route) => route.fulfill({ json: { currentVersion: 'weibo-plus-20261212' } }),
+  );
+  let releaseLatest: (() => void) | undefined;
+  let latestCalls = 0;
+  await page.route(
     (url) => url.pathname === '/weibo/release/latest',
-    (route) =>
-      route.fulfill({
+    async (route) => {
+      latestCalls += 1;
+      if (latestCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseLatest = resolve;
+        });
+      }
+      await route.fulfill({
         json: {
           currentVersion: 'weibo-plus-20261212',
           latestVersion: 'weibo-plus-20261215',
@@ -42,11 +54,14 @@ test('post_sidebar_bottom_left_shows_update_dot_popover_and_persists_dismissal',
           publishedAt: '2026-12-15T04:00:00Z',
           notes: '### 更新内容\n\n- 本地微博新增版本更新提示',
         },
-      }),
+      });
+    },
   );
 
   await page.goto(`${baseUrl}post/index.html`);
   await expect(page.locator('.sidebar-version')).toHaveText('v20261212');
+  await expect(page.locator('.release-dot')).toHaveCount(0);
+  releaseLatest?.();
   const trigger = page.getByRole('button', { name: '发现新版本 v20261215' });
   await expect(trigger).toBeVisible();
   await expect(page.locator('.release-dot')).toBeVisible();
@@ -90,6 +105,10 @@ test('chat_sidebar_bottom_left_shows_update_dot_and_popover', async ({ page }) =
   await page.route(
     (url) => url.pathname === '/chat/groups',
     (route) => route.fulfill({ json: [] }),
+  );
+  await page.route(
+    (url) => url.pathname === '/weibo/release/current',
+    (route) => route.fulfill({ json: { currentVersion: 'weibo-plus-20261212' } }),
   );
   await page.route(
     (url) => url.pathname === '/weibo/release/latest',

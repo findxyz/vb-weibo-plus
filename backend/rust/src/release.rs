@@ -19,6 +19,12 @@ const FAILURE_TTL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct CurrentRelease {
+    current_version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ReleaseStatus {
     pub(crate) current_version: String,
     pub(crate) latest_version: Option<String>,
@@ -43,7 +49,16 @@ struct LatestQuery {
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/weibo/release/latest", get(latest))
+    Router::new()
+        .route("/weibo/release/current", get(current))
+        .route("/weibo/release/latest", get(latest))
+}
+
+async fn current(State(state): State<AppState>) -> Response {
+    let payload = CurrentRelease {
+        current_version: current_version(&state),
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(payload)).into_response()
 }
 
 async fn latest(State(state): State<AppState>, Query(query): Query<LatestQuery>) -> Response {

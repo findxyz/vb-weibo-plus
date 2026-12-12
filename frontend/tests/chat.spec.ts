@@ -250,6 +250,10 @@ test.beforeAll(async () => {
   backend = createHttpServer(async (request, response) => {
     const url = new URL(request.url!, 'http://fixture');
     const path = url.pathname;
+    if (path === '/weibo/release/current') {
+      sendJson(response, 200, { currentVersion: 'dev' });
+      return;
+    }
     if (path === '/weibo/release/latest') {
       sendJson(response, 200, {
         currentVersion: 'dev',

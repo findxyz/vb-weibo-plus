@@ -17,8 +17,8 @@ import {
 
 export default function PostReleaseButton() {
   const [footerElement, setFooterElement] = useState<HTMLElement | null>(null);
-  const { status, checking, showDot, refresh, dismiss } = useReleaseStatus();
-  const currentLabel = formatReleaseVersion(status?.currentVersion);
+  const { currentVersion, status, checking, showDot, refresh, dismiss } = useReleaseStatus();
+  const currentLabel = formatReleaseVersion(currentVersion);
   const latestLabel = formatReleaseVersion(status?.latestVersion);
   const highlights = extractReleaseHighlights(status?.notes ?? '');
   const triggerLabel = showDot
@@ -69,7 +69,7 @@ export default function PostReleaseButton() {
             ) : currentLabel ? (
               <>
                 <span>{`当前版本：${currentLabel}`}</span>
-                <span>暂未获取到最新版本</span>
+                <span>{checking ? '正在检查最新版本……' : '暂未获取到最新版本'}</span>
               </>
             ) : (
               <span>正在检查最新版本……</span>

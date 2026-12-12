@@ -75,6 +75,13 @@ async fn release_latest_detects_update_caches_and_supports_refresh() {
     .unwrap();
     let router = app(state);
 
+    let (current_status, current_headers, current) =
+        json_response(router.clone(), "/weibo/release/current").await;
+    assert_eq!(current_status, StatusCode::OK);
+    assert_eq!(current_headers["cache-control"], "no-store");
+    assert_eq!(current["currentVersion"], "weibo-plus-20261212");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
     let (status, headers, first) = json_response(router.clone(), "/weibo/release/latest").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["cache-control"], "no-store");
