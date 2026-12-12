@@ -210,20 +210,28 @@ export async function fetchMessageWeiboCover(
   mid: number,
   retweeted: boolean,
   signal: AbortSignal,
+  videoIndex = 0,
 ) {
   const query = new URLSearchParams({ gid: String(gid), mid: String(mid), variant: 'weiboCover' });
   if (retweeted) query.set('retweeted', 'true');
+  if (videoIndex > 0) query.set('videoIndex', String(videoIndex));
   const response = await fetch(`/chat/media?${query}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new HttpError(await readError(response), response.status);
-  return { image: await response.blob(), pageUrl: response.headers.get('X-Weibo-Video-Url') };
+  const rawDuration = Number(response.headers.get('X-Weibo-Video-Duration') ?? '0');
+  return {
+    image: await response.blob(),
+    pageUrl: response.headers.get('X-Weibo-Video-Url'),
+    duration: Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0,
+  };
 }
 
-export function messageWeiboVideoUrl(gid: number, mid: number, retweeted: boolean) {
+export function messageWeiboVideoUrl(gid: number, mid: number, retweeted: boolean, videoIndex = 0) {
   const query = new URLSearchParams({ gid: String(gid), mid: String(mid), variant: 'weiboVideo' });
   if (retweeted) query.set('retweeted', 'true');
+  if (videoIndex > 0) query.set('videoIndex', String(videoIndex));
   return `/chat/media?${query}`;
 }
 

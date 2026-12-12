@@ -336,15 +336,18 @@ pub(crate) async fn shared_weibo_cover(
     gid: i64,
     mid: i64,
     retweeted: bool,
-) -> Result<(String, Option<Url>), WeiboError> {
+    video_index: usize,
+) -> Result<(String, Option<Url>, Option<u64>), WeiboError> {
     let status = shared_weibo(state, gid, mid, retweeted).await?;
     let id = shared_weibo_id(&status)?;
     let detail = post::post_detail(state, &id).await?;
-    let (cover, page) = video_cover_page(&detail)
+    let pages = video_cover_pages(&detail);
+    let retweet_covers = video_cover_pages(&detail["retweeted_status"]);
+    let (cover, page) = pages
+        .get(video_index)
+        .copied()
         .filter(|(cover, _)| {
-            retweeted
-                || video_cover_page(&detail["retweeted_status"])
-                    .is_none_or(|(original, _)| original != *cover)
+            retweeted || !retweet_covers.iter().any(|(original, _)| original == cover)
         })
         .ok_or_else(|| WeiboError::new(StatusCode::NOT_FOUND, "该微博没有视频封面。"))?;
     let page_url = [&page["page_url"], &page["media_info"]["h5_url"]]
@@ -356,7 +359,11 @@ pub(crate) async fn shared_weibo_cover(
                 && url.username().is_empty()
                 && url.password().is_none()
         });
-    Ok((cover.to_owned(), page_url))
+    let duration = page["media_info"]["duration"]
+        .as_f64()
+        .filter(|value| *value > 0.0)
+        .map(|value| value.round() as u64);
+    Ok((cover.to_owned(), page_url, duration))
 }
 
 pub(crate) async fn shared_weibo_video_source(
@@ -364,12 +371,14 @@ pub(crate) async fn shared_weibo_video_source(
     gid: i64,
     mid: i64,
     retweeted: bool,
+    video_index: usize,
 ) -> Result<Url, WeiboError> {
     let status = shared_weibo(state, gid, mid, retweeted).await?;
-    post::video_source(state, &shared_weibo_id(&status)?).await
+    post::video_source(state, &shared_weibo_id(&status)?, video_index).await
 }
 
-fn video_cover_page(status: &Value) -> Option<(&str, &Value)> {
+fn video_cover_pages(status: &Value) -> Vec<(&str, &Value)> {
+    let mut pages = Vec::new();
     let page = &status["page_info"];
     if (page["object_type"].as_str() == Some("video")
         || page["type"].as_str() == Some("5")
@@ -379,19 +388,22 @@ fn video_cover_page(status: &Value) -> Option<(&str, &Value)> {
             .as_str()
             .filter(|url| !url.trim().is_empty())
     {
-        return Some((cover, page));
+        pages.push((cover, page));
     }
-    status["mix_media_info"]["items"]
-        .as_array()?
-        .iter()
-        .filter(|item| item["type"].as_str() == Some("video"))
-        .find_map(|item| {
-            let data = &item["data"];
-            data["page_pic"]
-                .as_str()
-                .filter(|url| !url.trim().is_empty())
-                .map(|cover| (cover, data))
-        })
+    if let Some(items) = status["mix_media_info"]["items"].as_array() {
+        for item in items {
+            if item["type"].as_str() == Some("video") {
+                let data = &item["data"];
+                if let Some(cover) = data["page_pic"]
+                    .as_str()
+                    .filter(|url| !url.trim().is_empty())
+                {
+                    pages.push((cover, data));
+                }
+            }
+        }
+    }
+    pages
 }
 
 pub(super) async fn weibo_text(
@@ -788,7 +800,9 @@ mod tests {
     #[tokio::test]
     async fn shared_weibo_cover_reads_mix_media_video_and_skips_retweet_duplicate() {
         let mixed_cover = "https://wx4.sinaimg.cn/orj480/mixed-cover.jpg";
+        let mixed_cover_2 = "https://wx4.sinaimg.cn/orj480/mixed-cover-2.jpg";
         let mixed_h5 = "https://video.weibo.com/show?fid=1034:mixed";
+        let mixed_h5_2 = "https://video.weibo.com/show?fid=1034:mixed2";
         let mixed_items = json!([
             {"type": "pic", "data": {"pic_id": "p1"}},
             {
@@ -796,7 +810,15 @@ mod tests {
                 "data": {
                     "page_pic": mixed_cover,
                     "page_url": "sinaweibo://video",
-                    "media_info": {"h5_url": mixed_h5}
+                    "media_info": {"h5_url": mixed_h5, "duration": 9}
+                }
+            },
+            {
+                "type": "video",
+                "data": {
+                    "page_pic": mixed_cover_2,
+                    "page_url": "sinaweibo://video2",
+                    "media_info": {"h5_url": mixed_h5_2, "duration": 6}
                 }
             }
         ]);
@@ -852,11 +874,20 @@ mod tests {
             .await
             .unwrap();
 
-        let (cover, page_url) = shared_weibo_cover(&state, 3, 7, true).await.unwrap();
+        let (cover, page_url, duration) = shared_weibo_cover(&state, 3, 7, true, 0).await.unwrap();
         assert_eq!(cover, mixed_cover);
         assert_eq!(page_url.as_ref().map(Url::as_str), Some(mixed_h5));
+        assert_eq!(duration, Some(9));
 
-        let duplicate = shared_weibo_cover(&state, 3, 7, false).await.unwrap_err();
+        let (cover_2, page_url_2, duration_2) =
+            shared_weibo_cover(&state, 3, 7, true, 1).await.unwrap();
+        assert_eq!(cover_2, mixed_cover_2);
+        assert_eq!(page_url_2.as_ref().map(Url::as_str), Some(mixed_h5_2));
+        assert_eq!(duration_2, Some(6));
+
+        let duplicate = shared_weibo_cover(&state, 3, 7, false, 0)
+            .await
+            .unwrap_err();
         assert_eq!(duplicate.status, StatusCode::NOT_FOUND);
         server.abort();
     }

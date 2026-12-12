@@ -192,6 +192,7 @@ public class ChatController {
             @RequestParam long mid,
             @RequestParam String variant,
             @RequestParam(defaultValue = "false") boolean retweeted,
+            @RequestParam(defaultValue = "0") int videoIndex,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
             HttpServletResponse response)
             throws IOException {
@@ -200,6 +201,7 @@ public class ChatController {
                     gid,
                     mid,
                     retweeted,
+                    videoIndex,
                     rangeHeader,
                     upstream -> WeiboVideoResponse.write(upstream, response));
             return;
@@ -242,10 +244,13 @@ public class ChatController {
         }
         MediaBinary media;
         if ("weiboCover".equals(variant)) {
-            var cover = chatService.queryMessageWeiboCover(gid, mid, retweeted);
+            var cover = chatService.queryMessageWeiboCover(gid, mid, retweeted, videoIndex);
             media = cover.image();
             if (!cover.pageUrl().isBlank()) {
                 response.setHeader("X-Weibo-Video-Url", cover.pageUrl());
+            }
+            if (cover.duration() > 0) {
+                response.setHeader("X-Weibo-Video-Duration", Integer.toString(cover.duration()));
             }
         } else {
             media = chatService.queryMessageMedia(gid, mid, variant);

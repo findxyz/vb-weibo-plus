@@ -621,20 +621,50 @@ public class ChatService {
 
     public <T> T streamMessageWeiboVideo(
             long gid, long mid, boolean retweeted, String range, ResponseExtractor<T> extractor) {
+        return streamMessageWeiboVideo(gid, mid, retweeted, 0, range, extractor);
+    }
+
+    public <T> T streamMessageWeiboVideo(
+            long gid,
+            long mid,
+            boolean retweeted,
+            int videoIndex,
+            String range,
+            ResponseExtractor<T> extractor) {
+        validateVideoIndex(videoIndex);
         String id = requireSharedWeiboId(requireSharedWeibo(gid, mid, retweeted));
-        return postDetailApi.streamVideo(id, range, extractor);
+        return postDetailApi.streamVideo(id, videoIndex, range, extractor);
     }
 
     public WeiboVideoCover queryMessageWeiboCover(long gid, long mid, boolean retweeted) {
+        return queryMessageWeiboCover(gid, mid, retweeted, 0);
+    }
+
+    public WeiboVideoCover queryMessageWeiboCover(
+            long gid, long mid, boolean retweeted, int videoIndex) {
+        validateVideoIndex(videoIndex);
         String id = requireSharedWeiboId(requireSharedWeibo(gid, mid, retweeted));
         JsonNode detail = postDetailApi.query(id);
-        JsonNode page = videoCoverPage(detail);
+        List<JsonNode> pages = videoCoverPages(detail);
+        JsonNode page = videoIndex < pages.size() ? pages.get(videoIndex) : null;
         String cover = page == null ? "" : page.path("page_pic").asText("");
         if (cover.isBlank()
-                || (!retweeted && cover.equals(videoCover(detail.path("retweeted_status"))))) {
+                || (!retweeted && videoCovers(detail.path("retweeted_status")).contains(cover))) {
             throw new ResourceNotFoundException("该微博没有视频封面。");
         }
-        return new WeiboVideoCover(imageProxyService.fetch(cover), videoPageUrl(page));
+        return new WeiboVideoCover(
+                imageProxyService.fetch(cover), videoPageUrl(page), videoDuration(page));
+    }
+
+    private void validateVideoIndex(int videoIndex) {
+        if (videoIndex < 0) {
+            throw new InvalidRequestException("videoIndex 不能小于 0。");
+        }
+    }
+
+    private int videoDuration(JsonNode page) {
+        double raw = page.path("media_info").path("duration").asDouble(0);
+        return raw > 0 ? (int) Math.round(raw) : 0;
     }
 
     private String videoPageUrl(JsonNode page) {
@@ -684,28 +714,35 @@ public class ChatService {
         return id;
     }
 
-    private String videoCover(JsonNode status) {
-        JsonNode page = videoCoverPage(status);
-        return page == null ? "" : page.path("page_pic").asText("");
+    private Set<String> videoCovers(JsonNode status) {
+        Set<String> covers = new HashSet<>();
+        for (JsonNode page : videoCoverPages(status)) {
+            String cover = page.path("page_pic").asText("");
+            if (!cover.isBlank()) {
+                covers.add(cover);
+            }
+        }
+        return covers;
     }
 
-    private JsonNode videoCoverPage(JsonNode status) {
+    private List<JsonNode> videoCoverPages(JsonNode status) {
+        List<JsonNode> pages = new ArrayList<>();
         JsonNode page = status.path("page_info");
         if (("video".equals(page.path("object_type").asText())
                         || "5".equals(page.path("type").asText())
                         || page.path("media_info").isObject())
                 && !page.path("page_pic").asText("").isBlank()) {
-            return page;
+            pages.add(page);
         }
         for (JsonNode item : status.path("mix_media_info").path("items")) {
             if ("video".equals(item.path("type").asText())) {
                 JsonNode data = item.path("data");
                 if (!data.path("page_pic").asText("").isBlank()) {
-                    return data;
+                    pages.add(data);
                 }
             }
         }
-        return null;
+        return pages;
     }
 
     public MediaBinary queryMessageMedia(long gid, long mid, String variant) {

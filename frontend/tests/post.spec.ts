@@ -976,7 +976,7 @@ test('acceptance_minimum_media_preserves_square_tiles_single_image_and_failed_vi
   for (const selector of ['.post-retweet-pic', '.post-video.cover-failed']) {
     for (const element of await page.locator(selector).all()) {
       const bounds = await element.boundingBox();
-      expect(bounds!.width / bounds!.height).toBeCloseTo(selector.includes('video') ? 4 / 3 : 1, 2);
+      expect(bounds!.width / bounds!.height).toBeCloseTo(1, 2);
     }
   }
   expect(
@@ -3153,16 +3153,38 @@ test('video_and_image_cards_keep_their_own_interactions_and_reading_order', asyn
     coverUrl: '/post/videoCover?mblogId=local-1',
     pageUrl: 'https://video.example.test/mixed',
   };
+  await page.route('**/post/video?*', (route) =>
+    route.fulfill({
+      path: 'tests/fixtures/history-video.mp4',
+      contentType: 'video/mp4',
+    }),
+  );
   await page.goto(`${baseUrl}post/index.html`);
   const image = page.getByRole('img', { name: '微博图片', exact: true });
   await expect(image).toBeVisible();
   const video = page.getByRole('button', { name: '播放微博视频', exact: true });
   await expect(video).toBeVisible();
-  expect((await video.boundingBox())!.y).toBeGreaterThan((await image.boundingBox())!.y);
+  const videoBox = await video.boundingBox();
+  const imageBox = await image.boundingBox();
+  expect(videoBox).not.toBeNull();
+  expect(imageBox).not.toBeNull();
+  if (videoBox && imageBox) {
+    expect(Math.abs(videoBox.y - imageBox.y)).toBeLessThanOrEqual(2);
+    expect(videoBox.x).toBeLessThan(imageBox.x);
+  }
   await image.click();
   await expect(page.getByRole('dialog', { name: '查看原图' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(video).toBeVisible();
+  await video.click();
+  const player = page.locator('.post-mixed-player');
+  await expect(player).toBeVisible();
+  expect(await player.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight])).toEqual([
+    356, 200,
+  ]);
+  await expect(page.locator('.post-media-grid')).toHaveClass(/compact/);
+  await page.locator('.post-mixed-close').click();
+  await expect(player).toHaveCount(0);
   await expect(page.getByLabel('博文总数')).toHaveText('共 3 条');
 });
 

@@ -167,7 +167,18 @@ test('chat_attitudes_toggle_existing_add_from_picker_and_rollback_on_failure', a
   await expect(goodChip).toHaveAttribute('aria-pressed', 'false');
   expect(writes.at(-1)).toBe('gid=1&mid=102&attitude=good&selected=false');
 
-  await page.locator('[data-mid="102"]').hover();
+  const messageBox = await page.locator('[data-mid="102"]').boundingBox();
+  expect(messageBox).not.toBeNull();
+  if (messageBox) {
+    await page.mouse.move(
+      messageBox.x + messageBox.width - 12,
+      messageBox.y + messageBox.height / 2,
+    );
+  }
+  await expect(page.locator('[data-mid="102"] .attitude-add-trigger')).toHaveCSS('opacity', '0');
+
+  await page.locator('[data-mid="102"] .message-body-row').hover();
+  await expect(page.locator('[data-mid="102"] .attitude-add-trigger')).toHaveCSS('opacity', '1');
   await page.locator('[data-mid="102"] .attitude-add-trigger').click();
   await expect(page.locator('.attitude-picker-item')).toHaveCount(25);
   await page.locator('.attitude-picker-item[title="鼓掌"]').click();
@@ -365,7 +376,7 @@ test('chat_attitudes_keep_bottom_visible_on_initial_load_and_add', async ({ page
     )
     .toBeLessThanOrEqual(2);
 
-  await page.locator('[data-mid="30"]').hover();
+  await page.locator('[data-mid="30"] .message-body-row').hover();
   await page.locator('[data-mid="30"] .attitude-add-trigger').click();
   await page.locator('.attitude-picker-item[title="憧憬"]').click();
 

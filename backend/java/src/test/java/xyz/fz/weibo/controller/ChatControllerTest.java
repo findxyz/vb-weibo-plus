@@ -91,21 +91,24 @@ class ChatControllerTest {
 
     @Test
     void shared_weibo_cover_returns_the_original_image_as_media() throws Exception {
-        when(chatService.queryMessageWeiboCover(1, 100, true))
+        when(chatService.queryMessageWeiboCover(1, 100, true, 1))
                 .thenReturn(
                         new WeiboVideoCover(
                                 new MediaBinary(new byte[] {1, 2}, "image/jpeg"),
-                                "https://weibo.com/tv/show/1034:123"));
+                                "https://weibo.com/tv/show/1034:123",
+                                9));
 
         mockMvc.perform(
                         get("/chat/media")
                                 .param("gid", "1")
                                 .param("mid", "100")
                                 .param("variant", "weiboCover")
-                                .param("retweeted", "true"))
+                                .param("retweeted", "true")
+                                .param("videoIndex", "1"))
                 .andExpect(status().isOk())
                 .andExpect(
                         header().string("X-Weibo-Video-Url", "https://weibo.com/tv/show/1034:123"))
+                .andExpect(header().string("X-Weibo-Video-Duration", "9"))
                 .andExpect(content().contentType("image/jpeg"))
                 .andExpect(content().bytes(new byte[] {1, 2}));
     }
@@ -113,9 +116,9 @@ class ChatControllerTest {
     @Test
     void shared_weibo_video_stream_preserves_the_range_and_does_not_redirect() throws Exception {
         when(chatService.streamMessageWeiboVideo(
-                        eq(1L), eq(100L), eq(true), eq("bytes=1-2"), any()))
+                        eq(1L), eq(100L), eq(true), eq(1), eq("bytes=1-2"), any()))
                 .thenAnswer(invocation -> {
-                    ResponseExtractor<Void> extractor = invocation.getArgument(4);
+                    ResponseExtractor<Void> extractor = invocation.getArgument(5);
                     var upstream =
                             new MockClientHttpResponse(
                                     new byte[] {1, 2}, HttpStatus.PARTIAL_CONTENT);
@@ -130,6 +133,7 @@ class ChatControllerTest {
                                 .param("mid", "100")
                                 .param("variant", "weiboVideo")
                                 .param("retweeted", "true")
+                                .param("videoIndex", "1")
                                 .header(HttpHeaders.RANGE, "bytes=1-2"))
                 .andExpect(status().isPartialContent())
                 .andExpect(header().string(HttpHeaders.CONTENT_RANGE, "bytes 1-2/20"))
@@ -655,7 +659,7 @@ class ChatControllerTest {
 
         assertThatCode(() ->
                         chatController.queryMessageMedia(
-                                101, 100, "video", false, "bytes=0-1", response))
+                                101, 100, "video", false, 0, "bytes=0-1", response))
                 .doesNotThrowAnyException();
     }
 
@@ -696,7 +700,7 @@ class ChatControllerTest {
 
         assertThatCode(() ->
                         chatController.queryMessageMedia(
-                                101, 100, "video", false, "bytes=0-3", response))
+                                101, 100, "video", false, 0, "bytes=0-3", response))
                 .doesNotThrowAnyException();
     }
 

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
+import { XIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
-import MessageText from './MessageText';
 import { fetchMessageWeiboCover, fetchMessageWeiboText, messageWeiboVideoUrl } from './api';
 import type { ImageSelection } from './ImageViewer';
+import MessageText from './MessageText';
 
 type WeiboStatus = {
   idstr?: string | null;
@@ -37,11 +38,38 @@ export type WeiboUrlObject = {
 
 type WeiboReference = { gid: number; mid: number; retweeted: boolean };
 
+const VIDEO_FRAME_HEIGHT = 200;
+const VIDEO_MIN_WIDTH = 100;
+const VIDEO_MAX_WIDTH = 420;
+export const VIDEO_PLAYER_WIDTH = 356;
+
+export function fittedVideoWidth(width: number, height: number) {
+  if (!width || !height) return undefined;
+  return Math.min(
+    VIDEO_MAX_WIDTH,
+    Math.max(VIDEO_MIN_WIDTH, Math.round((VIDEO_FRAME_HEIGHT * width) / height)),
+  );
+}
+
+function formatVideoDuration(seconds: number) {
+  if (!seconds || seconds <= 0) return '';
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function resolveVideoHref(id: string, pageUrl?: string | null) {
+  return pageUrl && /^https?:\/\//i.test(pageUrl) && URL.canParse(pageUrl)
+    ? pageUrl
+    : `https://weibo.com/detail/${encodeURIComponent(id)}`;
+}
+
 function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: string }) {
   const frame = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [src, setSrc] = useState('');
   const [loadedSrc, setLoadedSrc] = useState('');
+  const [frameWidth, setFrameWidth] = useState<number>();
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
   useEffect(() => {
@@ -58,8 +86,8 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
   }, []);
 
   const { data: cover } = useQuery({
-    queryKey: ['chat', 'weibo-cover', id, retweeted],
-    queryFn: ({ signal }) => fetchMessageWeiboCover(gid, mid, retweeted, signal),
+    queryKey: ['chat', 'weibo-cover', id, retweeted, 0],
+    queryFn: ({ signal }) => fetchMessageWeiboCover(gid, mid, retweeted, signal, 0),
     enabled: visible,
     retry: false,
     staleTime: Infinity,
@@ -71,18 +99,20 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
     return () => URL.revokeObjectURL(url);
   }, [cover]);
 
-  const videoUrl = cover?.pageUrl;
-  const href =
-    videoUrl && /^https?:\/\//i.test(videoUrl) && URL.canParse(videoUrl)
-      ? videoUrl
-      : `https://weibo.com/detail/${encodeURIComponent(id)}`;
+  const href = resolveVideoHref(id, cover?.pageUrl);
+  const displayWidth = playing ? VIDEO_PLAYER_WIDTH : frameWidth;
+  const durationLabel = formatVideoDuration(cover?.duration ?? 0);
 
   return (
     <>
-      <div ref={frame} className="weibo-card-video-cover">
+      <div
+        ref={frame}
+        className="weibo-card-video-cover"
+        style={displayWidth ? { width: `${displayWidth}px` } : undefined}
+      >
         {playing ? (
           <video
-            src={messageWeiboVideoUrl(gid, mid, retweeted)}
+            src={messageWeiboVideoUrl(gid, mid, retweeted, 0)}
             controls
             autoPlay
             playsInline
@@ -106,11 +136,19 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
                 src={src}
                 alt="视频封面"
                 data-loaded={loadedSrc === src}
-                onLoad={() => setLoadedSrc(src)}
+                onLoad={(event) => {
+                  const next = fittedVideoWidth(
+                    event.currentTarget.naturalWidth,
+                    event.currentTarget.naturalHeight,
+                  );
+                  if (next) setFrameWidth(next);
+                  setLoadedSrc(src);
+                }}
                 onError={() => setSrc('')}
               />
             )}
             <span aria-hidden="true">▶</span>
+            {durationLabel && <em className="video-duration-badge">{durationLabel}</em>}
           </button>
         )}
       </div>
@@ -123,6 +161,186 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
         </div>
       )}
     </>
+  );
+}
+
+function WeiboMixedVideoTile({
+  id,
+  gid,
+  mid,
+  retweeted,
+  videoIndex,
+  active,
+  visible,
+  onSelect,
+  onResolvePageUrl,
+}: WeiboReference & {
+  id: string;
+  videoIndex: number;
+  active: boolean;
+  visible: boolean;
+  onSelect: () => void;
+  onResolvePageUrl: (videoIndex: number, pageUrl: string | null) => void;
+}) {
+  const [src, setSrc] = useState('');
+  const [loadedSrc, setLoadedSrc] = useState('');
+  const { data: cover } = useQuery({
+    queryKey: ['chat', 'weibo-cover', id, retweeted, videoIndex],
+    queryFn: ({ signal }) => fetchMessageWeiboCover(gid, mid, retweeted, signal, videoIndex),
+    enabled: visible,
+    retry: false,
+    staleTime: Infinity,
+  });
+  useEffect(() => {
+    if (!cover) return;
+    onResolvePageUrl(videoIndex, cover.pageUrl ?? null);
+    const url = URL.createObjectURL(cover.image);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [cover, onResolvePageUrl, videoIndex]);
+
+  const durationLabel = formatVideoDuration(cover?.duration ?? 0);
+  const label = `${retweeted ? '播放原微博视频' : '播放微博视频'} ${videoIndex + 1}`;
+
+  return (
+    <button
+      type="button"
+      className={`weibo-card-media-tile weibo-card-video-tile${active ? ' active' : ''}`}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onSelect}
+    >
+      {src && (
+        <img
+          src={src}
+          alt="视频封面"
+          data-loaded={loadedSrc === src}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setSrc('')}
+        />
+      )}
+      <span className="video-tile-play" aria-hidden="true">
+        ▶
+      </span>
+      {durationLabel && <em className="video-duration-badge">{durationLabel}</em>}
+    </button>
+  );
+}
+
+function WeiboMixedMedia({
+  id,
+  gid,
+  mid,
+  retweeted,
+  videoCount,
+  images,
+  onOpenImage,
+}: WeiboReference & {
+  id: string;
+  videoCount: number;
+  images: { url: string; previewUrl: string }[];
+  onOpenImage: (selection: ImageSelection) => void;
+}) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [activeVideo, setActiveVideo] = useState<number | null>(null);
+  const [playFailed, setPlayFailed] = useState(false);
+  const [pageUrls, setPageUrls] = useState<Record<number, string | null>>({});
+
+  useEffect(() => {
+    const target = gridRef.current;
+    if (!target) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
+  const handleResolvePageUrl = useRef((videoIndex: number, pageUrl: string | null) => {
+    setPageUrls((previous) =>
+      previous[videoIndex] === pageUrl ? previous : { ...previous, [videoIndex]: pageUrl },
+    );
+  }).current;
+
+  const totalCount = videoCount + images.length;
+  const videoIndices = Array.from({ length: videoCount }, (_, index) => index);
+  const activeHref = resolveVideoHref(
+    id,
+    activeVideo !== null ? pageUrls[activeVideo] : pageUrls[0],
+  );
+
+  return (
+    <div ref={gridRef} className="weibo-card-mixed">
+      {activeVideo !== null && (
+        <div className="weibo-card-mixed-player" style={{ width: `${VIDEO_PLAYER_WIDTH}px` }}>
+          <video
+            key={activeVideo}
+            src={messageWeiboVideoUrl(gid, mid, retweeted, activeVideo)}
+            controls
+            autoPlay
+            playsInline
+            onError={() => {
+              setActiveVideo(null);
+              setPlayFailed(true);
+            }}
+          />
+          <button
+            type="button"
+            className="weibo-card-mixed-close"
+            aria-label="收起视频"
+            title="收起视频"
+            onClick={() => setActiveVideo(null)}
+          >
+            <XIcon aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {playFailed && (
+        <div role="status">
+          视频播放失败。
+          <a href={activeHref} target="_blank" rel="noopener noreferrer">
+            在浏览器打开
+          </a>
+        </div>
+      )}
+      <div
+        className={`weibo-card-media-grid${activeVideo !== null ? ' compact' : ''}`}
+        data-columns={totalCount === 4 ? 4 : 3}
+      >
+        {videoIndices.map((videoIndex) => (
+          <WeiboMixedVideoTile
+            key={videoIndex}
+            id={id}
+            gid={gid}
+            mid={mid}
+            retweeted={retweeted}
+            videoIndex={videoIndex}
+            active={activeVideo === videoIndex}
+            visible={visible}
+            onResolvePageUrl={handleResolvePageUrl}
+            onSelect={() => {
+              setPlayFailed(false);
+              setActiveVideo((current) => (current === videoIndex ? null : videoIndex));
+            }}
+          />
+        ))}
+        {images.map((image, index) => (
+          <button
+            key={image.url}
+            type="button"
+            className="weibo-card-media-tile weibo-card-picture"
+            aria-label={`查看微博图片 ${index + 1}`}
+            onClick={() => onOpenImage({ images, index })}
+          >
+            <img src={image.previewUrl} alt="" loading="lazy" />
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -146,12 +364,13 @@ function WeiboContent({
   });
   const preview = (status.text ?? '').replace(/<[^>]+>/g, '').trim();
   const text = needsLongText ? (longText.data ?? preview) : preview;
-  const knownVideo =
+  const bizVideoCount = status.biz_ids?.filter((bid) => String(bid) === '230444').length ?? 0;
+  const hasSingleVideoSignal =
     status.page_info?.object_type === 'video' ||
     Boolean(status.page_info?.media_info) ||
     String(status.page_info?.type) === '5' ||
-    Boolean(status.extend_info?.video_summary?.video_oid) ||
-    Boolean(status.biz_ids?.some((bid) => String(bid) === '230444'));
+    Boolean(status.extend_info?.video_summary?.video_oid);
+  const videoCount = id ? (bizVideoCount > 0 ? bizVideoCount : hasSingleVideoSignal ? 1 : 0) : 0;
   const author = status.user?.screen_name?.trim() ?? '';
   const avatar =
     status.user?.avatar_hd || status.user?.avatar_large || status.user?.profile_image_url;
@@ -169,6 +388,7 @@ function WeiboContent({
     url: proxyUrl(url.replace(/\/(thumbnail|bmiddle)\//, '/large/')),
     previewUrl: proxyUrl(url.replace(/\/(thumbnail|large)\//, '/bmiddle/')),
   }));
+  const isMixedMedia = videoCount >= 2 || (videoCount >= 1 && images.length > 0);
 
   return (
     <>
@@ -198,10 +418,22 @@ function WeiboContent({
           </button>
         </div>
       )}
-      {id && knownVideo && (
+      {isMixedMedia && (
+        <WeiboMixedMedia
+          key={id}
+          id={id}
+          gid={gid}
+          mid={mid}
+          retweeted={retweeted}
+          videoCount={videoCount}
+          images={images}
+          onOpenImage={onOpenImage}
+        />
+      )}
+      {!isMixedMedia && videoCount === 1 && (
         <WeiboVideoCover key={id} id={id} gid={gid} mid={mid} retweeted={retweeted} />
       )}
-      {pictures.length > 0 && (
+      {!isMixedMedia && images.length > 0 && (
         <div className="weibo-card-pictures">
           {images.map((image, index) => (
             <button

@@ -6,7 +6,7 @@ import type { Post, PostList } from './queries';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
 import PostImages from './PostImages';
 import ImageViewer, { type GalleryImage } from './ImageViewer';
-import PostVideo from './PostVideo';
+import PostVideo, { PostMixedMedia } from './PostVideo';
 import { playableVideo } from './video';
 import PostLikeButton from './PostLikeButton';
 import PostComments, { PostCommentsToggleButton } from './PostComments';
@@ -72,6 +72,9 @@ function PostCard({
   }, []);
   const video = playableVideo(post.video);
   const retweetVideo = playableVideo(post.retweeted?.video);
+  const ownVideo = video && video.pageUrl !== retweetVideo?.pageUrl ? video : null;
+  const hasMixedOwn = Boolean(ownVideo && post.pics?.length);
+  const hasMixedRetweet = Boolean(retweetVideo && post.retweeted?.pics?.length);
   const postUrl =
     post.postUrl && /^https?:\/\//i.test(post.postUrl) && URL.canParse(post.postUrl)
       ? post.postUrl
@@ -100,9 +103,18 @@ function PostCard({
           </strong>
         </header>
         {post.content && <PostContent content={post.content} onOpenImage={onOpenInlineImage} />}
-        {post.pics && <PostImages pics={post.pics} onOpen={onOpenImages} />}
-        {video && video.pageUrl !== retweetVideo?.pageUrl && (
-          <PostVideo video={video} mblogId={post.mblogId} />
+        {hasMixedOwn && ownVideo && post.pics ? (
+          <PostMixedMedia
+            video={ownVideo}
+            pics={post.pics}
+            mblogId={post.mblogId}
+            onOpen={onOpenImages}
+          />
+        ) : (
+          <>
+            {post.pics && <PostImages pics={post.pics} onOpen={onOpenImages} />}
+            {ownVideo && <PostVideo video={ownVideo} mblogId={post.mblogId} />}
+          </>
         )}
         {post.retweeted && (
           <aside className="post-retweet" aria-label="转发正文">
@@ -114,10 +126,24 @@ function PostCard({
               className="post-retweet-content"
               onOpenImage={onOpenInlineImage}
             />
-            {post.retweeted.pics && (
-              <PostImages pics={post.retweeted.pics} retweeted onOpen={onOpenImages} />
+            {hasMixedRetweet && retweetVideo && post.retweeted.pics ? (
+              <PostMixedMedia
+                video={retweetVideo}
+                pics={post.retweeted.pics}
+                mblogId={post.mblogId}
+                retweeted
+                onOpen={onOpenImages}
+              />
+            ) : (
+              <>
+                {post.retweeted.pics && (
+                  <PostImages pics={post.retweeted.pics} retweeted onOpen={onOpenImages} />
+                )}
+                {retweetVideo && (
+                  <PostVideo video={retweetVideo} mblogId={post.mblogId} retweeted />
+                )}
+              </>
             )}
-            {retweetVideo && <PostVideo video={retweetVideo} mblogId={post.mblogId} retweeted />}
           </aside>
         )}
         <div className="post-actions">

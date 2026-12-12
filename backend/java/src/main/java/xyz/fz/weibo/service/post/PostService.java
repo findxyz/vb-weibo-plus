@@ -487,6 +487,18 @@ public class PostService {
 
     public <T> T streamPostVideo(
             String mblogId, boolean retweeted, String range, ResponseExtractor<T> extractor) {
+        return streamPostVideo(mblogId, retweeted, 0, range, extractor);
+    }
+
+    public <T> T streamPostVideo(
+            String mblogId,
+            boolean retweeted,
+            int videoIndex,
+            String range,
+            ResponseExtractor<T> extractor) {
+        if (videoIndex < 0) {
+            throw new InvalidRequestException("videoIndex 不能小于 0。");
+        }
         Post post = findPost(mblogId);
         long id = post.postId();
         if (retweeted) {
@@ -495,7 +507,7 @@ public class PostService {
             }
             id = post.retweeted().postId();
         }
-        return postDetailApi.streamVideo(Long.toString(id), range, extractor);
+        return postDetailApi.streamVideo(Long.toString(id), videoIndex, range, extractor);
     }
 
     public MediaBinary queryPostVideoCover(String mblogId, boolean retweeted) {

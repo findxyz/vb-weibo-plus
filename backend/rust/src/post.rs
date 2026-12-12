@@ -1167,7 +1167,11 @@ pub(crate) async fn post_detail(state: &AppState, id: &str) -> ApiResult<Value> 
     Ok(body)
 }
 
-pub(crate) async fn video_source(state: &AppState, id: &str) -> ApiResult<reqwest::Url> {
+pub(crate) async fn video_source(
+    state: &AppState,
+    id: &str,
+    video_index: usize,
+) -> ApiResult<reqwest::Url> {
     let detail = post_detail(state, id).await?;
     std::iter::once(&detail["page_info"])
         .chain(
@@ -1178,23 +1182,24 @@ pub(crate) async fn video_source(state: &AppState, id: &str) -> ApiResult<reqwes
                 .filter(|item| item["type"].as_str() == Some("video"))
                 .map(|item| &item["data"]),
         )
-        .flat_map(|page| {
+        .filter_map(|page| {
             page["media_info"]["playback_list"]
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter_map(|item| reqwest::Url::parse(item["play_info"]["url"].as_str()?).ok())
+                .find(|url| {
+                    url.scheme() == "https"
+                        && url
+                            .host_str()
+                            .is_some_and(|host| host.ends_with(".weibocdn.com"))
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.port_or_known_default() == Some(443)
+                        && url.path().to_ascii_lowercase().ends_with(".mp4")
+                })
         })
-        .filter_map(|item| reqwest::Url::parse(item["play_info"]["url"].as_str()?).ok())
-        .find(|url| {
-            url.scheme() == "https"
-                && url
-                    .host_str()
-                    .is_some_and(|host| host.ends_with(".weibocdn.com"))
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.port_or_known_default() == Some(443)
-                && url.path().to_ascii_lowercase().ends_with(".mp4")
-        })
+        .nth(video_index)
         .ok_or_else(|| upstream_error("该微博没有可播放的视频。"))
 }
 

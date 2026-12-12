@@ -1879,7 +1879,9 @@ test('chat_loads_the_original_weibo_text_and_video_cover_inside_the_repost', asy
     const image = (await picture.boundingBox())!;
     expect(image.y + image.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
   }
-  expect(await cover.evaluate((el) => [el.clientWidth, el.clientHeight])).toEqual(placeholderSize);
+  const loadedSize = await cover.evaluate((el) => [el.clientWidth, el.clientHeight]);
+  expect(loadedSize[1]).toBe(placeholderSize[1]);
+  expect(loadedSize[0]).toBeLessThan(placeholderSize[0]);
   await expect(card.getByRole('button', { name: '播放微博视频', exact: true })).toHaveCount(0);
   await expect(
     page.locator('[data-mid="3"] .weibo-card').getByRole('button', { name: '播放微博视频' }),
@@ -1904,6 +1906,169 @@ test('chat_loads_the_original_weibo_text_and_video_cover_inside_the_repost', asy
     ['weiboCover', null],
     ['weiboCover', 'true'],
   ]);
+});
+
+test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing', async ({
+  page,
+}) => {
+  const items = makeMessages(1, 4, '视频演示');
+  items[0].mediaType = 14;
+  items[0].urlObjects = [
+    {
+      status: {
+        idstr: '1001',
+        text: '竖屏微博视频',
+        biz_ids: [230444],
+      },
+    },
+  ];
+  items[1].mediaType = 14;
+  items[1].urlObjects = [
+    {
+      status: {
+        idstr: '1002',
+        text: '横屏微博视频',
+        biz_ids: [230444],
+      },
+    },
+  ];
+  items[2].mediaType = 10;
+  items[2].text = '分享视频';
+  items[2].previewUrl = '/chat/media?gid=1&mid=3&variant=preview';
+  items[2].videoUrl = '/chat/media?gid=1&mid=3&variant=video';
+  items[3].mediaType = 10;
+  items[3].text = '分享视频';
+  items[3].previewUrl = '/chat/media?gid=1&mid=4&variant=preview';
+  items[3].videoUrl = '/chat/media?gid=1&mid=4&variant=video';
+  messagesByGid.set(1, items);
+
+  await page.route('**/chat/media?*', async (route) => {
+    const url = new URL(route.request().url());
+    const mid = Number(url.searchParams.get('mid'));
+    const variant = url.searchParams.get('variant');
+    if (variant === 'video' || variant === 'weiboVideo') {
+      await route.fulfill({ path: 'tests/fixtures/history-video.mp4', contentType: 'video/mp4' });
+      return;
+    }
+    const isPortrait = mid === 1 || mid === 3;
+    const svg = isPortrait
+      ? '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>'
+      : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>';
+    await route.fulfill({
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body: svg,
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await openChat(page);
+
+  const portraitCard = page.locator('[data-mid="1"] .weibo-card-video-cover');
+  const landscapeCard = page.locator('[data-mid="2"] .weibo-card-video-cover');
+  const portraitDirect = page.locator('[data-mid="3"] button.video-preview');
+  const landscapeDirect = page.locator('[data-mid="4"] button.video-preview');
+
+  await portraitCard.scrollIntoViewIfNeeded();
+  await expect(portraitCard.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(landscapeCard.locator('img')).toHaveAttribute('data-loaded', 'true');
+
+  await expect
+    .poll(() => portraitCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([113, 200]);
+  await expect
+    .poll(() => landscapeCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+  await expect
+    .poll(() => portraitDirect.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([113, 200]);
+  await expect
+    .poll(() => landscapeDirect.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+
+  await portraitDirect.click();
+  const directPlayer = page.locator('[data-mid="3"] video.message-video');
+  await expect(directPlayer).toBeVisible();
+  expect(
+    await directPlayer.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+  await portraitCard.locator('button.video-preview').click();
+  await expect(portraitCard.locator('video')).toBeVisible();
+  expect(
+    await portraitCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+});
+
+test('chat_weibo_card_renders_mixed_videos_and_images_with_unified_player', async ({ page }) => {
+  const coverIndices: string[] = [];
+  const items = makeMessages(1, 1, '混排微博');
+  items[0].mediaType = 14;
+  items[0].urlObjects = [
+    {
+      status: {
+        idstr: '5375394012206524',
+        text: '双视频加双图混排',
+        biz_ids: [230444, 230444],
+        pic_ids: ['picA', 'picB'],
+      },
+    },
+  ];
+  messagesByGid.set(1, items);
+
+  await page.route('**/chat/image?*', (route) =>
+    route.fulfill({
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>',
+    }),
+  );
+  await page.route('**/chat/media?*', async (route) => {
+    const url = new URL(route.request().url());
+    const variant = url.searchParams.get('variant');
+    const videoIndex = url.searchParams.get('videoIndex') ?? '0';
+    if (variant === 'weiboVideo') {
+      await route.fulfill({ path: 'tests/fixtures/history-video.mp4', contentType: 'video/mp4' });
+      return;
+    }
+    coverIndices.push(videoIndex);
+    await route.fulfill({
+      headers: {
+        'Content-Type': 'image/svg+xml',
+        'X-Weibo-Video-Duration': videoIndex === '1' ? '6' : '9',
+      },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>',
+    });
+  });
+
+  await openChat(page);
+
+  const grid = page.locator('[data-mid="1"] .weibo-card-media-grid');
+  await expect(grid).toHaveAttribute('data-columns', '4');
+  await expect(grid.locator('.weibo-card-video-tile')).toHaveCount(2);
+  await expect(grid.locator('.weibo-card-picture')).toHaveCount(2);
+  await expect(grid.locator('.video-duration-badge').nth(0)).toHaveText('00:09');
+  await expect(grid.locator('.video-duration-badge').nth(1)).toHaveText('00:06');
+  expect(coverIndices.sort()).toEqual(['0', '1']);
+
+  await grid.locator('.weibo-card-video-tile').nth(0).click();
+  const playerBox = page.locator('[data-mid="1"] .weibo-card-mixed-player');
+  await expect(playerBox).toBeVisible();
+  expect(await playerBox.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight])).toEqual([
+    356, 200,
+  ]);
+  await expect(grid).toHaveClass(/compact/);
+  await expect(playerBox.locator('video')).toHaveAttribute(
+    'src',
+    '/chat/media?gid=1&mid=1&variant=weiboVideo',
+  );
+
+  await grid.locator('.weibo-card-video-tile').nth(1).click();
+  await expect(playerBox.locator('video')).toHaveAttribute(
+    'src',
+    '/chat/media?gid=1&mid=1&variant=weiboVideo&videoIndex=1',
+  );
+
+  await page.locator('[data-mid="1"] .weibo-card-mixed-close').click();
+  await expect(playerBox).toHaveCount(0);
+  await expect(grid).not.toHaveClass(/compact/);
 });
 
 test('chat_keeps_playback_available_when_a_known_weibo_video_has_no_cover', async ({ page }) => {

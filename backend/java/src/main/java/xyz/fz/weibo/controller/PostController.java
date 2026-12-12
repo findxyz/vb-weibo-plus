@@ -90,11 +90,13 @@ public class PostController {
     public void streamPostVideo(
             @RequestParam String mblogId,
             @RequestParam(defaultValue = "false") boolean retweeted,
+            @RequestParam(defaultValue = "0") int videoIndex,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String range,
             HttpServletResponse response) {
         postService.streamPostVideo(
                 mblogId,
                 retweeted,
+                videoIndex,
                 range,
                 upstream -> WeiboVideoResponse.write(upstream, response));
     }

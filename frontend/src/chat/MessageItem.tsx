@@ -9,7 +9,7 @@ import { XIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
-import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
+import WeiboCard, { fittedVideoWidth, VIDEO_PLAYER_WIDTH, type WeiboUrlObject } from './WeiboCard';
 import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
@@ -137,6 +137,7 @@ export default function MessageItem({
   onToggleAttitude,
 }: Props) {
   const [playing, setPlaying] = useState(false);
+  const [videoWidth, setVideoWidth] = useState<number>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
   const previewRef = useRef<HTMLButtonElement>(null);
@@ -232,16 +233,29 @@ export default function MessageItem({
               <button
                 type="button"
                 className="media-preview video-preview"
+                style={videoWidth ? { width: `${videoWidth}px` } : undefined}
                 aria-label="播放视频"
                 onClick={() => setPlaying(true)}
               >
-                <img src={message.previewUrl} alt="" loading="lazy" />
+                <img
+                  src={message.previewUrl}
+                  alt=""
+                  loading="lazy"
+                  onLoad={(event) => {
+                    const next = fittedVideoWidth(
+                      event.currentTarget.naturalWidth,
+                      event.currentTarget.naturalHeight,
+                    );
+                    if (next) setVideoWidth(next);
+                  }}
+                />
                 <span aria-hidden="true">▶</span>
               </button>
             )}
             {hasVideo && playing && (
               <video
                 className="message-video"
+                style={{ width: `${VIDEO_PLAYER_WIDTH}px` }}
                 src={message.videoUrl}
                 controls
                 preload="metadata"

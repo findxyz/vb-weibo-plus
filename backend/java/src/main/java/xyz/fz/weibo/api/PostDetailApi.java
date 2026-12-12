@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -52,27 +54,40 @@ public class PostDetailApi {
     }
 
     public <T> T streamVideo(String id, String range, ResponseExtractor<T> extractor) {
+        return streamVideo(id, 0, range, extractor);
+    }
+
+    public <T> T streamVideo(
+            String id, int videoIndex, String range, ResponseExtractor<T> extractor) {
         JsonNode detail = query(id);
-        URI source = videoSource(detail.path("page_info"));
-        if (source == null) {
-            for (JsonNode item : detail.path("mix_media_info").path("items")) {
-                if ("video".equals(item.path("type").asText())) {
-                    source = videoSource(item.path("data"));
-                    if (source != null) {
-                        break;
-                    }
-                }
-            }
-        }
-        if (source == null) {
+        List<URI> sources = videoSources(detail);
+        if (videoIndex < 0 || videoIndex >= sources.size()) {
             throw new WeiboException("该微博没有可播放的视频。", -1);
         }
+        URI source = sources.get(videoIndex);
         Map<String, String> headers = new LinkedHashMap<>(WeiboConstants.HEADERS_DIRECT);
         headers.put(HttpHeaders.ACCEPT_ENCODING, "identity");
         if (range != null) {
             headers.put(HttpHeaders.RANGE, range);
         }
         return client.getForStream(source, headers, false, extractor);
+    }
+
+    private List<URI> videoSources(JsonNode detail) {
+        List<URI> sources = new ArrayList<>();
+        URI pageSource = videoSource(detail.path("page_info"));
+        if (pageSource != null) {
+            sources.add(pageSource);
+        }
+        for (JsonNode item : detail.path("mix_media_info").path("items")) {
+            if ("video".equals(item.path("type").asText())) {
+                URI mixed = videoSource(item.path("data"));
+                if (mixed != null) {
+                    sources.add(mixed);
+                }
+            }
+        }
+        return sources;
     }
 
     private URI videoSource(JsonNode page) {

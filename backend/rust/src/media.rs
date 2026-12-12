@@ -272,6 +272,8 @@ struct ChatMedia {
     variant: String,
     #[serde(default)]
     retweeted: bool,
+    #[serde(default, rename = "videoIndex")]
+    video_index: i32,
 }
 
 struct LocalMedia {
@@ -304,16 +306,35 @@ async fn chat_media(
         return Err(bad("gid 必须大于 0。"));
     }
     if query.variant == "weiboVideo" {
-        let source =
-            chat::shared_weibo_video_source(&state, query.gid, query.mid, query.retweeted).await?;
+        let video_index =
+            usize::try_from(query.video_index).map_err(|_| bad("videoIndex 不能小于 0。"))?;
+        let source = chat::shared_weibo_video_source(
+            &state,
+            query.gid,
+            query.mid,
+            query.retweeted,
+            video_index,
+        )
+        .await?;
         return stream_weibo_video(&state, source, headers.get(header::RANGE)).await;
     }
     if query.variant == "weiboCover" {
-        let (image_url, page_url) =
-            chat::shared_weibo_cover(&state, query.gid, query.mid, query.retweeted).await?;
+        let video_index =
+            usize::try_from(query.video_index).map_err(|_| bad("videoIndex 不能小于 0。"))?;
+        let (image_url, page_url, duration) =
+            chat::shared_weibo_cover(&state, query.gid, query.mid, query.retweeted, video_index)
+                .await?;
         let mut response = chat_image_response(&image_url, true).await?;
         if let Some(value) = page_url.and_then(|url| HeaderValue::from_str(url.as_str()).ok()) {
             response.headers_mut().insert("x-weibo-video-url", value);
+        }
+        if let Some(value) = duration
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| HeaderValue::from_str(&seconds.to_string()).ok())
+        {
+            response
+                .headers_mut()
+                .insert("x-weibo-video-duration", value);
         }
         return Ok(response);
     }
@@ -523,6 +544,8 @@ struct PostVideoQuery {
     mblog_id: String,
     #[serde(default)]
     retweeted: bool,
+    #[serde(default)]
+    video_index: i32,
 }
 
 struct StoredPostMedia {
@@ -607,7 +630,9 @@ async fn post_video(
     } else {
         post.id
     };
-    let source = weibo_post::video_source(&state, &id.to_string()).await?;
+    let video_index =
+        usize::try_from(query.video_index).map_err(|_| bad("videoIndex 不能小于 0。"))?;
+    let source = weibo_post::video_source(&state, &id.to_string(), video_index).await?;
     stream_weibo_video(&state, source, headers.get(header::RANGE)).await
 }
 
