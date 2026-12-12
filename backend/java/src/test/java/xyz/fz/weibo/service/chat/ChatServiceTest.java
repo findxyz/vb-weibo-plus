@@ -65,6 +65,7 @@ import xyz.fz.weibo.domain.WeiboVideoCover;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
 import xyz.fz.weibo.exception.InvalidRequestException;
+import xyz.fz.weibo.model.request.GroupAttitudeRequest;
 import xyz.fz.weibo.model.request.GroupMediaRequest;
 import xyz.fz.weibo.model.request.GroupMediaUploadInitRequest;
 import xyz.fz.weibo.model.request.GroupMessagesRequest;
@@ -326,6 +327,20 @@ class ChatServiceTest {
         assertThat(chatService.queryAttitudes(1, List.of(100L))).isEmpty();
 
         verify(groupMessagesApi, times(10)).messages(any());
+    }
+
+    @Test
+    void set_attitude_counts_unicode_code_points_up_to_32() {
+        String maxEmoji = "👍".repeat(32);
+
+        chatService.setAttitude(1, 100, " " + maxEmoji + " ", true);
+
+        verify(groupMessagesApi).setAttitude(new GroupAttitudeRequest(1L, 100L, maxEmoji, true));
+
+        String tooLongEmoji = "👍".repeat(33);
+        assertThatThrownBy(() -> chatService.setAttitude(1, 100, tooLongEmoji, true))
+                .isInstanceOf(InvalidRequestException.class);
+        verifyNoMoreInteractions(groupMessagesApi);
     }
 
     @Test

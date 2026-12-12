@@ -381,7 +381,7 @@ public class ChatService {
             throw new InvalidRequestException("mid 必须是正整数。");
         }
         String normalized = attitude == null ? "" : attitude.trim();
-        if (normalized.isEmpty() || normalized.length() > 32) {
+        if (normalized.isEmpty() || normalized.codePointCount(0, normalized.length()) > 32) {
             throw new InvalidRequestException("表态名称不能为空且不能超过 32 个字符。");
         }
         groupMessagesApi.setAttitude(new GroupAttitudeRequest(gid, mid, normalized, selected));
