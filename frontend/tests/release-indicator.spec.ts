@@ -69,7 +69,8 @@ test('post_sidebar_bottom_left_shows_update_dot_popover_and_persists_dismissal',
   expect(narrowLeftGap).toBeGreaterThanOrEqual(10);
   expect(narrowRightGap).toBeGreaterThanOrEqual(10);
   expect(Math.abs(narrowLeftGap - narrowRightGap)).toBeLessThanOrEqual(1);
-  await expect(page.getByText('当前 v20261212，最新版本 v20261215')).toBeVisible();
+  await expect(page.getByText('当前版本：v20261212')).toBeVisible();
+  await expect(page.getByText('最新版本：v20261215')).toBeVisible();
   await expect(page.getByText('本地微博新增版本更新提示')).toBeVisible();
   await expect(page.getByRole('link', { name: '下载更新' })).toHaveAttribute(
     'href',
@@ -113,7 +114,8 @@ test('chat_sidebar_bottom_left_shows_update_dot_and_popover', async ({ page }) =
   await expect(page.locator('.sidebar-release-dot')).toBeVisible();
 
   await page.getByRole('button', { name: '发现新版本 v20261215' }).click();
-  await expect(page.getByText('当前 v20261212，最新版本 v20261215')).toBeVisible();
+  await expect(page.getByText('当前版本：v20261212')).toBeVisible();
+  await expect(page.getByText('最新版本：v20261215')).toBeVisible();
   const panelBox = (await page.locator('.groups-panel').boundingBox())!;
   const popoverBox = (await page.locator('.sidebar-release-popover').boundingBox())!;
   const leftGap = popoverBox.x - panelBox.x;

@@ -2654,6 +2654,9 @@ select:focus-visible,
   line-height: 1.5;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .release-highlights {

@@ -3456,6 +3456,9 @@ h1 {
   line-height: 1.45;
   color: var(--filter-text);
   font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .sidebar-release-highlights {

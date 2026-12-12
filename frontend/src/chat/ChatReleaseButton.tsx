@@ -58,13 +58,24 @@ export default function ChatReleaseButton() {
           </div>
           <div className="sidebar-release-body">
             <PopoverDescription className="sidebar-release-summary">
-              {status?.hasUpdate && latestLabel
-                ? `当前 ${currentLabel}，最新版本 ${latestLabel}`
-                : status?.latestVersion
-                  ? `当前 ${currentLabel}，线上最新 ${latestLabel}`
-                  : currentLabel
-                    ? `当前 ${currentLabel}，暂未获取到最新版本`
-                    : '正在检查最新版本……'}
+              {status?.hasUpdate && latestLabel ? (
+                <>
+                  <span>{`当前版本：${currentLabel}`}</span>
+                  <span>{`最新版本：${latestLabel}`}</span>
+                </>
+              ) : status?.latestVersion ? (
+                <>
+                  <span>{`当前版本：${currentLabel}`}</span>
+                  <span>{`线上最新：${latestLabel}`}</span>
+                </>
+              ) : currentLabel ? (
+                <>
+                  <span>{`当前版本：${currentLabel}`}</span>
+                  <span>暂未获取到最新版本</span>
+                </>
+              ) : (
+                <span>正在检查最新版本……</span>
+              )}
             </PopoverDescription>
             {highlights.length > 0 && (
               <ul className="sidebar-release-highlights">
