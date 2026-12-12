@@ -17,6 +17,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import xyz.fz.weibo.api.LongTextApi;
 import xyz.fz.weibo.api.MyBlogApi;
+import xyz.fz.weibo.api.PostCommentApi;
 import xyz.fz.weibo.api.PostLikeApi;
 import xyz.fz.weibo.api.SearchProfileApi;
 import xyz.fz.weibo.client.exception.WeiboCookieExpiredException;
@@ -42,6 +43,8 @@ class WeiboBlogControllerTest {
     @MockitoBean private SearchProfileApi searchProfileApi;
 
     @MockitoBean private PostLikeApi postLikeApi;
+
+    @MockitoBean private PostCommentApi postCommentApi;
 
     @Test
     void like_test_endpoints_share_api_and_validate_numeric_id() throws Exception {

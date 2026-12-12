@@ -39,6 +39,42 @@ export type Post = {
   source?: string | null;
   region?: string | null;
   postUrl?: string | null;
+  commentsCount?: number;
+};
+export type PostCommentUser = {
+  uid: number;
+  screenName: string;
+  avatar?: string | null;
+  profileUrl?: string | null;
+  verified?: boolean;
+};
+export type PostCommentReplyTarget = {
+  commentId: string;
+  uid: number;
+  screenName: string;
+};
+export type PostComment = {
+  id: string;
+  rootId: string;
+  content: string;
+  contentRaw?: string | null;
+  createdAt: number;
+  region?: string | null;
+  liked: boolean;
+  likeCount: number;
+  author: boolean;
+  likedByAuthor: boolean;
+  user: PostCommentUser;
+  pics?: PostImage[] | null;
+  replyCount: number;
+  replies?: PostComment[] | null;
+  replyTo?: PostCommentReplyTarget | null;
+};
+export type PostCommentPage = {
+  items: PostComment[];
+  total: number;
+  nextMaxId: string | null;
+  hasMore: boolean;
 };
 export type PostList = { items: Post[]; page: number; size: number; total: number };
 

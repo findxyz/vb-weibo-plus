@@ -31,6 +31,7 @@ import org.springframework.http.ResponseEntity;
 import xyz.fz.weibo.api.DirectMediaApi;
 import xyz.fz.weibo.api.LongTextApi;
 import xyz.fz.weibo.api.MyBlogApi;
+import xyz.fz.weibo.api.PostCommentApi;
 import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.api.PostLikeApi;
 import xyz.fz.weibo.api.SearchProfileApi;
@@ -79,6 +80,7 @@ class PostServiceTest {
     @Mock private PostRepository postRepository;
 
     @Mock private PostLikeApi postLikeApi;
+    @Mock private PostCommentApi postCommentApi;
     @Mock private PostDetailApi postDetailApi;
 
     private PostService postService;
@@ -96,6 +98,7 @@ class PostServiceTest {
                         bloggerRepository,
                         postRepository,
                         postLikeApi,
+                        postCommentApi,
                         postDetailApi,
                         Runnable::run);
     }

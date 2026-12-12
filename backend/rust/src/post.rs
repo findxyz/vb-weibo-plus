@@ -27,7 +27,13 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/post/incremental", post(incremental))
         .route("/post/range", get(range_status).post(range))
         .route("/post/like", get(local_like).post(set_local_like))
+        .route("/post/comments", get(local_comments))
+        .route("/post/commentReplies", get(local_comment_replies))
+        .route("/post/commentLike", post(set_local_comment_like))
         .route("/weibo/blog/like", get(raw_like).post(set_raw_like))
+        .route("/weibo/blog/comments", get(raw_comments))
+        .route("/weibo/blog/commentReplies", get(raw_comment_replies))
+        .route("/weibo/blog/commentLike", post(set_raw_comment_like))
         .route("/weibo/blog/mymblog", get(raw_blog))
         .route("/weibo/blog/longtext", get(raw_long_text))
         .route("/weibo/blog/searchProfile", get(raw_search))
@@ -966,20 +972,24 @@ fn strip_tags(value: &str) -> String {
     TAGS.replace_all(value, "").into_owned()
 }
 
-async fn post_id(state: &AppState, mblog_id: String) -> ApiResult<i64> {
+async fn post_ref(state: &AppState, mblog_id: String) -> ApiResult<(i64, i64)> {
     state
         .db
         .run(move |db| {
             db.query_row(
-                "SELECT post_id FROM posts WHERE mblogid = ?",
+                "SELECT post_id, uid FROM posts WHERE mblogid = ?",
                 [mblog_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
         })
         .await
         .map_err(database_error)?
         .ok_or_else(|| WeiboError::new(StatusCode::NOT_FOUND, "本地微博不存在。"))
+}
+
+async fn post_id(state: &AppState, mblog_id: String) -> ApiResult<i64> {
+    post_ref(state, mblog_id).await.map(|(id, _)| id)
 }
 
 async fn local_like(State(state): State<AppState>, RawQuery(raw): RawQuery) -> ApiResult<Response> {
@@ -1010,6 +1020,81 @@ async fn set_local_like(State(state): State<AppState>, request: Request) -> ApiR
 async fn set_raw_like(State(state): State<AppState>, request: Request) -> ApiResult<StatusCode> {
     let query = post_parameters(request).await?;
     write_like(&state, required(&query, "id")?, required(&query, "liked")?).await
+}
+
+async fn local_comments(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult<Response> {
+    let query = query_pairs(raw.as_deref());
+    let (id, uid) = post_ref(&state, required(&query, "mblogId")?).await?;
+    let max_id = parameter(&query, "maxId");
+    let count = parse_optional::<i32>(&query, "count")?.unwrap_or(20);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(query_comments(&state, id, uid, max_id, count).await?),
+    )
+        .into_response())
+}
+
+async fn raw_comments(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let query = query_pairs(raw.as_deref());
+    let id = required(&query, "id")?;
+    let uid = required(&query, "uid")?;
+    let max_id = parameter(&query, "maxId");
+    let count = parse_optional::<i32>(&query, "count")?.unwrap_or(20);
+    Ok(Json(query_comments(&state, id, uid, max_id, count).await?))
+}
+
+async fn local_comment_replies(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult<Response> {
+    let query = query_pairs(raw.as_deref());
+    let (_, uid) = post_ref(&state, required(&query, "mblogId")?).await?;
+    let root_id: String = required(&query, "rootCommentId")?;
+    let max_id = parameter(&query, "maxId");
+    let count = parse_optional::<i32>(&query, "count")?.unwrap_or(20);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(query_comment_replies(&state, &root_id, uid, max_id, count).await?),
+    )
+        .into_response())
+}
+
+async fn raw_comment_replies(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let query = query_pairs(raw.as_deref());
+    let root_id: String = required(&query, "rootCommentId")?;
+    let uid = required(&query, "uid")?;
+    let max_id = parameter(&query, "maxId");
+    let count = parse_optional::<i32>(&query, "count")?.unwrap_or(20);
+    Ok(Json(
+        query_comment_replies(&state, &root_id, uid, max_id, count).await?,
+    ))
+}
+
+async fn set_local_comment_like(
+    State(state): State<AppState>,
+    request: Request,
+) -> ApiResult<StatusCode> {
+    let query = post_parameters(request).await?;
+    let comment_id: String = required(&query, "commentId")?;
+    write_comment_like(&state, &comment_id, required(&query, "liked")?).await
+}
+
+async fn set_raw_comment_like(
+    State(state): State<AppState>,
+    request: Request,
+) -> ApiResult<StatusCode> {
+    let query = post_parameters(request).await?;
+    let comment_id: String = required(&query, "commentId")?;
+    write_comment_like(&state, &comment_id, required(&query, "liked")?).await
 }
 
 async fn post_parameters(request: Request) -> ApiResult<Vec<(String, String)>> {
@@ -1048,7 +1133,14 @@ async fn query_like(state: &AppState, id: i64) -> ApiResult<Value> {
     {
         return Err(upstream_error("微博点赞状态不完整，请重试。"));
     }
-    Ok(json!({"liked":status == Some(1), "count":count}))
+    let comments_count = body["comments_count"]
+        .as_i64()
+        .filter(|value| (0..=i64::from(i32::MAX)).contains(value));
+    Ok(json!({
+        "liked": status == Some(1),
+        "count": count,
+        "commentsCount": comments_count
+    }))
 }
 
 async fn status_show(state: &AppState, id: &str) -> ApiResult<reqwest::Response> {
@@ -1108,6 +1200,38 @@ pub(crate) async fn video_source(state: &AppState, id: &str) -> ApiResult<reqwes
 
 async fn write_like(state: &AppState, id: i64, liked: bool) -> ApiResult<StatusCode> {
     positive_post(id)?;
+    let action = if liked { "setLike" } else { "cancelLike" };
+    post_with_xsrf(
+        state,
+        &format!("{STATUSES_URL}/{action}"),
+        &[("id", id.to_string())],
+    )
+    .await
+}
+
+async fn write_comment_like(
+    state: &AppState,
+    comment_id: &str,
+    liked: bool,
+) -> ApiResult<StatusCode> {
+    let normalized = positive_comment_id(comment_id)?;
+    let action = if liked { "updateLike" } else { "destroyLike" };
+    post_with_xsrf(
+        state,
+        &format!("{STATUSES_URL}/{action}"),
+        &[
+            ("object_id", normalized),
+            ("object_type", "comment".to_owned()),
+        ],
+    )
+    .await
+}
+
+async fn post_with_xsrf(
+    state: &AppState,
+    url: &str,
+    form: &[(&str, String)],
+) -> ApiResult<StatusCode> {
     let current = state
         .credential
         .get()
@@ -1150,13 +1274,11 @@ async fn write_like(state: &AppState, id: i64, liked: bool) -> ApiResult<StatusC
     let token = token
         .filter(|_| status == StatusCode::OK)
         .ok_or_else(|| upstream_error("无法获取微博点赞验证信息，请重新登录后重试。"))?;
-    let action = if liked { "setLike" } else { "cancelLike" };
-    let form = [("id", id.to_string())];
     like_success(
         weibo::request(
             state,
             Method::POST,
-            &format!("{STATUSES_URL}/{action}"),
+            url,
             HeaderProfile::Ajax,
             false,
             Retry::Once,
@@ -1165,13 +1287,371 @@ async fn write_like(state: &AppState, id: i64, liked: bool) -> ApiResult<StatusC
                     .header(header::COOKIE, &cookie)
                     .header(header::ORIGIN, "https://weibo.com")
                     .header("x-xsrf-token", &token)
-                    .form(&form)
+                    .form(form)
             },
         )
         .await?,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn positive_comment_id(value: &str) -> ApiResult<String> {
+    let trimmed = value.trim();
+    let parsed = trimmed
+        .parse::<i64>()
+        .map_err(|_| bad_request("评论数字 ID 必须大于 0。"))?;
+    if parsed <= 0 {
+        return Err(bad_request("评论数字 ID 必须大于 0。"));
+    }
+    Ok(parsed.to_string())
+}
+
+fn normalize_max_id(value: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(trimmed) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = trimmed
+        .parse::<i64>()
+        .map_err(|_| bad_request("maxId 格式无效。"))?;
+    if parsed < 0 {
+        return Err(bad_request("maxId 格式无效。"));
+    }
+    Ok(Some(parsed.to_string()))
+}
+
+fn validate_comment_count(count: i32) -> ApiResult<()> {
+    if (1..=50).contains(&count) {
+        Ok(())
+    } else {
+        Err(bad_request("count 必须介于 1 和 50 之间。"))
+    }
+}
+
+async fn query_comments(
+    state: &AppState,
+    post_id: i64,
+    post_uid: i64,
+    max_id: Option<&str>,
+    count: i32,
+) -> ApiResult<Value> {
+    positive_post(post_id)?;
+    if post_uid <= 0 {
+        return Err(bad_request("博主 UID 必须大于 0。"));
+    }
+    validate_comment_count(count)?;
+    let cursor = normalize_max_id(max_id)?;
+    let mut query = vec![
+        ("flow", "0".to_owned()),
+        ("is_reload", "1".to_owned()),
+        ("id", post_id.to_string()),
+        ("is_show_bulletin", "2".to_owned()),
+        ("is_mix", "0".to_owned()),
+        ("count", count.to_string()),
+        ("uid", post_uid.to_string()),
+        ("fetch_level", "0".to_owned()),
+        ("locale", "zh-CN".to_owned()),
+    ];
+    if let Some(cursor) = cursor.filter(|value| value != "0") {
+        query.push(("max_id", cursor));
+    }
+    let body = fetch_comments(state, &query).await?;
+    Ok(parse_comment_page(&body, post_uid, true))
+}
+
+async fn query_comment_replies(
+    state: &AppState,
+    root_comment_id: &str,
+    post_uid: i64,
+    max_id: Option<&str>,
+    count: i32,
+) -> ApiResult<Value> {
+    let root_id = positive_comment_id(root_comment_id)?;
+    if post_uid <= 0 {
+        return Err(bad_request("博主 UID 必须大于 0。"));
+    }
+    validate_comment_count(count)?;
+    let cursor = normalize_max_id(max_id)?.unwrap_or_else(|| "0".to_owned());
+    let query = vec![
+        ("flow", "0".to_owned()),
+        ("is_reload", "1".to_owned()),
+        ("id", root_id),
+        ("is_show_bulletin", "2".to_owned()),
+        ("is_mix", "1".to_owned()),
+        ("fetch_level", "1".to_owned()),
+        ("max_id", cursor),
+        ("count", count.to_string()),
+        ("uid", post_uid.to_string()),
+        ("locale", "zh-CN".to_owned()),
+    ];
+    let body = fetch_comments(state, &query).await?;
+    Ok(parse_comment_page(&body, post_uid, false))
+}
+
+async fn fetch_comments(state: &AppState, query: &[(&str, String)]) -> ApiResult<Value> {
+    let url = weibo::with_query(&format!("{STATUSES_URL}/buildComments"), query);
+    let response = weibo::request(
+        state,
+        Method::GET,
+        &url,
+        HeaderProfile::Ajax,
+        true,
+        Retry::RateLimit,
+        |request| request,
+    )
+    .await?;
+    let status = response.status();
+    let contents = weibo::text(response).await?;
+    let body: Value = serde_json::from_str(&contents)
+        .map_err(|_| upstream_error("微博评论接口返回无效响应，请稍后重试。"))?;
+    if status != StatusCode::OK || to_int(&body["ok"]) <= 0 {
+        return Err(upstream_error("微博评论接口请求失败，请稍后重试。"));
+    }
+    Ok(body)
+}
+
+fn parse_comment_page(body: &Value, post_uid: i64, include_replies: bool) -> Value {
+    let items: Vec<Value> = body["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item.is_object())
+        .map(|item| parse_comment(item, post_uid, include_replies))
+        .collect();
+    let total = non_negative_i32(&body["total_number"]);
+    let next_max_id = if items.is_empty() {
+        None
+    } else {
+        integer(&body["max_id"])
+            .filter(|value| *value > 0)
+            .map(|value| value.to_string())
+    };
+    let has_more = next_max_id.is_some();
+    json!({
+        "items": items,
+        "total": total,
+        "nextMaxId": next_max_id,
+        "hasMore": has_more
+    })
+}
+
+fn parse_comment(node: &Value, post_uid: i64, include_replies: bool) -> Value {
+    let id = non_blank_id(node, "idstr", "id");
+    let root_id = {
+        let candidate = non_blank_id(node, "rootidstr", "rootid");
+        if candidate.is_empty() {
+            id.clone()
+        } else {
+            candidate
+        }
+    };
+    let user = &node["user"];
+    let user_uid = to_int(&user["id"]);
+    let avatar = {
+        let large = string(&user["avatar_large"]).trim();
+        if large.is_empty() {
+            string(&user["profile_image_url"]).trim()
+        } else {
+            large
+        }
+    };
+    let like_count = if node.get("like_counts").is_some() {
+        non_negative_i32(&node["like_counts"])
+    } else {
+        non_negative_i32(&node["like_count"])
+    };
+    let (reply_count, replies) = if include_replies {
+        let items: Vec<Value> = node["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|child| child.is_object())
+            .map(|child| parse_comment(child, post_uid, false))
+            .collect();
+        (non_negative_i32(&node["total_number"]), items)
+    } else {
+        (0, Vec::new())
+    };
+    let reply_to = parse_reply_target(&node["reply_comment"]);
+    let created_at = weibo_timestamp(string(&node["created_at"])).unwrap_or_default();
+    let region = strip_tags(string(&node["source"])).trim().to_owned();
+    json!({
+        "id": id,
+        "rootId": root_id,
+        "content": string(&node["text"]),
+        "contentRaw": string(&node["text_raw"]),
+        "createdAt": created_at,
+        "region": region,
+        "liked": node["liked"].as_bool().unwrap_or_default(),
+        "likeCount": like_count,
+        "author": user_uid > 0 && user_uid == post_uid,
+        "likedByAuthor": node["isLikedByMblogAuthor"].as_bool().unwrap_or_default(),
+        "user": {
+            "uid": user_uid,
+            "screenName": string(&user["screen_name"]),
+            "avatar": avatar,
+            "profileUrl": string(&user["profile_url"]),
+            "verified": user["verified"].as_bool().unwrap_or_default()
+        },
+        "pics": parse_comment_pics(node),
+        "replyCount": reply_count,
+        "replies": replies,
+        "replyTo": reply_to
+    })
+}
+
+fn parse_reply_target(reply: &Value) -> Value {
+    if !reply.is_object() {
+        return Value::Null;
+    }
+    let comment_id = non_blank_id(reply, "idstr", "id");
+    let user = &reply["user"];
+    let uid = to_int(&user["id"]);
+    let screen_name = string(&user["screen_name"]);
+    if comment_id.is_empty() && screen_name.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "commentId": comment_id,
+        "uid": uid,
+        "screenName": screen_name
+    })
+}
+
+fn parse_comment_pics(node: &Value) -> Vec<Value> {
+    let mut pics = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in node["url_struct"].as_array().into_iter().flatten() {
+        let Some(pic_infos) = entry["pic_infos"].as_object() else {
+            continue;
+        };
+        if pic_infos.is_empty() {
+            continue;
+        }
+        let pic_ids = entry["pic_ids"].as_array();
+        if let Some(ids) = pic_ids.filter(|ids| !ids.is_empty()) {
+            for pid in ids.iter().filter_map(Value::as_str).map(str::trim) {
+                if !pid.is_empty()
+                    && seen.insert(pid.to_owned())
+                    && let Some(info) = pic_infos.get(pid)
+                    && let Some(view) = build_comment_pic(pid, info)
+                {
+                    pics.push(view);
+                }
+            }
+        } else {
+            for (pid, info) in pic_infos {
+                if !pid.is_empty()
+                    && seen.insert(pid.clone())
+                    && let Some(view) = build_comment_pic(pid, info)
+                {
+                    pics.push(view);
+                }
+            }
+        }
+    }
+    if pics.is_empty() && node["pic"].is_object() {
+        let pid = string(&node["pic"]["pid"]).trim();
+        let pid = if pid.is_empty() { "comment-pic" } else { pid };
+        if let Some(view) = build_comment_pic(pid, &node["pic"]) {
+            pics.push(view);
+        }
+    }
+    pics
+}
+
+fn build_comment_pic(pid: &str, info: &Value) -> Option<Value> {
+    if !info.is_object() {
+        return None;
+    }
+    let thumbnail = first_comment_image(info, &["bmiddle", "thumbnail", "large"]);
+    let original = first_comment_image(
+        info,
+        &["woriginal", "largest", "original", "large", "bmiddle"],
+    );
+    let mut thumb_url = thumbnail
+        .map(|value| proxy_comment_image(string(&value["url"])))
+        .unwrap_or_default();
+    let mut orig_url = original
+        .map(|value| proxy_comment_image(string(&value["url"])))
+        .unwrap_or_default();
+    if thumb_url.is_empty() && orig_url.is_empty() {
+        return None;
+    }
+    if thumb_url.is_empty() {
+        thumb_url = orig_url.clone();
+    }
+    if orig_url.is_empty() {
+        orig_url = thumb_url.clone();
+    }
+    Some(json!({
+        "pid": pid,
+        "thumbnailWidth": thumbnail.map(|value| non_negative_i32(&value["width"])).unwrap_or_default(),
+        "thumbnailHeight": thumbnail.map(|value| non_negative_i32(&value["height"])).unwrap_or_default(),
+        "originalWidth": original.map(|value| non_negative_i32(&value["width"])).unwrap_or_default(),
+        "originalHeight": original.map(|value| non_negative_i32(&value["height"])).unwrap_or_default(),
+        "thumbnailUrl": thumb_url,
+        "originalUrl": orig_url
+    }))
+}
+
+fn first_comment_image<'a>(info: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    for key in keys {
+        let candidate = &info[*key];
+        if candidate.is_object() && !string(&candidate["url"]).trim().is_empty() {
+            return Some(candidate);
+        }
+    }
+    if !string(&info["url"]).trim().is_empty() {
+        Some(info)
+    } else {
+        None
+    }
+}
+
+fn proxy_comment_image(raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let normalized = if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    let Ok(parsed) = reqwest::Url::parse(&normalized) else {
+        return String::new();
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !parsed
+            .host_str()
+            .is_some_and(|host| host.to_ascii_lowercase().ends_with(".sinaimg.cn"))
+    {
+        return String::new();
+    }
+    format!("/chat/image?url={}", encode(&normalized))
+}
+
+fn non_blank_id(node: &Value, primary: &str, fallback: &str) -> String {
+    let value = string(&node[primary]).trim();
+    if !value.is_empty() {
+        return value.to_owned();
+    }
+    if let Some(parsed) = integer(&node[fallback]) {
+        return parsed.to_string();
+    }
+    string(&node[fallback]).trim().to_owned()
+}
+
+fn non_negative_i32(value: &Value) -> i32 {
+    let number = integer(value).unwrap_or_default();
+    if number <= 0 {
+        0
+    } else {
+        i32::try_from(number).unwrap_or(i32::MAX)
+    }
 }
 
 async fn like_success(response: reqwest::Response) -> ApiResult<Value> {

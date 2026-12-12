@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.CalendarView;
 import xyz.fz.weibo.domain.MediaBinary;
+import xyz.fz.weibo.domain.PostCommentPage;
 import xyz.fz.weibo.domain.PostHistoryStatus;
 import xyz.fz.weibo.domain.PostLikeState;
 import xyz.fz.weibo.domain.PostQueryResult;
@@ -113,6 +114,34 @@ public class PostController {
     @PostMapping("/like")
     public ResponseEntity<Void> setLike(@RequestParam String mblogId, @RequestParam boolean liked) {
         postService.setLike(mblogId, liked);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/comments")
+    public ResponseEntity<PostCommentPage> queryComments(
+            @RequestParam String mblogId,
+            @RequestParam(required = false) String maxId,
+            @RequestParam(defaultValue = "20") int count) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(postService.queryComments(mblogId, maxId, count));
+    }
+
+    @GetMapping("/commentReplies")
+    public ResponseEntity<PostCommentPage> queryCommentReplies(
+            @RequestParam String mblogId,
+            @RequestParam String rootCommentId,
+            @RequestParam(required = false) String maxId,
+            @RequestParam(defaultValue = "20") int count) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(postService.queryCommentReplies(mblogId, rootCommentId, maxId, count));
+    }
+
+    @PostMapping("/commentLike")
+    public ResponseEntity<Void> setCommentLike(
+            @RequestParam String commentId, @RequestParam boolean liked) {
+        postService.setCommentLike(commentId, liked);
         return ResponseEntity.noContent().build();
     }
 

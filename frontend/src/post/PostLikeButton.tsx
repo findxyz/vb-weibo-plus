@@ -11,18 +11,20 @@ import {
 } from '@tanstack/react-query';
 import { getJson, isUnauthorized } from './queries';
 
-type LikeState = { liked: boolean; count: number };
+type LikeState = { liked: boolean; count: number; commentsCount?: number | null };
 
 export default function PostLikeButton({
   mblogId,
   enabled,
   session,
   onUnauthorized,
+  onCommentsCount,
 }: {
   mblogId: string;
   enabled: boolean;
   session: number;
   onUnauthorized: () => void;
+  onCommentsCount?: (count: number) => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [hasBeenVisible, setHasBeenVisible] = useState(false);
@@ -84,6 +86,11 @@ export default function PostLikeButton({
   useEffect(() => {
     if ([state.error, latest?.error].some(isUnauthorized)) onUnauthorized();
   }, [state.error, latest?.error, onUnauthorized]);
+  useEffect(() => {
+    if (typeof state.data?.commentsCount === 'number') {
+      onCommentsCount?.(state.data.commentsCount);
+    }
+  }, [state.data?.commentsCount, onCommentsCount]);
 
   function click() {
     if (!enabled || !confirmed || client.isMutating({ mutationKey: queryKey, exact: true })) return;

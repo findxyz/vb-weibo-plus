@@ -28,6 +28,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestTemplate;
+import xyz.fz.weibo.api.PostCommentApi;
 import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.api.PostLikeApi;
 import xyz.fz.weibo.client.WeiboCookieHolder;
@@ -74,6 +75,7 @@ class PostLikeIntegrationTest {
                                         100,
                                         200)));
         PostDetailApi detail = new PostDetailApi(client, mapper);
+        PostLikeApi likeApi = new PostLikeApi(client, credential, mapper, detail);
         PostService service =
                 new PostService(
                         null,
@@ -83,7 +85,8 @@ class PostLikeIntegrationTest {
                         new PostMapper(mapper),
                         null,
                         posts,
-                        new PostLikeApi(client, credential, mapper, detail),
+                        likeApi,
+                        new PostCommentApi(client, mapper, likeApi),
                         detail,
                         Runnable::run);
         mvc =
@@ -100,14 +103,15 @@ class PostLikeIntegrationTest {
                 .andRespond(
                         withSuccess(
                                 """
-                                {"ok":1,"idstr":"5316949752945053","attitudes_status":1,"attitudes_count":7}
+                                {"ok":1,"idstr":"5316949752945053","attitudes_status":1,"attitudes_count":7,"comments_count":42}
                                 """,
                                 MediaType.APPLICATION_JSON));
 
         mvc.perform(get("/post/like").param("mblogId", "local-repost"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.liked").value(true))
-                .andExpect(jsonPath("$.count").value(7));
+                .andExpect(jsonPath("$.count").value(7))
+                .andExpect(jsonPath("$.commentsCount").value(42));
         upstream.verify();
     }
 

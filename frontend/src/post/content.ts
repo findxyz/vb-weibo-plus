@@ -44,9 +44,15 @@ export function sanitizedContent(content: string) {
     anchor.setAttribute('target', '_blank');
     anchor.setAttribute('rel', 'noopener');
   }
+  for (const image of doc.querySelectorAll('img')) {
+    const src = image.getAttribute('src') || '';
+    if (src.startsWith('//')) image.setAttribute('src', `https:${src}`);
+    image.setAttribute('referrerpolicy', 'no-referrer');
+    image.setAttribute('loading', 'lazy');
+  }
   return DOMPurify.sanitize(doc.body.innerHTML, {
     USE_PROFILES: { html: true },
-    ADD_ATTR: ['target'],
+    ADD_ATTR: ['target', 'referrerpolicy', 'loading'],
   });
 }
 

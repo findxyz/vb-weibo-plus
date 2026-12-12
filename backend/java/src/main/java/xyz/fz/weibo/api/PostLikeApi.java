@@ -54,11 +54,19 @@ public class PostLikeApi {
                 || count.intValue() < 0) {
             throw new WeiboException("微博点赞状态不完整，请重试。", -1);
         }
-        return new PostLikeState(status.intValue() == 1, count.intValue());
+        return new PostLikeState(
+                status.intValue() == 1,
+                count.intValue(),
+                optionalNonNegativeInt(body.path("comments_count")));
     }
 
     public void setLike(long id, boolean liked) {
         requireId(id);
+        postWithXsrf(
+                STATUS_URL + (liked ? "setLike" : "cancelLike"), Map.of("id", Long.toString(id)));
+    }
+
+    void postWithXsrf(String url, Map<String, String> form) {
         String current = credential.get();
         if (current == null || current.isBlank()) {
             throw new WeiboCookieExpiredException("未登录，请扫码登录后重试。");
@@ -85,12 +93,14 @@ public class PostLikeApi {
         headers.put(HttpHeaders.ORIGIN, "https://weibo.com");
         headers.put(
                 "X-XSRF-TOKEN", UriUtils.decode(cookies.get("XSRF-TOKEN"), StandardCharsets.UTF_8));
-        requireSuccess(
-                client.postFormOnce(
-                        STATUS_URL + (liked ? "setLike" : "cancelLike"),
-                        Map.of("id", Long.toString(id)),
-                        headers,
-                        false));
+        requireSuccess(client.postFormOnce(url, form, headers, false));
+    }
+
+    private Integer optionalNonNegativeInt(JsonNode node) {
+        if (node.isIntegralNumber() && node.canConvertToInt() && node.intValue() >= 0) {
+            return node.intValue();
+        }
+        return null;
     }
 
     private void requireId(long id) {

@@ -1,14 +1,15 @@
 import { ExternalLinkIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { sanitizedContent } from './content';
 import { formatDate } from '../shared/date';
-import type { PostList } from './queries';
+import type { Post, PostList } from './queries';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
 import PostImages from './PostImages';
 import ImageViewer, { type GalleryImage } from './ImageViewer';
 import PostVideo from './PostVideo';
 import { playableVideo } from './video';
 import PostLikeButton from './PostLikeButton';
+import PostComments, { PostCommentsToggleButton } from './PostComments';
 
 function PostContent({
   content,
@@ -38,6 +39,133 @@ function PostContent({
   } catch {
     return <div className={className}>{content}</div>;
   }
+}
+
+function PostCard({
+  post,
+  isTarget,
+  highlighted,
+  targetRef,
+  likeEnabled,
+  likeSession,
+  onUnauthorized,
+  onOpenImages,
+  onOpenInlineImage,
+}: {
+  post: Post;
+  isTarget: boolean;
+  highlighted: boolean;
+  targetRef: React.RefObject<HTMLElement | null>;
+  likeEnabled: boolean;
+  likeSession: number;
+  onUnauthorized: () => void;
+  onOpenImages: (images: GalleryImage[], index: number) => void;
+  onOpenInlineImage: (src: string) => void;
+}) {
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [latestCommentsCount, setLatestCommentsCount] = useState<number>();
+  useEffect(() => {
+    setLatestCommentsCount(undefined);
+  }, [likeSession, post.mblogId]);
+  const handleCommentsCount = useCallback((count: number) => {
+    setLatestCommentsCount(count);
+  }, []);
+  const video = playableVideo(post.video);
+  const retweetVideo = playableVideo(post.retweeted?.video);
+  const postUrl =
+    post.postUrl && /^https?:\/\//i.test(post.postUrl) && URL.canParse(post.postUrl)
+      ? post.postUrl
+      : null;
+  const pureRetweet =
+    !post.content &&
+    !post.pics?.length &&
+    !(post.video?.pageUrl && post.video.coverUrl) &&
+    post.retweeted;
+  const displayCommentsCount =
+    latestCommentsCount !== undefined ? latestCommentsCount : post.commentsCount;
+
+  return (
+    <article
+      ref={isTarget ? targetRef : null}
+      className={`post-card${pureRetweet ? ' pure-retweet' : ''}${highlighted ? ' flash-highlight' : ''}`}
+    >
+      {!pureRetweet && (
+        <BloggerAvatar blogger={post.blogger} className="post-avatar" linkToHomepage />
+      )}
+      <div className="post-body">
+        <header className="post-header">
+          <strong className="post-author">
+            {post.blogger?.screenName || '未知博主'}
+            {post.blogger?.verified && <VerifiedBadge />}
+          </strong>
+        </header>
+        {post.content && <PostContent content={post.content} onOpenImage={onOpenInlineImage} />}
+        {post.pics && <PostImages pics={post.pics} onOpen={onOpenImages} />}
+        {video && video.pageUrl !== retweetVideo?.pageUrl && (
+          <PostVideo video={video} mblogId={post.mblogId} />
+        )}
+        {post.retweeted && (
+          <aside className="post-retweet" aria-label="转发正文">
+            <strong className="post-retweet-author">
+              @{post.retweeted.screenName || '未知用户'}
+            </strong>
+            <PostContent
+              content={post.retweeted.content ?? ''}
+              className="post-retweet-content"
+              onOpenImage={onOpenInlineImage}
+            />
+            {post.retweeted.pics && (
+              <PostImages pics={post.retweeted.pics} retweeted onOpen={onOpenImages} />
+            )}
+            {retweetVideo && <PostVideo video={retweetVideo} mblogId={post.mblogId} retweeted />}
+          </aside>
+        )}
+        <div className="post-actions">
+          <div className="post-meta">
+            <time className="post-time" dateTime={new Date(post.createdAt).toISOString()}>
+              {formatDate(post.createdAt)}
+            </time>
+            {post.region && <span className="post-region">{post.region}</span>}
+            {post.source && <span className="post-source">{post.source}</span>}
+          </div>
+          <div className="post-action-links">
+            <PostLikeButton
+              key={`${post.mblogId}:${likeSession}`}
+              mblogId={post.mblogId}
+              enabled={likeEnabled}
+              session={likeSession}
+              onUnauthorized={onUnauthorized}
+              onCommentsCount={handleCommentsCount}
+            />
+            <PostCommentsToggleButton
+              open={commentsOpen}
+              count={displayCommentsCount}
+              enabled={likeEnabled}
+              onToggle={() => setCommentsOpen((current) => !current)}
+            />
+            {postUrl && (
+              <a className="post-link" href={postUrl} target="_blank" rel="noopener">
+                <ExternalLinkIcon aria-hidden="true" />
+                查看原文
+              </a>
+            )}
+          </div>
+        </div>
+        {commentsOpen && (
+          <PostComments
+            mblogId={post.mblogId}
+            enabled={likeEnabled}
+            session={likeSession}
+            onUnauthorized={onUnauthorized}
+            onTotalChange={handleCommentsCount}
+            onOpenImages={onOpenImages}
+            onOpenInlineImage={onOpenInlineImage}
+            onClose={() => setCommentsOpen(false)}
+          />
+        )}
+      </div>
+    </article>
+  );
 }
 
 export default function PostFeed({
@@ -114,85 +242,20 @@ export default function PostFeed({
   return (
     <>
       {result.items.length === 0 && <p role="status">该日无微博。</p>}
-      {result.items.map((post) => {
-        const video = playableVideo(post.video);
-        const retweetVideo = playableVideo(post.retweeted?.video);
-        const postUrl =
-          post.postUrl && /^https?:\/\//i.test(post.postUrl) && URL.canParse(post.postUrl)
-            ? post.postUrl
-            : null;
-        const pureRetweet =
-          !post.content &&
-          !post.pics?.length &&
-          !(post.video?.pageUrl && post.video.coverUrl) &&
-          post.retweeted;
-        return (
-          <article
-            ref={post.mblogId === targetPostId ? targetRef : null}
-            className={`post-card${pureRetweet ? ' pure-retweet' : ''}${post.mblogId === highlighted ? ' flash-highlight' : ''}`}
-            key={post.mblogId}
-          >
-            {!pureRetweet && (
-              <BloggerAvatar blogger={post.blogger} className="post-avatar" linkToHomepage />
-            )}
-            <div className="post-body">
-              <header className="post-header">
-                <strong className="post-author">
-                  {post.blogger?.screenName || '未知博主'}
-                  {post.blogger?.verified && <VerifiedBadge />}
-                </strong>
-              </header>
-              {post.content && <PostContent content={post.content} onOpenImage={openInlineImage} />}
-              {post.pics && <PostImages pics={post.pics} onOpen={openImages} />}
-              {video && video.pageUrl !== retweetVideo?.pageUrl && (
-                <PostVideo video={video} mblogId={post.mblogId} />
-              )}
-              {post.retweeted && (
-                <aside className="post-retweet" aria-label="转发正文">
-                  <strong className="post-retweet-author">
-                    @{post.retweeted.screenName || '未知用户'}
-                  </strong>
-                  <PostContent
-                    content={post.retweeted.content ?? ''}
-                    className="post-retweet-content"
-                    onOpenImage={openInlineImage}
-                  />
-                  {post.retweeted.pics && (
-                    <PostImages pics={post.retweeted.pics} retweeted onOpen={openImages} />
-                  )}
-                  {retweetVideo && (
-                    <PostVideo video={retweetVideo} mblogId={post.mblogId} retweeted />
-                  )}
-                </aside>
-              )}
-              <div className="post-actions">
-                <div className="post-meta">
-                  <time className="post-time" dateTime={new Date(post.createdAt).toISOString()}>
-                    {formatDate(post.createdAt)}
-                  </time>
-                  {post.region && <span className="post-region">{post.region}</span>}
-                  {post.source && <span className="post-source">{post.source}</span>}
-                </div>
-                <div className="post-action-links">
-                  <PostLikeButton
-                    key={`${post.mblogId}:${likeSession}`}
-                    mblogId={post.mblogId}
-                    enabled={likeEnabled}
-                    session={likeSession}
-                    onUnauthorized={onUnauthorized}
-                  />
-                  {postUrl && (
-                    <a className="post-link" href={postUrl} target="_blank" rel="noopener">
-                      <ExternalLinkIcon aria-hidden="true" />
-                      查看原文
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          </article>
-        );
-      })}
+      {result.items.map((post) => (
+        <PostCard
+          key={post.mblogId}
+          post={post}
+          isTarget={post.mblogId === targetPostId}
+          highlighted={post.mblogId === highlighted}
+          targetRef={targetRef}
+          likeEnabled={likeEnabled}
+          likeSession={likeSession}
+          onUnauthorized={onUnauthorized}
+          onOpenImages={openImages}
+          onOpenInlineImage={openInlineImage}
+        />
+      ))}
       {viewer && (
         <ImageViewer
           images={viewer.images}

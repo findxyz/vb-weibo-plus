@@ -255,3 +255,262 @@ async fn history_range_reports_progress_conflict_partial_failure_and_zero_succes
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn post_comments_replies_and_comment_likes_match_java_contract() {
+    use std::collections::HashMap;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let comment_like_writes = Arc::new(AtomicUsize::new(0));
+    let upstream = Router::new()
+        .route(
+            "/ajax/statuses/show",
+            get(|| async {
+                Json(json!({
+                    "ok": 1,
+                    "idstr": "5316949752945053",
+                    "attitudes_status": 1,
+                    "attitudes_count": 7,
+                    "comments_count": 42
+                }))
+            }),
+        )
+        .route(
+            "/ajax/statuses/buildComments",
+            get(|Query(query): Query<HashMap<String, String>>| async move {
+                if query.get("fetch_level").map(String::as_str) == Some("0") {
+                    assert_eq!(query.get("id").map(String::as_str), Some("5316949752945053"));
+                    assert_eq!(query.get("uid").map(String::as_str), Some("1401527553"));
+                    assert_eq!(query.get("flow").map(String::as_str), Some("0"));
+                    return Json(json!({
+                        "ok": 1,
+                        "total_number": 52,
+                        "max_id": 207_616_128_982_982_i64,
+                        "data": [
+                            {
+                                "idstr": "5375291369456401",
+                                "rootidstr": "5375291369456401",
+                                "created_at": "Sat Dec 12 10:54:42 +0800 2026",
+                                "text": "热评内容",
+                                "text_raw": "热评内容",
+                                "source": "四川",
+                                "liked": true,
+                                "like_counts": 57,
+                                "isLikedByMblogAuthor": true,
+                                "total_number": 3,
+                                "user": {
+                                    "id": 3_256_752_651_i64,
+                                    "screen_name": "热评用户",
+                                    "avatar_large": "https://tvax2.sinaimg.cn/avatar.jpg",
+                                    "profile_url": "/u/3256752651",
+                                    "verified": true
+                                },
+                                "url_struct": [
+                                    {
+                                        "pic_ids": ["pid1", "pid2"],
+                                        "pic_infos": {
+                                            "pid1": {
+                                                "bmiddle": {"url": "https://wx2.sinaimg.cn/bmiddle/pid1.jpg", "width": 440, "height": 661},
+                                                "woriginal": {"url": "https://wx2.sinaimg.cn/woriginal/pid1.jpg", "width": "1290", "height": "1940"}
+                                            },
+                                            "pid2": {
+                                                "thumbnail": {"url": "https://wx4.sinaimg.cn/thumbnail/pid2.jpg", "width": 100, "height": 120},
+                                                "large": {"url": "https://wx4.sinaimg.cn/large/pid2.jpg", "width": 1080, "height": 1278}
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "pic_ids": ["pid1"],
+                                        "pic_infos": {
+                                            "pid1": {
+                                                "bmiddle": {"url": "https://wx2.sinaimg.cn/bmiddle/pid1.jpg", "width": 440, "height": 661}
+                                            }
+                                        }
+                                    }
+                                ],
+                                "comments": [
+                                    {
+                                        "idstr": "5375332557262127",
+                                        "rootidstr": "5375291369456401",
+                                        "created_at": "Sat Dec 12 11:00:00 +0800 2026",
+                                        "text": "博主回复",
+                                        "text_raw": "博主回复",
+                                        "source": "北京",
+                                        "liked": false,
+                                        "like_count": 9,
+                                        "user": {
+                                            "id": 1_401_527_553_i64,
+                                            "screen_name": "博主本人",
+                                            "profile_image_url": "https://tvax1.sinaimg.cn/author.jpg",
+                                            "profile_url": "/u/1401527553",
+                                            "verified": false
+                                        },
+                                        "reply_comment": {
+                                            "idstr": "5375291369456401",
+                                            "user": {"id": 3_256_752_651_i64, "screen_name": "热评用户"}
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    }));
+                }
+                assert_eq!(query.get("fetch_level").map(String::as_str), Some("1"));
+                assert_eq!(query.get("id").map(String::as_str), Some("5375291369456401"));
+                assert_eq!(query.get("max_id").map(String::as_str), Some("12345"));
+                Json(json!({
+                    "ok": 1,
+                    "total_number": 2,
+                    "max_id": 0,
+                    "data": [
+                        {
+                            "idstr": "5375332557262999",
+                            "rootidstr": "5375291369456401",
+                            "created_at": "Sat Dec 12 11:10:00 +0800 2026",
+                            "text": "楼中楼回复",
+                            "text_raw": "楼中楼回复",
+                            "source": "广东",
+                            "liked": false,
+                            "like_counts": 4,
+                            "user": {"id": 999, "screen_name": "路人"}
+                        }
+                    ]
+                }))
+            }),
+        )
+        .route(
+            "/",
+            get(|| async { ([("set-cookie", "XSRF-TOKEN=token%2Bvalue; Path=/")], "home") }),
+        )
+        .route(
+            "/ajax/statuses/updateLike",
+            post(
+                |State(writes): State<Arc<AtomicUsize>>, headers: HeaderMap, body: String| async move {
+                    assert_eq!(body, "object_id=5375291369456401&object_type=comment");
+                    assert_eq!(headers["x-xsrf-token"], "token+value");
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"ok": 1}))
+                },
+            ),
+        )
+        .route(
+            "/ajax/statuses/destroyLike",
+            post(
+                |State(writes): State<Arc<AtomicUsize>>, headers: HeaderMap, body: String| async move {
+                    assert_eq!(body, "object_id=5375332557262127&object_type=comment");
+                    assert_eq!(headers["x-xsrf-token"], "token+value");
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"ok": 1}))
+                },
+            ),
+        )
+        .with_state(comment_like_writes.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = AppState::new(Config {
+        database_path: temp.path().join("comments.db"),
+        cookie_file: temp.path().join(".weibo_cookie.txt"),
+        weibo_origin: Some(origin),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    state.credential.set(Some("SUB=fixture".into())).unwrap();
+    state
+        .db
+        .run(|db| {
+            db.execute_batch(
+                "INSERT INTO bloggers(uid, screen_name, verified) VALUES (1401527553, '博主本人', 1);
+                 INSERT INTO posts(mblogid, post_id, uid, content, comments_count, created_at, saved_at)
+                     VALUES ('local-post', 5316949752945053, 1401527553, '正文', 5, 1786896000000, 1);",
+            )
+        })
+        .await
+        .unwrap();
+    let router = app(state);
+
+    let (status, like_state) = json_response(router.clone(), "/post/like?mblogId=local-post").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(like_state["liked"], true);
+    assert_eq!(like_state["count"], 7);
+    assert_eq!(like_state["commentsCount"], 42);
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::get("/post/comments?mblogId=local-post")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let comments: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(comments["total"], 52);
+    assert_eq!(comments["nextMaxId"], "207616128982982");
+    assert_eq!(comments["hasMore"], true);
+    assert_eq!(comments["items"][0]["id"], "5375291369456401");
+    assert_eq!(comments["items"][0]["likeCount"], 57);
+    assert_eq!(comments["items"][0]["likedByAuthor"], true);
+    assert_eq!(comments["items"][0]["pics"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        comments["items"][0]["pics"][0]["thumbnailUrl"],
+        "/chat/image?url=https%3A%2F%2Fwx2.sinaimg.cn%2Fbmiddle%2Fpid1.jpg"
+    );
+    assert_eq!(comments["items"][0]["replies"][0]["author"], true);
+    assert_eq!(comments["items"][0]["replies"][0]["likeCount"], 9);
+
+    let (status, replies) = json_response(
+        router.clone(),
+        "/post/commentReplies?mblogId=local-post&rootCommentId=5375291369456401&maxId=12345&count=10",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replies["total"], 2);
+    assert_eq!(replies["hasMore"], false);
+    assert_eq!(replies["nextMaxId"], Value::Null);
+    assert_eq!(replies["items"][0]["id"], "5375332557262999");
+
+    let post_form = |uri: &str, form: &'static str| {
+        Request::post(uri)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap()
+    };
+    let liked = router
+        .clone()
+        .oneshot(post_form(
+            "/post/commentLike",
+            "commentId=5375291369456401&liked=true",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(liked.status(), StatusCode::NO_CONTENT);
+    let cancelled = router
+        .clone()
+        .oneshot(post_form(
+            "/post/commentLike",
+            "commentId=5375332557262127&liked=false",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+    assert_eq!(comment_like_writes.load(Ordering::SeqCst), 2);
+
+    let (status, _) = json_response(router.clone(), "/post/comments?mblogId=missing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) =
+        json_response(router, "/post/comments?mblogId=local-post&maxId=invalid").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    server.abort();
+}

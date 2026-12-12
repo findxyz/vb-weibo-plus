@@ -19,6 +19,15 @@ POST {{host}}/post/like?mblogId=R8070kHp4&liked=true
 ### 取消外层微博的点赞
 POST {{host}}/post/like?mblogId=R8070kHp4&liked=false
 
+### 查询外层微博一级评论（按热度，翻页传 maxId）
+GET {{host}}/post/comments?mblogId=R8070kHp4&count=20
+
+### 查询某条一级评论的楼中楼回复（按热度，翻页传 maxId）
+GET {{host}}/post/commentReplies?mblogId=R8070kHp4&rootCommentId=5375291369456401&count=20
+
+### 点赞或取消点赞一级评论／楼中楼（真实操作当前账号，成功返回 204）
+POST {{host}}/post/commentLike?commentId=5375291369456401&liked=true
+
 ### 查询全部本地微博：第 1 页
 GET {{host}}/post/list?page=1&size=100
 

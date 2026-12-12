@@ -22,6 +22,7 @@ import org.springframework.web.client.ResponseExtractor;
 import xyz.fz.weibo.api.DirectMediaApi;
 import xyz.fz.weibo.api.LongTextApi;
 import xyz.fz.weibo.api.MyBlogApi;
+import xyz.fz.weibo.api.PostCommentApi;
 import xyz.fz.weibo.api.PostDetailApi;
 import xyz.fz.weibo.api.PostLikeApi;
 import xyz.fz.weibo.api.SearchProfileApi;
@@ -33,6 +34,7 @@ import xyz.fz.weibo.domain.CalendarView;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.PicInfo;
 import xyz.fz.weibo.domain.Post;
+import xyz.fz.weibo.domain.PostCommentPage;
 import xyz.fz.weibo.domain.PostHistoryStatus;
 import xyz.fz.weibo.domain.PostHistoryStatus.Phase;
 import xyz.fz.weibo.domain.PostLikeState;
@@ -70,6 +72,7 @@ public class PostService {
     private final BloggerRepository bloggerRepository;
     private final PostRepository postRepository;
     private final PostLikeApi postLikeApi;
+    private final PostCommentApi postCommentApi;
     private final PostDetailApi postDetailApi;
     private final TaskExecutor taskExecutor;
     private boolean rangeRunning;
@@ -84,6 +87,7 @@ public class PostService {
             BloggerRepository bloggerRepository,
             PostRepository postRepository,
             PostLikeApi postLikeApi,
+            PostCommentApi postCommentApi,
             PostDetailApi postDetailApi,
             @Qualifier("applicationTaskExecutor") TaskExecutor taskExecutor) {
         this.myBlogApi = myBlogApi;
@@ -94,6 +98,7 @@ public class PostService {
         this.bloggerRepository = bloggerRepository;
         this.postRepository = postRepository;
         this.postLikeApi = postLikeApi;
+        this.postCommentApi = postCommentApi;
         this.postDetailApi = postDetailApi;
         this.taskExecutor = taskExecutor;
     }
@@ -105,6 +110,21 @@ public class PostService {
     public void setLike(String mblogId, boolean liked) {
         long postId = findPost(mblogId).postId();
         postLikeApi.setLike(postId, liked);
+    }
+
+    public PostCommentPage queryComments(String mblogId, String maxId, int count) {
+        Post post = findPost(mblogId);
+        return postCommentApi.queryComments(post.postId(), post.uid(), maxId, count);
+    }
+
+    public PostCommentPage queryCommentReplies(
+            String mblogId, String rootCommentId, String maxId, int count) {
+        Post post = findPost(mblogId);
+        return postCommentApi.queryReplies(rootCommentId, post.uid(), maxId, count);
+    }
+
+    public void setCommentLike(String commentId, boolean liked) {
+        postCommentApi.setLike(commentId, liked);
     }
 
     public SaveResult saveIncremental(long uid) {
