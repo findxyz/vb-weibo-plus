@@ -1,3 +1,18 @@
-# Single-user local tool
+# 单用户本地工具
 
-This project is a single-user, locally-run tool: one operator drives one Weibo account's credentials, served by a local Spring Boot web app for manual invocation. No multi-tenant account isolation, no auth on the controllers, no concurrency isolation between accounts. Chosen because QR-code login requires a human scan, credentials live in a single `.weibo_cookie.txt`, and the spec has no multi-account concept. Reversing to multi-user would require account-scoped credential storage, controller auth, and concurrency isolation.
+**决策**
+
+本项目定位为单用户、本机运行的微博客户端：由一名操作者管理单个微博账号的 Credential，通过本地后端（Java 或 Rust 任选其一，见 ADR-0011）提供网页界面供本机使用。
+
+- 不做多租户账号隔离，不做账号间并发隔离；
+- 本地 HTTP 控制器不设鉴权，后端默认仅绑定 `127.0.0.1`。
+
+**理由与权衡**
+
+- 扫码登录必须由人眼和手机完成；
+- 登录态保存在单个 `.weibo_cookie.txt` 中，项目也没有多账号需求；
+- 去掉多用户与鉴权层，可显著简化本地部署与前后端实现。
+
+**回退代价**
+
+改为多用户服务需要引入按账号隔离的 Credential 存储、控制器鉴权以及多账号并发控制。

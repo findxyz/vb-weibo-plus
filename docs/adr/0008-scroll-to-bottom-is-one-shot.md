@@ -1,7 +1,16 @@
-# Scroll-to-bottom is a one-shot action by default
+# 群聊页“滚到底部”默认只执行一次，不自动开启跟随
 
-Opening or refreshing the chat page, or selecting a group, lands at the newest messages once with following off. Late-loading media and attitude rows are compensated while that action settles. With following off, new Group Messages arriving through View Refresh or Catch-up are announced for the user to jump to. Reading position is kept within the current page instance.
+**决策**
 
-Manually scrolling to the bottom or clicking either the new-messages pill or the scroll-bottom button turns following on for the current group. While following, new Group Messages and late-loading content keep the viewport at the bottom. Scrolling up or hiding the page turns following off. A visible chat keeps following when another window takes focus. After the page becomes visible again, Catch-up preserves the reading position. Automatic scrolling during list layout preserves the current following state.
+打开或刷新群聊页，或切换群聊时，视口仅一次性定位到最新消息，默认**不开启**跟随（following）模式；定位稳定期间，会补偿晚加载的媒体与表态行导致的高度变化。
 
-An earlier follow mode enabled itself on open and resumed following on re-entry while the user was reading history. A later revision restored the reading position across page loads, where stale anchors could send every refresh paging through days of history. One-shot scrolling remains the default on open, and following requires a deliberate return to the latest messages after leaving the page.
+- **未开启跟随**：通过 View Refresh 或 Catch-up 到达的新 Group Messages 只显示“新消息”提示，由用户决定是否跳转；阅读位置仅在当前页面实例内保持。
+- **开启跟随**：仅当用户手动滚到底部、点击“新消息”浮标或点击“回到底部”按钮时，才为当前群开启跟随。开启期间，新消息和晚加载内容会让视口继续贴底。
+- **退出跟随**：向上滚动或隐藏页面（切换标签页／最小化）会关闭跟随；若群聊页仍可见而仅由其他窗口抢走焦点，则保持跟随。
+- **回归与重排**：页面重新可见后，Catch-up 会保持当前阅读位置；列表布局触发的自动滚动不改变当前跟随状态。
+
+**理由与权衡**
+
+- 早期版本打开即自动跟随，并在切回页面时恢复跟随，会打断用户正在回看的历史阅读。
+- 后续一度尝试跨刷新恢复阅读位置，但过旧的锚点会导致每次刷新都向回翻好几天的历史记录。
+- 改为“默认一次性滚底 + 显式操作才跟随”后，既保证首次进入看到最新消息，又避免阅读历史时被新消息强制拉走。

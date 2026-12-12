@@ -1,7 +1,23 @@
-# Historical Capture is fire-and-forget from the browse UI
+# 群聊历史补采采用“即发即忘”异步模式
 
-Triggering a Historical Capture (a backwards pull of earlier Group Messages) from the Historical Browse modal returns immediately and runs the pull on a backend `@Async` thread, with no progress feedback to the browser. The operator must manually re-query the modal to see newly captured messages. The pull reuses `saveBySince(gid, sinceTime, beforeMid)` - now itself `@Async void` - with `beforeMid` left null so the method resolves the local `min_mid` itself and skips already-captured messages rather than re-fetching them from Weibo; an empty group (no local messages, `min_mid == 0`) falls back to a null cursor and fetches the latest batch first.
+**决策**
 
-The `POST /chat/since` endpoint is the single entry point: it binds gid and a Shanghai-time `sinceTime`, delegates to `saveBySince`, and returns `204 No Content` without waiting. There is no separate capture endpoint - `saveBySince` serves both the (now async) historical-capture path and retains its lock-protected backfill loop. Chosen because the alternatives were worse for a single-user local tool. A synchronous blocking call would hang the HTTP request for minutes while the pull loop sleeps 200-2000ms per page against Weibo rate limits; an async-task-plus-progress-polling scheme would add a task-status store and a polling endpoint for a feature whose result the operator can see by re-running a local query. Fire-and-forget keeps the surface to one endpoint and one button. Resolving `min_mid` inside `saveBySince` (rather than in a wrapper) means every caller benefits from skipping the already-captured range, which the loop would otherwise re-walk from the newest message whenever `beforeMid` is null (insertIfAbsent keeps it correct, just wasteful).
+在 Historical Browse 弹窗中触发 Historical Capture（向更早时间补采群消息）时，接口立即返回，后台异步执行拉取，不向浏览器回传实时进度；操作者需要再次查询历史记录以查看新采集到的消息。
 
-The surprising part a future reader must understand: `saveBySince` is `@Async void`, so neither its `SaveResult` nor any exception reaches the caller - the HTTP layer always returns 204, even when `saveBySinceLock.tryLock()` loses to a concurrent capture and pulls nothing, and the UI gives no signal that the capture finished or how much it fetched. Each pulled page is logged (`群 {gid} 历史同步：新增消息 {n} 条，忽略 {n} 条，最旧消息时间 {ts}`) so progress is observable in server logs only. Both choices are deliberate, because in this tooling the operator re-checks the browse list and the next periodic `SyncTask` run is unaffected.
+- 统一入口为 `POST /chat/since`：接收 `gid`、上海时区的 `sinceTime` 以及可选的 `beforeMid`，触发异步补采后立即返回 `204 No Content`。
+- `saveBySince` 内部持互斥锁防重；当 `beforeMid` 为空时，自动查询本地 `min_mid` 作为起点，跳过已采集区间，避免从最新消息重扫（本地无消息、`min_mid == 0` 时退化为空游标，从最新一批开始）。
+
+**理由与权衡**
+
+对单用户本地工具而言，其他方案代价过高：
+
+- **同步阻塞**：面对微博限流，每页拉取需休眠 200–2000 ms，同步请求会挂起数分钟；
+- **任务表 + 进度轮询**：要额外维护任务状态存储与轮询接口，而操作者只需重新查询本地列表就能看到结果。
+
+把 `min_mid` 解析下沉到 `saveBySince` 内部后，所有调用方都能自动跳过已采集区间，避免依赖 `insertIfAbsent` 做无效重扫。
+
+**边界与注意事项**
+
+- Java 侧 `saveBySince` 是 `@Async void`（Rust 侧为后台异步任务），拉取结果和异常都不会返回给 HTTP 调用方；即使并发触发时锁竞争失败直接跳过，HTTP 仍返回 `204`。
+- 进度仅在服务端日志中可见（每页输出新增条数、忽略条数与最旧消息时间）。
+- 这一取舍不会影响周期性后台同步任务。

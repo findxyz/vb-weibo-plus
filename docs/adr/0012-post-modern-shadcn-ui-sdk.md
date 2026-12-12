@@ -1,9 +1,23 @@
-# post 页面改为基于 UI SDK 的现代 shadcn/ui 风格
+# 本地微博页采用三栏工作台、方格日历与基于 UI SDK 的现代 shadcn/ui 风格
 
-2026-11-28，用户要求将微博页面（`frontend/src/post/`）切换为现代 shadcn/ui 风格，并接入 UI SDK（`@ui-sdk/react` 与 `@ui-sdk/core`）。此决策替代 ADR-0009 与 ADR-0010 中的星空背景皮肤与原生 emoji 控件样式，不改变现有后端接口、查询范围、连续阅读、历史同步及群聊（`chat`）皮肤。
+**决策**
 
-交互组件统一迁移至 `@ui-sdk/react` 无样式原语与 `lucide-react` 矢量图标：模态窗口（添加博主、同步历史、高级搜索、原图查看器）使用 `Dialog`，表单项使用 `Field` 与 `Input`，博主搜索使用 `InputGroup` 与 `InputClear`，右侧日期面板使用 `Calendar` 网格与 `Select` 自定义年月下拉，点赞使用 `Toggle`（未知态使用禁用 `Button`），头像使用 `Avatar`，同步进度使用 `Progress`。
+本地微博页（`frontend/src/post/`）采用全视口三栏工作台布局、按日聚合的方格月历导航，以及基于 `@ui-sdk/react` 与 `lucide-react` 的现代极简 shadcn/ui 风格（预设 `b1ZjA4vKa`：`base-lyra`、`taupe` 暖灰中性色 + 皇家蓝主强调色），支持浅色／深色主题切换并持久化到本地存储。
 
-样式全部保持在自包含的 `frontend/src/post/post.css` 中，不引入 Tailwind CSS，避免全局样式重置渗入 `chat.css` 并继续通过 `check-boundaries.mjs` 的单文件 CSS 令牌检查。顶部声明 `@layer ui-sdk;`，色板采用用户指定的 shadcn/ui 预设 `b1ZjA4vKa`（`base-lyra`、`taupe` 暖灰中性色与蓝色主强调色，原生 `oklch()` 浅色／深色语义令牌），在右上角提供浅色／深色主题切换并持久化至本地存储。移除已废弃的 `frontend/src/post/assets/starry-sky.png`。
+**布局与导航规则**
 
-页面保持 900×560 最小窗口与全视口三栏工作台布局（左栏博主管理、中栏微博流、右栏日期面板），统一 64px 顶栏和 1px 细分隔线，宽屏下正文列限制最大阅读宽度以改善长文可读性。阅读正文继续保持 15px／24px 与 `QuoteFallback` 引号回退。
+- **三栏结构与最小窗口**：最小视口 900×560，全视口铺满，三栏统一 64px 顶栏和 1px 细分隔线；常规宽屏为左栏博主管理 312px／中栏微博流自适应（正文最大阅读宽度 760px）／右栏日期面板 280px，窄屏（≤ 1100px）收为 260px／自适应／248px。
+- **按日读取与连续滚动**：移除传统顶部筛选栏与底部分页，改由 `GET /post/calendar` 聚合各日数量；选中日期后通过 `/post/list` 一次加载当日微博，滚到底部自动追加更早的有微博日期。关键词筛选由顶栏右侧的“高级搜索”弹窗承担，命中定位自动切换到对应年月。
+- **方格月历**：星期一开头，支持年月下拉选择与前后月切换；导航月份只改本地视图不发请求；无微博日期禁用，有微博日期显示圆点；重复点击当前日期重新读取本地数据。
+- **同步历史入口**：“同步历史”按钮常驻于“添加博主”旁，选中“全部博主”时禁用，选中单个博主后可用，提交后按范围快照防重执行。
+
+**组件与样式边界**
+
+- 交互组件统一使用 `@ui-sdk/react` 无样式原语（`Avatar`、`Button`、`Calendar`、`Dialog`、`Field`、`Input`、`Popover`、`Progress`、`Select`、`Toggle`）与 `lucide-react` 矢量图标。
+- 全部样式自包含于 `frontend/src/post/post.css`，顶部声明 `@layer ui-sdk;`，不引入 Tailwind CSS，避免全局样式重置渗入 `chat.css`，并继续通过 `check-boundaries.mjs` 的单文件 CSS 令牌完整性校验。
+- 正文保持 15px／24px（转发 14px／24px）与 `QuoteFallback` 引号字体回退。完整令牌定义见 [DESIGN.md](../design/DESIGN.md)。
+
+**理由与权衡**
+
+- 相比旧版日期树和星空皮肤，三栏工作台 + 方格日历兼顾信息密度与长文可读性，无样式 UI SDK 原语统一了键盘导航、焦点管理与 ARIA 语义，同时保持两页皮肤彻底隔离。
+- 完整替代原星空壁纸与原生 emoji 控件方案，不改变后端接口、后台采集与群聊（`chat`）皮肤。

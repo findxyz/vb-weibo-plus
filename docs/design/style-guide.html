@@ -20,7 +20,7 @@
       --font-body:    -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
       --font-mono:    ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace;
       --font-app:     Tahoma, "Microsoft YaHei", "Microsoft JhengHei", SimSun, sans-serif;
-      --font-post-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-post-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       --font-post:    QuoteFallback, system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
 
       --fs-h1: clamp(40px, 5vw, 64px);
@@ -36,7 +36,7 @@
       --radius: 10px; --radius-lg: 16px;
 
       /* 皮肤 A · 蔚蓝拟物（chat.css） */
-      --a-primary: #086ce0;      --a-primary-strong: #034fbf;  --a-primary-soft: #dff0ff;
+      --a-accent: #086ce0;       --a-accent-strong: #034fbf;   --a-accent-soft: #dff0ff;
       --a-surface: #ffffff;      --a-surface-subtle: #f3f8fc;
       --a-border: #98bde0;       --a-border-strong: #6f9fc9;
       --a-text: #101820;         --a-muted: #607486;           --a-danger: #b42318;
@@ -67,32 +67,49 @@
       --a-search-border: #8badca;
       --a-input-inset: inset 0 1px 2px rgb(35 77 110 / 12%);
       --a-row-line: #d2e1ec;     --a-hover-veil: rgb(255 255 255 / 48%);
+      --a-emoji-hover: #eef4fb;
       --a-mark: #fff0a8;         --a-amber-bg: #fff8d9;        --a-amber-deep: #e5a11b;
       --a-paused-text: #9a6200;  --a-paused-bg: #fff7e6;
       --a-hint-ok: #52c41a;      --a-hint-err: #f5222d;
 
       /* 皮肤 B · 现代极简 shadcn/ui（post.css · preset b1ZjA4vKa · base-lyra · taupe + 皇家蓝） */
-      --p-bg: oklch(1 0 0);                    --p-sidebar: oklch(0.986 0.002 67.8);  --p-card: oklch(1 0 0);
-      --p-fg: oklch(0.147 0.004 49.3);         --p-primary: oklch(0.488 0.243 264.376); --p-primary-fg: oklch(0.97 0.014 254.604);
-      --p-primary-soft: oklch(0.955 0.028 258); --p-sidebar-primary: oklch(0.546 0.245 262.881);
-      --p-secondary: oklch(0.96 0.002 17.2);   --p-secondary-fg: oklch(0.214 0.009 43.1);
-      --p-muted: oklch(0.96 0.002 17.2);       --p-muted-fg: oklch(0.51 0.02 43.1);
-      --p-accent: oklch(0.96 0.002 17.2);      --p-accent-fg: oklch(0.214 0.009 43.1);
-      --p-border: oklch(0.922 0.005 34.3);     --p-input: oklch(0.84 0.008 38);       --p-ring: oklch(0.546 0.245 262.881);
-      --p-link: oklch(0.488 0.243 264.376);    --p-destructive: oklch(0.577 0.245 27.325);
-      --p-verified: oklch(0.666 0.179 58.318); --p-success: oklch(0.527 0.154 150.069);
-      --p-mark-bg: oklch(0.945 0.129 101.54);  --p-highlight: oklch(0.945 0.036 258);
-      --p-shadow-xs: 0 1px 2px rgb(9 9 11 / 5%);
+      --p-surface: oklch(1 0 0);                    --p-bg: oklch(0.986 0.002 67.8);
+      --p-card: oklch(1 0 0);                       --p-popover: oklch(1 0 0);
+      --p-surface-muted: oklch(0.96 0.002 17.2);    --p-surface-hover: oklch(0.935 0.004 34.3);
+      --p-text: oklch(0.147 0.004 49.3);            --p-text-secondary: oklch(0.214 0.009 43.1);
+      --p-muted: oklch(0.51 0.02 43.1);             --p-placeholder: oklch(0.547 0.021 43.1);
+      --p-primary: oklch(0.488 0.243 264.376);      --p-primary-fg: oklch(0.97 0.014 254.604);
+      --p-primary-hover: oklch(0.424 0.199 265.638);--p-primary-soft: oklch(0.955 0.028 258);
+      --p-sidebar-primary: oklch(0.546 0.245 262.881);
+      --p-accent: oklch(0.96 0.002 17.2);
+      --p-border: oklch(0.922 0.005 34.3);          --p-border-strong: oklch(0.84 0.008 38);
+      --p-ring: oklch(0.546 0.245 262.881);         --p-ring-soft: oklch(0.546 0.245 262.881 / 20%);
+      --p-link: oklch(0.488 0.243 264.376);         --p-destructive: oklch(0.577 0.245 27.325);
+      --p-verified: oklch(0.666 0.179 58.318);      --p-success: oklch(0.527 0.154 150.069);
+      --p-highlight-bg: oklch(0.945 0.129 101.54);  --p-highlight-fg: oklch(0.147 0.004 49.3);
+      --p-highlight-flash: oklch(0.945 0.036 258);
+      --p-shadow-sm: 0 1px 2px rgb(9 9 11 / 5%);
       --p-shadow-md: 0 6px 16px rgb(9 9 11 / 9%), 0 1px 3px rgb(9 9 11 / 5%);
       --p-shadow-lg: 0 20px 44px rgb(9 9 11 / 16%), 0 4px 12px rgb(9 9 11 / 6%);
 
-      --pd-bg: oklch(0.147 0.004 49.3);        --pd-sidebar: oklch(0.214 0.009 43.1); --pd-popover: oklch(0.214 0.009 43.1);
-      --pd-fg: oklch(0.986 0.002 67.8);        --pd-primary: oklch(0.424 0.199 265.638); --pd-primary-fg: oklch(0.97 0.014 254.604);
-      --pd-primary-soft: oklch(0.28 0.075 262); --pd-sidebar-primary: oklch(0.623 0.214 259.815);
-      --pd-muted: oklch(0.268 0.011 36.5);     --pd-muted-fg: oklch(0.714 0.014 41.2);
-      --pd-border: oklch(1 0 0 / 10%);         --pd-input: oklch(1 0 0 / 18%);        --pd-ring: oklch(0.623 0.214 259.815);
-      --pd-link: oklch(0.707 0.165 254.624);   --pd-destructive: oklch(0.704 0.191 22.216);
-      --pd-verified: oklch(0.769 0.188 70.08); --pd-success: oklch(0.792 0.209 151.711); --pd-highlight: oklch(0.26 0.068 262);
+      --pd-surface: oklch(0.147 0.004 49.3);        --pd-bg: oklch(0.214 0.009 43.1);
+      --pd-card: oklch(0.214 0.009 43.1);           --pd-popover: oklch(0.214 0.009 43.1);
+      --pd-surface-muted: oklch(0.268 0.011 36.5);  --pd-surface-hover: oklch(0.315 0.012 38);
+      --pd-text: oklch(0.986 0.002 67.8);           --pd-text-secondary: oklch(0.85 0.008 45);
+      --pd-muted: oklch(0.714 0.014 41.2);
+      --pd-primary: oklch(0.424 0.199 265.638);     --pd-primary-fg: oklch(0.97 0.014 254.604);
+      --pd-primary-hover: oklch(0.488 0.243 264.376);--pd-primary-soft: oklch(0.28 0.075 262);
+      --pd-sidebar-primary: oklch(0.623 0.214 259.815);
+      --pd-accent: oklch(0.268 0.011 36.5);
+      --pd-border: oklch(1 0 0 / 10%);              --pd-border-strong: oklch(1 0 0 / 18%);
+      --pd-ring: oklch(0.623 0.214 259.815);        --pd-ring-soft: oklch(0.623 0.214 259.815 / 26%);
+      --pd-link: oklch(0.707 0.165 254.624);        --pd-destructive: oklch(0.704 0.191 22.216);
+      --pd-verified: oklch(0.769 0.188 70.08);      --pd-success: oklch(0.792 0.209 151.711);
+      --pd-highlight-bg: oklch(0.476 0.114 61.907); --pd-highlight-fg: oklch(0.987 0.026 102.212);
+      --pd-highlight-flash: oklch(0.26 0.068 262);
+      --pd-shadow-sm: 0 1px 2px rgb(0 0 0 / 45%);
+      --pd-shadow-md: 0 8px 20px rgb(0 0 0 / 50%);
+      --pd-shadow-lg: 0 24px 48px rgb(0 0 0 / 70%);
     }
 
     @font-face {
@@ -193,7 +210,7 @@
     .sh-a-1 { box-shadow: var(--a-shadow-1); }
     .sh-a-2 { box-shadow: var(--a-shadow-2); border-color: var(--a-border); }
     .sh-a-3 { box-shadow: var(--a-shadow-3); border-color: var(--a-border-strong); }
-    .sh-p-1 { box-shadow: var(--p-shadow-xs); border-color: var(--p-input); border-radius: 6px; }
+    .sh-p-1 { box-shadow: var(--p-shadow-sm); border-color: var(--p-border-strong); border-radius: 6px; }
     .sh-p-2 { box-shadow: var(--p-shadow-md); border-color: var(--p-border); border-radius: 8px; }
     .sh-p-3 { box-shadow: var(--p-shadow-lg); border-color: var(--p-border); border-radius: 12px; }
 
@@ -207,19 +224,22 @@
       height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px;
       color: var(--a-surface); background: var(--a-titlebar-grad); box-shadow: var(--a-titlebar-inset);
     }
+    .aw-titlebar.compact { height: 30px; padding: 0 6px 0 10px; }
     .aw-logo { width: 30px; height: 30px; flex: none; }
     .aw-title { font-size: 18px; font-weight: 700; letter-spacing: 0.4px; text-shadow: var(--a-title-shadow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .aw-title.sm { font-size: 13px; letter-spacing: 0.3px; }
     .aw-controls { margin-left: auto; display: flex; gap: 5px; }
     .aw-ctl {
       width: 28px; height: 26px; display: grid; place-items: center; padding: 0;
       border: 1px solid color-mix(in srgb, var(--a-surface) 94%, transparent); border-radius: 5px; background: var(--a-window-grad);
       box-shadow: var(--a-ctl-shadow); transition: filter .15s ease;
     }
+    .aw-ctl.sm { width: 20px; height: 18px; border-radius: 3px; }
     .aw-ctl.close { background: var(--a-close-grad); }
     .aw-ctl:hover { filter: brightness(1.08); }
     .aw-body { display: grid; grid-template-columns: 216px minmax(0, 1fr); }
     @media (max-width: 920px) { .aw-body { grid-template-columns: 1fr; } }
-    .aw-side { background: var(--a-sidebar-grad); border-right: 1px solid var(--a-border-strong); color: var(--a-sidebar-text); }
+    .aw-side { background: var(--a-sidebar-grad); border-right: 1px solid var(--a-border-strong); color: var(--a-sidebar-text); display: flex; flex-direction: column; }
     .aw-search { padding: 9px 12px; border-bottom: 1px solid var(--a-search-border); }
     .aw-search input {
       width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--a-search-border);
@@ -236,6 +256,11 @@
     }
     .aw-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .aw-preview { font-size: 12px; color: var(--a-meta-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .aw-release-bar {
+      margin-top: auto; padding: 7px 12px; border-top: 1px solid var(--a-border-strong);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--a-sidebar-text);
+    }
+    .aw-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; background: var(--a-accent); margin-left: 4px; vertical-align: middle; }
     .aw-msgs { position: relative; padding: 14px 16px 44px; display: flex; flex-direction: column; gap: 12px; background: var(--a-surface); }
     .aw-system { align-self: center; padding: 5px 14px; border-radius: 2px; background: var(--a-system-bg); color: var(--a-system-text); font-size: 13px; }
     .aw-msg { display: flex; align-items: flex-start; gap: 10px; }
@@ -252,7 +277,7 @@
       border: 1px solid var(--a-bubble-border); border-radius: 999px;
       color: var(--a-chip-text); background: var(--a-surface-subtle); font-size: 12px;
     }
-    .aw-chip.selected { border-color: var(--a-primary); color: var(--a-primary-strong); background: var(--a-primary-soft); }
+    .aw-chip.selected { border-color: var(--a-accent); color: var(--a-accent-strong); background: var(--a-accent-soft); }
     .aw-tools { display: flex; align-items: center; gap: 5px; padding: 6px 10px; border-top: 1px solid var(--a-border-strong); }
     .aw-btn {
       min-height: 32px; padding: 0 14px; display: inline-flex; align-items: center; gap: 5px;
@@ -263,106 +288,143 @@
     .aw-btn:hover { filter: brightness(1.05); }
     .aw-fab {
       position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
-      padding: 7px 15px; border: 1px solid var(--a-primary-strong); border-radius: 16px;
-      color: var(--a-surface); background: var(--a-primary); box-shadow: var(--a-shadow-2);
+      padding: 7px 15px; border: 1px solid var(--a-accent-strong); border-radius: 16px;
+      color: var(--a-surface); background: var(--a-accent); box-shadow: var(--a-shadow-2);
       font-family: var(--font-app); font-size: 14px; transition: filter .15s ease;
     }
+    .aw-subgrid { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 20px; margin-top: 20px; align-items: start; }
+    @media (max-width: 920px) { .aw-subgrid { grid-template-columns: 1fr; } }
+    .aw-picker-grid {
+      padding: 8px; background: linear-gradient(180deg, var(--a-surface), var(--a-surface-subtle));
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+    }
+    .aw-picker-cell {
+      height: 34px; border: 1px solid transparent; border-radius: 3px;
+      display: grid; place-items: center; font-size: 16px;
+    }
+    .aw-picker-cell.selected { border-color: var(--a-accent); background: var(--a-accent-soft); }
+    .aw-picker-cell:hover { border-color: var(--a-border); background: var(--a-emoji-hover); }
+    .aw-qa-body { padding: 12px 14px; display: grid; gap: 10px; background: var(--a-surface); font-size: 14px; }
+    .aw-qa-q { align-self: end; justify-self: end; padding: 6px 10px; border-radius: 4px; background: var(--a-accent-soft); border: 1px solid var(--a-border); color: var(--a-sidebar-text); font-size: 13px; }
+    .aw-qa-a { padding: 8px 11px; border-radius: 4px; border: 1px solid var(--a-bubble-border); background: var(--a-surface-subtle); font-size: 13.5px; line-height: 1.55; }
+    .aw-qa-stage { font-size: 12px; color: var(--a-meta-text); margin-bottom: 4px; }
 
-    /* 皮肤 B 实样 · 现代极简 shadcn/ui 博文工作台（支持浅色 / 深色切换） */
+    /* 皮肤 B 实样 · 现代极简 shadcn/ui 博文工作台（支持浅色／深色切换） */
     .pw {
+      --s-surface: var(--p-surface);
       --s-bg: var(--p-bg);
-      --s-sidebar: var(--p-sidebar);
-      --s-fg: var(--p-fg);
+      --s-popover: var(--p-popover);
+      --s-surface-muted: var(--p-surface-muted);
+      --s-surface-hover: var(--p-surface-hover);
+      --s-text: var(--p-text);
+      --s-text-secondary: var(--p-text-secondary);
+      --s-muted: var(--p-muted);
       --s-primary: var(--p-primary);
       --s-primary-fg: var(--p-primary-fg);
       --s-primary-soft: var(--p-primary-soft);
       --s-sidebar-primary: var(--p-sidebar-primary);
-      --s-secondary: var(--p-secondary);
-      --s-muted: var(--p-muted);
-      --s-muted-fg: var(--p-muted-fg);
       --s-accent: var(--p-accent);
       --s-border: var(--p-border);
-      --s-input: var(--p-input);
+      --s-border-strong: var(--p-border-strong);
       --s-link: var(--p-link);
       --s-verified: var(--p-verified);
       --s-success: var(--p-success);
+      --s-shadow-sm: var(--p-shadow-sm);
+      --s-shadow-md: var(--p-shadow-md);
       border: 1px solid var(--s-border);
       border-radius: 12px;
       overflow: hidden;
-      background: var(--s-bg);
-      color: var(--s-fg);
+      background: var(--s-surface);
+      color: var(--s-text);
       font-family: var(--font-post-ui);
-      box-shadow: var(--p-shadow-md);
+      box-shadow: var(--s-shadow-md);
       transition: background .15s ease, color .15s ease, border-color .15s ease;
     }
     .pw[data-theme="dark"] {
+      --s-surface: var(--pd-surface);
       --s-bg: var(--pd-bg);
-      --s-sidebar: var(--pd-sidebar);
-      --s-fg: var(--pd-fg);
+      --s-popover: var(--pd-popover);
+      --s-surface-muted: var(--pd-surface-muted);
+      --s-surface-hover: var(--pd-surface-hover);
+      --s-text: var(--pd-text);
+      --s-text-secondary: var(--pd-text-secondary);
+      --s-muted: var(--pd-muted);
       --s-primary: var(--pd-primary);
       --s-primary-fg: var(--pd-primary-fg);
       --s-primary-soft: var(--pd-primary-soft);
       --s-sidebar-primary: var(--pd-sidebar-primary);
-      --s-secondary: var(--pd-muted);
-      --s-muted: var(--pd-muted);
-      --s-muted-fg: var(--pd-muted-fg);
-      --s-accent: var(--pd-muted);
+      --s-accent: var(--pd-accent);
       --s-border: var(--pd-border);
-      --s-input: var(--pd-input);
+      --s-border-strong: var(--pd-border-strong);
       --s-link: var(--pd-link);
       --s-verified: var(--pd-verified);
       --s-success: var(--pd-success);
+      --s-shadow-sm: var(--pd-shadow-sm);
+      --s-shadow-md: var(--pd-shadow-md);
     }
     .pw-columns { display: grid; grid-template-columns: 232px minmax(0, 1fr) 252px; }
     @media (max-width: 960px) { .pw-columns { grid-template-columns: 1fr; } }
-    .pw-side { background: var(--s-sidebar); border-right: 1px solid var(--s-border); display: flex; flex-direction: column; }
-    .pw-cal-rail { background: var(--s-sidebar); border-left: 1px solid var(--s-border); display: flex; flex-direction: column; }
+    .pw-side { background: var(--s-bg); border-right: 1px solid var(--s-border); display: flex; flex-direction: column; }
+    .pw-cal-rail { background: var(--s-bg); border-left: 1px solid var(--s-border); display: flex; flex-direction: column; }
     .pw-head {
       height: 60px; padding: 0 16px; display: flex; align-items: center; gap: 10px;
       border-bottom: 1px solid var(--s-border);
     }
     .pw-head h4 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
     .pw-badge {
-      margin-left: auto; padding: 2px 8px; border-radius: 999px;
-      background: var(--s-secondary); color: var(--s-muted-fg);
+      margin-left: auto; padding: 2px 8px; border-radius: 9999px;
+      background: var(--s-surface-muted); color: var(--s-muted);
       font-size: 12px; font-variant-numeric: tabular-nums;
     }
     .pw-search { padding: 12px 12px 8px; }
     .pw-input {
       width: 100%; height: 34px; padding: 0 10px; border-radius: 6px;
-      border: 1px solid var(--s-input); background: var(--s-bg); color: var(--s-fg);
-      font: 13px / 1 var(--font-post-ui); box-shadow: var(--p-shadow-xs);
+      border: 1px solid var(--s-border-strong); background: var(--s-surface); color: var(--s-text);
+      font: 13px / 1 var(--font-post-ui); box-shadow: var(--s-shadow-sm);
     }
     .pw-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 12px 12px; }
     .pw-btn {
       height: 32px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      border: 1px solid var(--s-input); background: var(--s-bg); color: var(--s-fg);
-      font-size: 13px; font-weight: 500; box-shadow: var(--p-shadow-xs); white-space: nowrap;
+      border: 1px solid var(--s-border-strong); background: var(--s-surface); color: var(--s-text);
+      font-size: 13px; font-weight: 500; box-shadow: var(--s-shadow-sm); white-space: nowrap;
     }
     .pw-btn:hover { background: var(--s-accent); }
-    .pw-btn.primary { background: var(--s-primary); color: var(--s-primary-fg); border-color: var(--s-primary); }
-    .pw-btn.ghost { border-color: transparent; background: transparent; color: var(--s-muted-fg); box-shadow: none; }
-    .pw-btn.ghost:hover { background: var(--s-accent); color: var(--s-fg); }
+    .pw-btn.primary { height: 34px; background: var(--s-primary); color: var(--s-primary-fg); border-color: var(--s-primary); }
+    .pw-btn.ghost { border-color: transparent; background: transparent; color: var(--s-muted); box-shadow: none; }
+    .pw-btn.ghost:hover { background: var(--s-accent); color: var(--s-text); }
     .pw-btn.icon { width: 32px; padding: 0; }
     .pw-list { padding: 4px 8px 12px; display: grid; gap: 2px; }
     .pw-row {
       display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
-      font-size: 14px; font-weight: 500;
+      font-size: 14px; font-weight: 500; color: var(--s-text-secondary);
     }
+    .pw-row:hover { background: var(--s-surface-hover); }
     .pw-row.active { background: var(--s-primary-soft); color: var(--s-link); font-weight: 600; }
     .pw-ava {
-      width: 32px; height: 32px; flex: none; border-radius: 999px; border: 1px solid var(--s-border);
-      background: var(--s-secondary); color: var(--s-fg);
+      width: 34px; height: 34px; flex: none; border-radius: 9999px; border: 1px solid var(--s-border);
+      background: var(--s-surface-muted); color: var(--s-text);
       display: grid; place-items: center; font-size: 13px; font-weight: 600;
     }
     .pw-ava.lg { width: 40px; height: 40px; font-size: 15px; }
+    .pw-ava.cmt { width: 32px; height: 32px; font-size: 12px; }
+    .pw-ava.reply { width: 24px; height: 24px; font-size: 11px; }
     .pw-progress-card {
       margin: 0 12px 12px; padding: 10px; border-radius: 10px;
-      border: 1px solid var(--s-border); background: var(--s-bg); font-size: 12px; color: var(--s-muted-fg);
+      border: 1px solid var(--s-border); background: var(--s-surface); font-size: 12px; color: var(--s-muted);
       display: grid; gap: 6px;
     }
-    .pw-progress-track { height: 5px; border-radius: 999px; background: var(--s-muted); overflow: hidden; }
-    .pw-progress-bar { width: 64%; height: 100%; background: var(--s-primary); border-radius: 999px; }
+    .pw-progress-track { height: 5px; border-radius: 9999px; background: var(--s-surface-muted); overflow: hidden; }
+    .pw-progress-bar { width: 64%; height: 100%; background: var(--s-primary); border-radius: 9999px; }
+    .pw-release-foot {
+      margin-top: auto; padding: 10px 12px; border-top: 1px solid var(--s-border);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .pw-release-card {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--s-border);
+      background: var(--s-popover); box-shadow: var(--s-shadow-md); font-size: 12px; display: grid; gap: 6px;
+    }
+    .pw-release-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--s-muted); }
+    .pw-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; background: var(--s-link); }
     .pw-feed-body { padding: 18px 24px; display: grid; gap: 18px; }
     .pw-post { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--s-border); }
     .pw-post:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -372,28 +434,45 @@
     .pw-post-content a:hover { text-decoration: underline; text-underline-offset: 3px; }
     .pw-rt {
       margin-top: 10px; padding: 12px 14px; border-radius: 10px;
-      border: 1px solid var(--s-border); background: var(--s-muted); display: grid; gap: 6px;
+      border: 1px solid var(--s-border); background: var(--s-surface-muted); display: grid; gap: 6px;
     }
     .pw-rt-author { font-size: 14px; font-weight: 600; color: var(--s-link); }
-    .pw-rt-text { font-family: var(--font-post); font-size: 14px; line-height: 24px; }
-    .pw-footer { margin-top: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--s-muted-fg); font-variant-numeric: tabular-nums; }
+    .pw-rt-text { font-family: var(--font-post); font-size: 14px; line-height: 24px; color: var(--s-text-secondary); }
+    .pw-footer { margin-top: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--s-muted); font-variant-numeric: tabular-nums; }
     .pw-like {
       margin-left: auto; height: 28px; padding: 0 10px; border-radius: 6px;
       border: 1px solid var(--s-primary); background: var(--s-primary); color: var(--s-primary-fg);
       display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500;
     }
+    .pw-cmt-btn {
+      height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--s-border-strong);
+      background: var(--s-surface); color: var(--s-text-secondary);
+      display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500;
+    }
+    .pw-comments {
+      margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid var(--s-border); background: var(--s-bg); display: grid; gap: 10px;
+    }
+    .pw-cmt-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--s-muted); padding-bottom: 8px; border-bottom: 1px solid var(--s-border); }
+    .pw-cmt-head strong { font-size: 13px; color: var(--s-text-secondary); }
+    .pw-cmt-item { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .pw-cmt-reply { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--s-border); display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; }
+    .pw-cmt-text { margin-top: 3px; font-family: var(--font-post); font-size: 14px; line-height: 22px; color: var(--s-text); }
+    .pw-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 9999px; font-size: 11px; font-weight: 500; }
+    .pw-tag.author { background: var(--s-primary-soft); color: var(--s-link); }
+    .pw-tag.liked { background: var(--s-surface-muted); border: 1px solid var(--s-border); color: var(--s-muted); }
     .pw-cal { padding: 14px 12px; display: grid; gap: 10px; }
     .pw-cal-nav { display: grid; grid-template-columns: 28px 1fr 1fr 28px; gap: 4px; }
     .pw-cal-sel {
-      height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--s-input);
-      background: var(--s-bg); color: var(--s-fg); font-size: 13px;
+      height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--s-border-strong);
+      background: var(--s-surface); color: var(--s-text); font-size: 13px;
       display: flex; align-items: center; justify-content: space-between;
     }
     .pw-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
-    .pw-cal-wd { color: var(--s-muted-fg); font-size: 12px; padding-block: 4px; }
-    .pw-day { height: 32px; border-radius: 6px; display: grid; place-items: center; position: relative; color: var(--s-muted-fg); opacity: 0.45; }
-    .pw-day.has { color: var(--s-fg); opacity: 1; }
-    .pw-day.has::after { content: ""; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 999px; background: var(--s-sidebar-primary); }
+    .pw-cal-wd { color: var(--s-muted); font-size: 12px; padding-block: 4px; }
+    .pw-day { height: 32px; border-radius: 6px; display: grid; place-items: center; position: relative; color: var(--s-muted); opacity: 0.45; }
+    .pw-day.has { color: var(--s-text); opacity: 1; }
+    .pw-day.has::after { content: ""; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 9999px; background: var(--s-sidebar-primary); }
     .pw-day.selected { background: var(--s-primary); color: var(--s-primary-fg); font-weight: 600; opacity: 1; }
     .pw-day.selected::after { background: var(--s-primary-fg); }
 
@@ -445,9 +524,9 @@
   <main id="content">
     <section class="section hero">
       <div class="container" style="text-align:center; max-width:840px; margin-inline:auto;">
-        <p class="eyebrow">VB-WEIBO-PLUS · DESIGN SYSTEM · 2026-11-28</p>
+        <p class="eyebrow">VB-WEIBO-PLUS · DESIGN SYSTEM · 2026-12-12</p>
         <h1>两套独立皮肤，令牌严格隔离。</h1>
-        <p class="lead" style="margin: 18px auto 32px;">群聊页（chat.css）保留 Windows Aero 蔚蓝拟物风格；微博阅读页（post.css）采用基于 UI SDK（@ui-sdk/react）与 lucide-react 的现代极简 shadcn/ui 风格，配色遵循 preset <code>b1ZjA4vKa</code>（<code>base-lyra</code> · <code>taupe</code> 暖灰基底 + 皇家蓝主题色），支持浅色与深色切换。</p>
+        <p class="lead" style="margin: 18px auto 32px;">群聊页（chat.css）保留 Windows Aero 蔚蓝拟物风格，局部浮层接入 <code>@ui-sdk/react/popover</code>；微博阅读页（post.css）采用基于 UI SDK（@ui-sdk/react）与 lucide-react 的现代极简 shadcn/ui 风格，配色遵循 preset <code>b1ZjA4vKa</code>（<code>base-lyra</code> · <code>taupe</code> 暖灰基底 + 皇家蓝主题色），支持浅色与深色切换。</p>
         <div style="display:inline-flex; gap:12px; flex-wrap:wrap;">
           <a class="btn btn-primary" href="#components">查看组件实样</a>
           <a class="btn btn-secondary" href="#colors">浏览色彩令牌</a>
@@ -468,8 +547,8 @@
             <p class="stat-label">套 post 主题模式：preset b1ZjA4vKa（taupe + 皇家蓝），默认浅色并支持切换深色</p>
           </div>
           <div class="stat">
-            <div class="stat-num num">8</div>
-            <p class="stat-label">类 UI SDK 无样式原语：Dialog、Calendar、Select、Field、Input、Avatar、Toggle、Progress</p>
+            <div class="stat-num num">10</div>
+            <p class="stat-label">类 UI SDK 无样式原语：Avatar、Button、Calendar、Dialog、Field、Input、Popover、Progress、Select、Toggle</p>
           </div>
           <div class="stat">
             <div class="stat-num num">900px</div>
@@ -483,7 +562,7 @@
       <div class="container">
         <p class="eyebrow">01 · 双皮肤</p>
         <h2>群聊保留拟物，微博采用现代极简。</h2>
-        <p class="lead" style="margin: 14px 0 40px;">两份样式表保持单文件自包含并通过边界脚本校验令牌。chat 延续蓝白玻璃层次，post 转向 shadcn/ui preset b1ZjA4vKa（taupe 暖灰面层 + 皇家蓝主色）与 UI SDK 状态属性。</p>
+        <p class="lead" style="margin: 14px 0 40px;">两份样式表均声明 <code>@layer ui-sdk;</code>、保持单文件自包含，并通过边界脚本校验令牌。chat 延续蓝白玻璃层次，post 采用 shadcn/ui preset b1ZjA4vKa（taupe 暖灰面层 + 皇家蓝主色）与 UI SDK 状态属性。</p>
         <div class="grid-2">
           <div>
             <h3 style="margin-bottom: 12px;">A · 蔚蓝拟物 <span class="meta">chat.css · 群聊客户端</span></h3>
@@ -501,38 +580,38 @@
             <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
               <li class="gal-li"><strong>四段渐变标题栏</strong>加顶部白高光与底部暗边，维持 Aero 桌面窗格观感</li>
               <li class="gal-li">侧栏水平渐变 #dcefff 至 #bedcf3，激活行使用 <strong>4px 琥珀内嵌条</strong></li>
-              <li class="gal-li">三级柔和蓝灰投影：气泡、浮动控件与弹窗</li>
+              <li class="gal-li">版本更新、表态选择器与群聊问答浮窗均沿用 Aero 蓝框与标题栏语义</li>
             </ul>
             <div class="gal-strip" aria-label="蔚蓝拟物关键色">
               <i style="background: var(--a-titlebar-grad);" title="标题栏渐变"></i>
               <i style="background: var(--a-sidebar-grad);" title="侧栏渐变"></i>
               <i style="background: var(--a-avatar-grad);" title="头像渐变"></i>
-              <i style="background: var(--a-primary);" title="主操作蓝"></i>
-              <i style="background: var(--a-focus);" title="焦点琥珀"></i>
+              <i style="background: var(--a-accent);" title="主操作蓝 --accent"></i>
+              <i style="background: var(--a-focus);" title="焦点琥珀 --focus"></i>
             </div>
           </div>
           <div>
             <h3 style="margin-bottom: 12px;">B · 现代极简 shadcn/ui <span class="meta">post.css · UI SDK 博文工作台</span></h3>
-            <div style="border-radius:10px; overflow:hidden; border:1px solid var(--p-border); background: var(--p-bg);">
+            <div style="border-radius:10px; overflow:hidden; border:1px solid var(--p-border); background: var(--p-surface);">
               <div style="height:44px; padding:0 14px; display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--p-border); font-family:var(--font-post-ui);">
-                <strong style="font-size:14px; color:var(--p-fg);">全部微博</strong>
-                <span style="font-size:12px; color:var(--p-muted-fg); font-variant-numeric:tabular-nums;">2026-11-28 · 共 12 条</span>
-                <span style="margin-left:auto; padding:4px 10px; border-radius:6px; border:1px solid var(--p-input); font-size:12px; color:var(--p-fg); box-shadow:var(--p-shadow-xs);">高级搜索</span>
+                <strong style="font-size:14px; color:var(--p-text);">全部微博</strong>
+                <span style="font-size:12px; color:var(--p-muted); font-variant-numeric:tabular-nums;">2026-12-12 · 共 12 条</span>
+                <span style="margin-left:auto; padding:4px 10px; border-radius:6px; border:1px solid var(--p-border-strong); font-size:12px; color:var(--p-text); box-shadow:var(--p-shadow-sm);">高级搜索</span>
                 <span style="padding:4px 10px; border-radius:6px; background:var(--p-primary); color:var(--p-primary-fg); font-size:12px;">深色模式</span>
               </div>
             </div>
             <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
-              <li class="gal-li"><strong>全视口三栏工作台</strong>，64px 统一顶栏与 1px taupe 暖灰细分隔线</li>
+              <li class="gal-li"><strong>全视口三栏工作台</strong>，64px 统一顶栏与 1px taupe 暖灰细分隔线（312px / 自适应 / 280px）</li>
               <li class="gal-li">全部交互由 <strong>@ui-sdk/react</strong> 驱动，状态通过 <code>data-slot</code> 与 <code>data-*</code> 着色</li>
-              <li class="gal-li">使用 <strong>lucide-react</strong> 矢量图标，preset <code>b1ZjA4vKa</code> 皇家蓝主色支持浅色与深色切换</li>
+              <li class="gal-li">使用 <strong>lucide-react</strong> 矢量图标，支持行内评论与左下角版本更新浮层</li>
             </ul>
             <div class="gal-strip" aria-label="现代极简 shadcn/ui 关键色">
-              <i style="background: var(--p-bg);" title="surface oklch(1 0 0)"></i>
-              <i style="background: var(--p-sidebar);" title="bg oklch(0.986 0.002 67.8)"></i>
-              <i style="background: var(--p-muted);" title="surface-muted oklch(0.96 0.002 17.2)"></i>
-              <i style="background: var(--p-primary-soft);" title="primary-soft oklch(0.955 0.028 258)"></i>
-              <i style="background: var(--p-primary);" title="primary oklch(0.488 0.243 264.376)"></i>
-              <i style="background: var(--pd-bg);" title="dark surface oklch(0.147 0.004 49.3)"></i>
+              <i style="background: var(--p-surface);" title="--surface oklch(1 0 0)"></i>
+              <i style="background: var(--p-bg);" title="--bg oklch(0.986 0.002 67.8)"></i>
+              <i style="background: var(--p-surface-muted);" title="--surface-muted oklch(0.96 0.002 17.2)"></i>
+              <i style="background: var(--p-primary-soft);" title="--primary-soft oklch(0.955 0.028 258)"></i>
+              <i style="background: var(--p-primary);" title="--primary oklch(0.488 0.243 264.376)"></i>
+              <i style="background: var(--pd-surface);" title="dark --surface oklch(0.147 0.004 49.3)"></i>
             </div>
           </div>
         </div>
@@ -542,22 +621,25 @@
     <section class="section" id="colors">
       <div class="container">
         <p class="eyebrow">02 · 色彩令牌</p>
-        <h2>双皮肤语义色板，全部源自 DESIGN.md。</h2>
-        <p class="lead" style="margin: 14px 0 36px;">chat 保留拟物蓝白体系；post 使用 shadcn/ui preset <code>b1ZjA4vKa</code>（<code>taupe</code> 暖灰基底 + 皇家蓝主色）浅色与深色成对 OKLCH 令牌，正文与次要文字对比度均满足 WCAG AA（≥ 4.5:1）。</p>
+        <h2>双皮肤语义色板，全部与源码和 DESIGN.md 一一对应。</h2>
+        <p class="lead" style="margin: 14px 0 36px;">chat 保留拟物蓝白体系；post 使用 shadcn/ui preset <code>b1ZjA4vKa</code>（<code>taupe</code> 暖灰基底 + 皇家蓝主色）浅色与深色成对 OKLCH 令牌，正文与次要文字在各级底色上实算对比度均大于 5.1:1（满足 WCAG AA）。</p>
 
         <div class="sw-group">
           <h3>现代极简 shadcn/ui（post.css） · 浅色 preset b1ZjA4vKa（默认）</h3>
           <div class="sw-grid">
-            <div><div class="sw-chip" style="background: var(--p-bg);"></div><div class="sw-name">--surface / --card</div><div class="sw-hex">oklch(1 0 0)</div><div class="sw-role">正文画布 · 弹窗 · 输入底</div></div>
-            <div><div class="sw-chip" style="background: var(--p-sidebar);"></div><div class="sw-name">--bg</div><div class="sw-hex">oklch(0.986 0.002 67.8)</div><div class="sw-role">左右侧栏暖灰底色</div></div>
-            <div><div class="sw-chip" style="background: var(--p-muted);"></div><div class="sw-name">--surface-muted</div><div class="sw-hex">oklch(0.96 0.002 17.2)</div><div class="sw-role">转发底 · 计数徽章 · 悬停面</div></div>
+            <div><div class="sw-chip" style="background: var(--p-surface);"></div><div class="sw-name">--surface / --card / --popover</div><div class="sw-hex">oklch(1 0 0)</div><div class="sw-role">正文画布 · 弹窗 · 浮层</div></div>
+            <div><div class="sw-chip" style="background: var(--p-bg);"></div><div class="sw-name">--bg</div><div class="sw-hex">oklch(0.986 0.002 67.8)</div><div class="sw-role">左右侧栏 · 评论区暖灰底</div></div>
+            <div><div class="sw-chip" style="background: var(--p-surface-muted);"></div><div class="sw-name">--surface-muted / --accent</div><div class="sw-hex">oklch(0.96 0.002 17.2)</div><div class="sw-role">转发底 · 徽章 · 悬停面</div></div>
+            <div><div class="sw-chip" style="background: var(--p-surface-hover);"></div><div class="sw-name">--surface-hover</div><div class="sw-hex">oklch(0.935 0.004 34.3)</div><div class="sw-role">博主列表与评论行悬停</div></div>
             <div><div class="sw-chip" style="background: var(--p-border);"></div><div class="sw-name">--border</div><div class="sw-hex">oklch(0.922 0.005 34.3)</div><div class="sw-role">面板与条目 1px 分隔</div></div>
-            <div><div class="sw-chip" style="background: var(--p-input);"></div><div class="sw-name">--border-strong</div><div class="sw-hex">oklch(0.84 0.008 38)</div><div class="sw-role">按钮与输入框描边</div></div>
-            <div><div class="sw-chip" style="background: var(--p-muted-fg);"></div><div class="sw-name">--muted</div><div class="sw-hex">oklch(0.51 0.02 43.1)</div><div class="sw-role">元信息 · 次要文案</div></div>
+            <div><div class="sw-chip" style="background: var(--p-border-strong);"></div><div class="sw-name">--border-strong</div><div class="sw-hex">oklch(0.84 0.008 38)</div><div class="sw-role">按钮与输入框描边</div></div>
+            <div><div class="sw-chip" style="background: var(--p-muted);"></div><div class="sw-name">--muted</div><div class="sw-hex">oklch(0.51 0.02 43.1)</div><div class="sw-role">元信息 · 次要文案</div></div>
+            <div><div class="sw-chip" style="background: var(--p-text-secondary);"></div><div class="sw-name">--text-secondary</div><div class="sw-hex">oklch(0.214 0.009 43.1)</div><div class="sw-role">列表项 · 转发 · 评论按钮</div></div>
+            <div><div class="sw-chip" style="background: var(--p-text);"></div><div class="sw-name">--text</div><div class="sw-hex">oklch(0.147 0.004 49.3)</div><div class="sw-role">主标题与正文</div></div>
             <div><div class="sw-chip" style="background: var(--p-primary);"></div><div class="sw-name">--primary / --link</div><div class="sw-hex">oklch(0.488 0.243 264.376)</div><div class="sw-role">皇家蓝主按钮 · 选中日 · 链接</div></div>
-            <div><div class="sw-chip" style="background: var(--p-primary-soft);"></div><div class="sw-name">--primary-soft</div><div class="sw-hex">oklch(0.955 0.028 258)</div><div class="sw-role">博主激活行柔蓝底</div></div>
+            <div><div class="sw-chip" style="background: var(--p-primary-soft);"></div><div class="sw-name">--primary-soft</div><div class="sw-hex">oklch(0.955 0.028 258)</div><div class="sw-role">博主激活行 · 作者标签</div></div>
             <div><div class="sw-chip" style="background: var(--p-ring);"></div><div class="sw-name">--sidebar-primary / --ring</div><div class="sw-hex">oklch(0.546 0.245 262.881)</div><div class="sw-role">日历有文点 · 焦点环</div></div>
-            <div><div class="sw-chip" style="background: var(--p-fg);"></div><div class="sw-name">--text</div><div class="sw-hex">oklch(0.147 0.004 49.3)</div><div class="sw-role">主标题与正文</div></div>
+            <div><div class="sw-chip" style="background: var(--p-highlight-bg);"></div><div class="sw-name">--highlight-bg</div><div class="sw-hex">oklch(0.945 0.129 101.54)</div><div class="sw-role">搜索命中高亮底色</div></div>
             <div><div class="sw-chip" style="background: var(--p-destructive);"></div><div class="sw-name">--destructive</div><div class="sw-hex">oklch(0.577 0.245 27.325)</div><div class="sw-role">错误告警 · 失效状态</div></div>
             <div><div class="sw-chip" style="background: var(--p-verified);"></div><div class="sw-name">--verified</div><div class="sw-hex">oklch(0.666 0.179 58.318)</div><div class="sw-role">博主认证图标</div></div>
           </div>
@@ -566,15 +648,18 @@
         <div class="sw-group">
           <h3>现代极简 shadcn/ui（post.css） · 深色 preset b1ZjA4vKa（[data-theme="dark"]）</h3>
           <div class="sw-grid">
-            <div><div class="sw-chip" style="background: var(--pd-bg);"></div><div class="sw-name">--surface</div><div class="sw-hex">oklch(0.147 0.004 49.3)</div><div class="sw-role">正文画布底色</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-sidebar);"></div><div class="sw-name">--bg / --card / --popover</div><div class="sw-hex">oklch(0.214 0.009 43.1)</div><div class="sw-role">侧栏 · 弹窗 · 下拉浮层</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-muted);"></div><div class="sw-name">--surface-muted</div><div class="sw-hex">oklch(0.268 0.011 36.5)</div><div class="sw-role">转发底 · 次要悬停面</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-surface);"></div><div class="sw-name">--surface</div><div class="sw-hex">oklch(0.147 0.004 49.3)</div><div class="sw-role">正文画布底色</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-bg);"></div><div class="sw-name">--bg / --card / --popover</div><div class="sw-hex">oklch(0.214 0.009 43.1)</div><div class="sw-role">侧栏 · 评论区 · 浮层</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-surface-muted);"></div><div class="sw-name">--surface-muted / --accent</div><div class="sw-hex">oklch(0.268 0.011 36.5)</div><div class="sw-role">转发底 · 次要悬停面</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-surface-hover);"></div><div class="sw-name">--surface-hover</div><div class="sw-hex">oklch(0.315 0.012 38)</div><div class="sw-role">深色行项悬停</div></div>
             <div><div class="sw-chip" style="background: var(--pd-primary);"></div><div class="sw-name">--primary</div><div class="sw-hex">oklch(0.424 0.199 265.638)</div><div class="sw-role">深色皇家蓝主按钮 · 选中日</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-primary-soft);"></div><div class="sw-name">--primary-soft</div><div class="sw-hex">oklch(0.28 0.075 262)</div><div class="sw-role">深色博主激活行底色</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-primary-soft);"></div><div class="sw-name">--primary-soft</div><div class="sw-hex">oklch(0.28 0.075 262)</div><div class="sw-role">深色博主激活行 · 作者标签</div></div>
             <div><div class="sw-chip" style="background: var(--pd-ring);"></div><div class="sw-name">--sidebar-primary / --ring</div><div class="sw-hex">oklch(0.623 0.214 259.815)</div><div class="sw-role">深色日历有文点 · 焦点环</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-muted-fg);"></div><div class="sw-name">--muted</div><div class="sw-hex">oklch(0.714 0.014 41.2)</div><div class="sw-role">次要文字与时间</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-fg);"></div><div class="sw-name">--text</div><div class="sw-hex">oklch(0.986 0.002 67.8)</div><div class="sw-role">深色主文字</div></div>
-            <div><div class="sw-chip" style="background: var(--pd-link);"></div><div class="sw-name">--link</div><div class="sw-hex">oklch(0.707 0.165 254.624)</div><div class="sw-role">深色正文链接</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-muted);"></div><div class="sw-name">--muted</div><div class="sw-hex">oklch(0.714 0.014 41.2)</div><div class="sw-role">次要文字与时间</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-text-secondary);"></div><div class="sw-name">--text-secondary</div><div class="sw-hex">oklch(0.85 0.008 45)</div><div class="sw-role">深色列表项与转发文字</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-text);"></div><div class="sw-name">--text</div><div class="sw-hex">oklch(0.986 0.002 67.8)</div><div class="sw-role">深色主文字</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-link);"></div><div class="sw-name">--link</div><div class="sw-hex">oklch(0.707 0.165 254.624)</div><div class="sw-role">深色正文链接 · 更新提示点</div></div>
+            <div><div class="sw-chip" style="background: var(--pd-highlight-bg);"></div><div class="sw-name">--highlight-bg</div><div class="sw-hex">oklch(0.476 0.114 61.907)</div><div class="sw-role">深色搜索命中高亮</div></div>
             <div><div class="sw-chip" style="background: var(--pd-destructive);"></div><div class="sw-name">--destructive</div><div class="sw-hex">oklch(0.704 0.191 22.216)</div><div class="sw-role">深色错误文字</div></div>
           </div>
         </div>
@@ -582,14 +667,14 @@
         <div class="sw-group">
           <h3>蔚蓝拟物（chat.css） · 界面与状态令牌</h3>
           <div class="sw-grid">
-            <div><div class="sw-chip" style="background: var(--a-primary);"></div><div class="sw-name">primary</div><div class="sw-hex">#086ce0</div><div class="sw-role">主操作 · 新消息浮标</div></div>
-            <div><div class="sw-chip" style="background: var(--a-primary-strong);"></div><div class="sw-name">primary-strong</div><div class="sw-hex">#034fbf</div><div class="sw-role">主操作深色 · 选中文字</div></div>
-            <div><div class="sw-chip" style="background: var(--a-primary-soft);"></div><div class="sw-name">primary-soft</div><div class="sw-hex">#dff0ff</div><div class="sw-role">表态选中底</div></div>
+            <div><div class="sw-chip" style="background: var(--a-accent);"></div><div class="sw-name">--accent（YAML primary）</div><div class="sw-hex">#086ce0</div><div class="sw-role">主操作 · 新消息浮标</div></div>
+            <div><div class="sw-chip" style="background: var(--a-accent-strong);"></div><div class="sw-name">--accent-strong</div><div class="sw-hex">#034fbf</div><div class="sw-role">主操作深色 · 选中文字</div></div>
+            <div><div class="sw-chip" style="background: var(--a-accent-soft);"></div><div class="sw-name">--accent-soft</div><div class="sw-hex">#dff0ff</div><div class="sw-role">表态选中底 · 问答提问气泡</div></div>
             <div><div class="sw-chip" style="background: var(--a-titlebar-grad);"></div><div class="sw-name">titlebar 渐变</div><div class="sw-hex">#1394fa→#006bea</div><div class="sw-role">四段 Aero 顶栏</div></div>
             <div><div class="sw-chip" style="background: var(--a-sidebar-grad);"></div><div class="sw-name">sidebar 渐变</div><div class="sw-hex">#dcefff→#bedcf3</div><div class="sw-role">群列表侧栏 90°</div></div>
             <div><div class="sw-chip" style="background: var(--a-avatar-grad);"></div><div class="sw-name">avatar 渐变</div><div class="sw-hex">#4ba7ec→#0864c6</div><div class="sw-role">头像 145°</div></div>
-            <div><div class="sw-chip" style="background: var(--a-focus);"></div><div class="sw-name">focus / amber</div><div class="sw-hex">#ffb020</div><div class="sw-role">焦点环 · 激活内嵌条</div></div>
-            <div><div class="sw-chip" style="background: var(--a-danger);"></div><div class="sw-name">danger</div><div class="sw-hex">#b42318</div><div class="sw-role">群聊错误提示</div></div>
+            <div><div class="sw-chip" style="background: var(--a-focus);"></div><div class="sw-name">--focus / --amber</div><div class="sw-hex">#ffb020 / #f4a51d</div><div class="sw-role">焦点环 · 激活内嵌条</div></div>
+            <div><div class="sw-chip" style="background: var(--a-danger);"></div><div class="sw-name">--danger</div><div class="sw-hex">#b42318</div><div class="sw-role">群聊错误提示</div></div>
           </div>
         </div>
       </div>
@@ -599,7 +684,7 @@
       <div class="container">
         <p class="eyebrow">03 · 字型阶梯</p>
         <h2>本机字体，按页面角色分层。</h2>
-        <p class="lead" style="margin: 14px 0 36px;">chat 保持 Tahoma 与微软雅黑；post 界面采用现代无衬线 system-ui 栈，阅读正文沿用 QuoteFallback 与 15px / 24px 微博排版参数。</p>
+        <p class="lead" style="margin: 14px 0 36px;">chat 保持 Tahoma 与微软雅黑；post 界面采用现代无衬线 system-ui 栈（含 BlinkMacSystemFont、PingFang SC、Hiragino Sans GB、Microsoft YaHei），阅读正文沿用 QuoteFallback 与 15px / 24px 微博排版参数。</p>
         <div class="type-row">
           <div class="type-spec">post-heading · 16px / 600<br>letter-spacing -0.01em · post 面板标题</div>
           <div class="type-sample" style="font-family:var(--font-post-ui); font-size:16px; font-weight:600; letter-spacing:-0.01em;">博主管理 · 全部微博 · 日期选择</div>
@@ -613,7 +698,7 @@
           <div class="type-sample" style="font-family:var(--font-post); font-size:15px; line-height:24px;">清晨的雾还没散，山脊线先亮了。DeepSeek V4.1，“系统字体”。</div>
         </div>
         <div class="type-row">
-          <div class="type-spec">retweet-content · 14px / 24px<br>转发正文 · 24px 行高</div>
+          <div class="type-spec">retweet-content · 14px / 24px<br>转发正文（评论正文为 14px / 22px）</div>
           <div class="type-sample" style="font-family:var(--font-post); font-size:14px; line-height:24px;">“转发的原文”，与外层正文保持一致的阅读节奏。</div>
         </div>
         <div class="type-row">
@@ -622,7 +707,7 @@
         </div>
         <div class="type-row">
           <div class="type-spec">meta-text · 12px / 1.4<br>时间 · 计数 · tabular-nums</div>
-          <div class="type-sample num" style="font-size:12px; font-family:var(--font-post-ui); color:var(--p-muted-fg);">2026-11-28 08:30 · 上海 · 来自 微博网页版 · 共 12 条</div>
+          <div class="type-sample num" style="font-size:12px; font-family:var(--font-post-ui); color:var(--p-muted);">2026-12-12 08:30 · 上海 · 来自 微博网页版 · 共 12 条</div>
         </div>
       </div>
     </section>
@@ -631,7 +716,7 @@
       <div class="container">
         <p class="eyebrow">04 · 形状与层次</p>
         <h2>细描边克制投影，与 Aero 拟物分庭。</h2>
-        <p class="lead" style="margin: 14px 0 40px;">chat 维持 2–5px 复古圆角与三层蓝灰投影；post 使用 6 / 8 / 10 / 12 / 9999px shadcn/ui 圆角阶梯与极轻中性阴影。</p>
+        <p class="lead" style="margin: 14px 0 40px;">chat 维持 2–5px 复古圆角与三层蓝灰投影；post 使用 6 / 8 / 10 / 12 / 9999px 圆角阶梯与成对浅色／深色中性阴影。</p>
         <div class="grid-2">
           <div>
             <h3 style="margin-bottom: 14px;">圆角阶梯</h3>
@@ -642,9 +727,9 @@
               <div class="rad-box" style="border-radius:8px;">8 (B md)</div>
               <div class="rad-box" style="border-radius:10px;">10 (B lg)</div>
               <div class="rad-box" style="border-radius:12px;">12 (B xl)</div>
-              <div class="rad-box" style="border-radius:999px;">9999</div>
+              <div class="rad-box" style="border-radius:9999px;">9999</div>
             </div>
-            <p class="meta" style="margin-top: 12px;">B 皮肤：控件 6px · 缩略图与列表项 8px · 转发卡 10px · 弹窗 12px · 头像正圆</p>
+            <p class="meta" style="margin-top: 12px;">B 皮肤：控件 6px · 缩略图与列表项 8px · 转发卡／评论区／浮层 10px · 弹窗 12px · 头像正圆</p>
           </div>
           <div>
             <h3 style="margin-bottom: 14px;">两套阴影系统</h3>
@@ -655,12 +740,12 @@
                 <div class="sh-chip sh-a-3">A 对话框</div>
               </div>
               <div class="demo-tile">
-                <div class="sh-chip sh-p-1">B shadow-xs</div>
-                <div class="sh-chip sh-p-2">B shadow-md</div>
-                <div class="sh-chip sh-p-3">B shadow-lg</div>
+                <div class="sh-chip sh-p-1">B --shadow-sm</div>
+                <div class="sh-chip sh-p-2">B --shadow-md</div>
+                <div class="sh-chip sh-p-3">B --shadow-lg</div>
               </div>
             </div>
-            <p class="meta" style="margin-top: 12px;">B 皮肤正文流与侧栏零阴影，仅在按钮、浮层下拉与模态弹窗分级抬升</p>
+            <p class="meta" style="margin-top: 12px;">B 皮肤正文流与侧栏零阴影，仅在控件、浮层与弹窗分级抬升（深色模式同步切换更深投影）</p>
           </div>
         </div>
       </div>
@@ -670,10 +755,10 @@
       <div class="container">
         <p class="eyebrow">05 · 组件实样 · 示例数据</p>
         <h2>双皮肤实渲对照。</h2>
-        <p class="lead" style="margin: 14px 0 36px;">下方为两套皮肤的真实令牌渲染，post 实样右上角可直接切换浅色与深色模式预览。</p>
+        <p class="lead" style="margin: 14px 0 36px;">下方为两套皮肤的真实令牌渲染，涵盖行内评论区、版本更新浮层、交互表态选择器与群聊问答浮窗；post 实样支持切换浅色与深色预览。</p>
 
         <div class="row-between" style="margin-bottom: 14px; flex-wrap: wrap;">
-          <h3>B · 现代极简 shadcn/ui 博文工作台 <span class="meta">post.css · @ui-sdk/react + lucide-react</span></h3>
+          <h3>B · 现代极简 shadcn/ui 博文工作台 <span class="meta">post.css · 实样缩比 232 / 1fr / 252px（源码 312 / 1fr / 280px，窄屏 260 / 1fr / 248px）</span></h3>
           <button type="button" class="btn btn-secondary" id="toggle-post-specimen" style="padding: 6px 14px; font-size: 13px;">切换深色预览</button>
         </div>
         <div class="pw" id="specimen-post" data-theme="light">
@@ -692,7 +777,7 @@
               </div>
               <div class="pw-progress-card">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="color:var(--s-fg);">同步中</strong>
+                  <strong style="color:var(--s-text);">同步中</strong>
                   <span>@胶片与镜头</span>
                 </div>
                 <div class="pw-progress-track"><div class="pw-progress-bar"></div></div>
@@ -712,12 +797,26 @@
                   <span>早餐研究组</span>
                 </div>
               </div>
+              <div class="pw-release-foot">
+                <div class="pw-release-card">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="color:var(--s-text);">发现新版本</strong>
+                    <span class="pw-dot" title="有可用更新"></span>
+                  </div>
+                  <div class="num" style="color:var(--s-muted);">当前 v0.8.0 · 最新 v0.9.0</div>
+                  <button type="button" class="pw-btn primary" style="height:28px; font-size:12px;">下载更新包</button>
+                </div>
+                <div class="pw-release-row">
+                  <span class="num">v0.8.0</span>
+                  <span>检查更新 <span class="pw-dot"></span></span>
+                </div>
+              </div>
             </aside>
             <section>
               <div class="pw-head">
                 <div>
                   <h4>胶片与镜头的微博</h4>
-                  <div style="font-size:12px; color:var(--s-muted-fg); font-variant-numeric:tabular-nums;">2026-11-28 · 共 3 条</div>
+                  <div style="font-size:12px; color:var(--s-muted); font-variant-numeric:tabular-nums;">2026-12-12 · 共 3 条</div>
                 </div>
                 <div style="margin-left:auto; display:flex; gap:8px;">
                   <button type="button" class="pw-btn">高级搜索</button>
@@ -738,9 +837,37 @@
                       <div class="pw-rt-text">同款药水冲过两卷，暗部细节保留得很干净。</div>
                     </div>
                     <div class="pw-footer">
-                      <span>2026-11-28 08:30 · 上海 · 来自 微博网页版</span>
+                      <span>2026-12-12 08:30 · 上海 · 来自 微博网页版</span>
                       <span class="pw-like">已赞 · 18</span>
+                      <span class="pw-cmt-btn">评论 · 6</span>
                       <a href="#components" style="color:var(--s-link); font-weight:500;">查看原文</a>
+                    </div>
+                    <div class="pw-comments">
+                      <div class="pw-cmt-head">
+                        <span><strong>热门评论</strong> · 6 条</span>
+                        <span>收起</span>
+                      </div>
+                      <div class="pw-cmt-item">
+                        <span class="pw-ava cmt">舟</span>
+                        <div>
+                          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px;">
+                            <strong>小舟</strong>
+                            <span class="pw-tag liked">博主赞过</span>
+                            <span style="margin-left:auto; font-size:12px; color:var(--s-muted);">赞 4</span>
+                          </div>
+                          <div class="pw-cmt-text">迫冲一档颗粒反而很舒服，暗部细节还在。</div>
+                          <div class="pw-cmt-reply">
+                            <span class="pw-ava reply">摄</span>
+                            <div>
+                              <div style="display:flex; align-items:center; gap:6px; font-size:12px;">
+                                <strong>胶片与镜头</strong>
+                                <span class="pw-tag author">作者</span>
+                              </div>
+                              <div class="pw-cmt-text" style="font-size:13px; line-height:20px;">配 D-76 1:1 显影控制了一下温度，反差会柔和很多。</div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -755,17 +882,14 @@
                 <div class="pw-cal-nav">
                   <button type="button" class="pw-btn ghost icon" aria-label="上个月">‹</button>
                   <div class="pw-cal-sel"><span>2026 年</span><span>▾</span></div>
-                  <div class="pw-cal-sel"><span>11 月</span><span>▾</span></div>
+                  <div class="pw-cal-sel"><span>12 月</span><span>▾</span></div>
                   <button type="button" class="pw-btn ghost icon" aria-label="下个月">›</button>
                 </div>
                 <div class="pw-cal-grid">
                   <span class="pw-cal-wd">一</span><span class="pw-cal-wd">二</span><span class="pw-cal-wd">三</span><span class="pw-cal-wd">四</span><span class="pw-cal-wd">五</span><span class="pw-cal-wd">六</span><span class="pw-cal-wd">日</span>
-                  <span></span><span></span><span></span><span></span><span></span><span></span><span class="pw-day">1</span>
-                  <span class="pw-day">2</span><span class="pw-day has">3</span><span class="pw-day">4</span><span class="pw-day has">5</span><span class="pw-day">6</span><span class="pw-day">7</span><span class="pw-day">8</span>
-                  <span class="pw-day">9</span><span class="pw-day">10</span><span class="pw-day has">11</span><span class="pw-day">12</span><span class="pw-day">13</span><span class="pw-day has">14</span><span class="pw-day">15</span>
-                  <span class="pw-day">16</span><span class="pw-day">17</span><span class="pw-day has">18</span><span class="pw-day">19</span><span class="pw-day">20</span><span class="pw-day">21</span><span class="pw-day has">22</span>
-                  <span class="pw-day">23</span><span class="pw-day">24</span><span class="pw-day">25</span><span class="pw-day has">26</span><span class="pw-day">27</span><span class="pw-day has selected">28</span><span class="pw-day">29</span>
-                  <span class="pw-day">30</span>
+                  <span></span><span class="pw-day">1</span><span class="pw-day">2</span><span class="pw-day has">3</span><span class="pw-day">4</span><span class="pw-day has">5</span><span class="pw-day">6</span>
+                  <span class="pw-day">7</span><span class="pw-day">8</span><span class="pw-day">9</span><span class="pw-day has">10</span><span class="pw-day">11</span><span class="pw-day has selected">12</span><span class="pw-day">13</span>
+                  <span class="pw-day">14</span><span class="pw-day">15</span><span class="pw-day">16</span><span class="pw-day">17</span><span class="pw-day">18</span><span class="pw-day">19</span><span class="pw-day">20</span>
                 </div>
               </div>
             </aside>
@@ -774,7 +898,7 @@
 
         <div style="height: 48px;"></div>
 
-        <h3 style="margin-bottom: 14px;">A · 群聊窗格 <span class="meta">chat.css · titlebar 38px · 侧栏 216px（源码 280px）</span></h3>
+        <h3 style="margin-bottom: 14px;">A · 群聊窗格、表态选择器与群聊问答 <span class="meta">chat.css · titlebar 38px · 侧栏 216px（源码 280px）</span></h3>
         <div class="aw">
           <div class="aw-titlebar">
             <svg class="aw-logo" viewBox="0 0 724.7 587.1" role="img" aria-label="微博 logo"><use href="#weibo-logo"/></svg>
@@ -800,6 +924,10 @@
                 <span class="aw-ava">摄</span>
                 <span style="min-width:0;"><span class="aw-name">胶片冲扫交流</span><br /><span class="aw-preview">药水配方 v3</span></span>
               </div>
+              <div class="aw-release-bar">
+                <span class="num">v0.8.0</span>
+                <span>更新<span class="aw-dot" title="发现新版本"></span></span>
+              </div>
             </div>
             <div class="aw-msgs">
               <div class="aw-system">阿禾 邀请 小舟 加入了群聊</div>
@@ -809,9 +937,9 @@
                   <div class="aw-meta">阿禾 · 07:42</div>
                   <div class="aw-bubble">今早的碱水结出炉了，皮脆心软，配方改天发群里。</div>
                   <div class="aw-chips">
-                    <span class="aw-chip selected">👍 赞</span>
-                    <span class="aw-chip">😂 哈哈</span>
-                    <span class="aw-chip">🤤 馋了</span>
+                    <span class="aw-chip selected">👍 赞 3</span>
+                    <span class="aw-chip">👏 鼓掌 1</span>
+                    <span class="aw-chip">＋</span>
                   </div>
                 </div>
               </div>
@@ -831,6 +959,45 @@
             </div>
           </div>
         </div>
+
+        <div class="aw-subgrid">
+          <div class="aw" style="box-shadow: 0 12px 32px rgb(0 35 85 / 32%);">
+            <div class="aw-titlebar compact">
+              <span class="aw-title sm">添加表态</span>
+              <span class="aw-controls">
+                <span class="aw-ctl sm close"><svg width="10" height="10" viewBox="0 0 12 12"><use href="#ic-x"/></svg></span>
+              </span>
+            </div>
+            <div class="aw-picker-grid" aria-label="表态选择器实样">
+              <span class="aw-picker-cell">😆</span>
+              <span class="aw-picker-cell selected">👏</span>
+              <span class="aw-picker-cell">😁</span>
+              <span class="aw-picker-cell">😃</span>
+              <span class="aw-picker-cell">🤗</span>
+              <span class="aw-picker-cell">😍</span>
+              <span class="aw-picker-cell">🤩</span>
+              <span class="aw-picker-cell">🤙</span>
+              <span class="aw-picker-cell">🙏</span>
+              <span class="aw-picker-cell selected">👍</span>
+            </div>
+          </div>
+
+          <div class="aw" style="box-shadow: 0 8px 24px rgb(0 35 85 / 24%);">
+            <div class="aw-titlebar">
+              <span class="aw-title" style="font-size:16px;">群聊问答 · 早餐研究组</span>
+              <span class="aw-controls">
+                <span class="aw-ctl close"><svg width="12" height="12" viewBox="0 0 12 12"><use href="#ic-x"/></svg></span>
+              </span>
+            </div>
+            <div class="aw-qa-body">
+              <div class="aw-qa-q">这周群里定了哪天线下烘焙？</div>
+              <div class="aw-qa-a">
+                <div class="aw-qa-stage">已查阅本地群消息（/chat/messages/brief）</div>
+                根据小舟在 07:45 发布的群公告，线下烘焙定在<strong>每周三晚八点</strong>，目前正在该条消息下接龙报名。
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -843,10 +1010,10 @@
           <div class="dd-card do">
             <h3><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 9.5 7.5 14 15 5" fill="none" stroke="var(--fg)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Do</h3>
             <ul>
-              <li>post 皮肤在 post.css 顶部声明 <code>@layer ui-sdk;</code>，所有交互组件从 <code>@ui-sdk/react/*</code> 独立入口导入。</li>
-              <li>post 控件统一使用 preset <code>b1ZjA4vKa</code>（<code>taupe</code> + 皇家蓝）语义变量与 <code>lucide-react</code> 矢量图标，保证浅色与深色模式正文对比度 ≥ 4.5:1。</li>
-              <li>post 保持 15px / 24px 微博阅读字号与 <code>QuoteFallback</code> 引号字体栈。</li>
-              <li>chat 皮肤保持原有 Aero 标题栏渐变、琥珀激活条与三级投影，不被 post 改动波及。</li>
+              <li><code>post.css</code> 与 <code>chat.css</code> 顶部均声明 <code>@layer ui-sdk;</code>，所有 UI SDK 交互组件从 <code>@ui-sdk/react/*</code> 独立入口导入。</li>
+              <li>post 控件统一使用 preset <code>b1ZjA4vKa</code>（<code>taupe</code> + 皇家蓝）语义变量与 <code>lucide-react</code> 矢量图标，浅色与深色模式正文对比度均 ≥ 4.5:1。</li>
+              <li>post 保持 15px / 24px 微博阅读字号（评论 14px / 22px）与 <code>QuoteFallback</code> 引号字体栈。</li>
+              <li>chat 皮肤保持原有 Aero 标题栏渐变、琥珀激活条与三级投影，新增浮层与问答面板延续蓝框视觉。</li>
               <li>桌面最小视口维持 900×560，三栏与弹窗均不横向溢出。</li>
             </ul>
           </div>

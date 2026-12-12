@@ -1,7 +1,16 @@
-# Java 与 Rust 使用兼容的本地数据
+# Java 与 Rust 后端共用兼容的本地数据格式
 
-Rust 后端作为完整实现加入。用户选择一个后端运行，在停止当前后端后可以切换到另一个，并继续使用已有的 SQLite 和 Credential。
+**决策**
 
-两个实现沿用现有 SQLite 表、字段编码和 Credential 文件格式。保持 Captured Content 的写入规则，以及日期、标识符和 JSON 的读取兼容。测试使用隔离的数据库和 Credential，覆盖 Java 写入后由 Rust 读取，以及 Rust 写入后由 Java 读取。
+项目同时维护 Java（Spring Boot）与 Rust 两个完整后端。操作者任选其一运行；停止当前进程后可直接切换到另一个后端，无缝复用现有的 SQLite 数据库（`weibo.db`）和 Credential 文件（`.weibo_cookie.txt`）。
 
-两个后端各自发布。Java 包保留现有启动方式。Rust 提供 Windows x64 可执行文件并带上同一套 React 产物。停止当前进程后再切换是受支持的使用方式。
+**兼容约束**
+
+- 两个后端共享相同的 SQLite 表结构（9 张表）、字段编码、上海时区日期规则、标识符格式与 JSON 负载结构，以及相同的 Credential 文件格式。
+- 保持一致的 Captured Content 写入不变量，并对 `/post/*` 与 `/chat/*` 路由双向对齐 `backend/openapi.json`。
+- 自动化测试在隔离数据库与 Credential 下双向验证“Java 写／Rust 读”和“Rust 写／Java 读”。
+
+**发布与使用边界**
+
+- 两个后端各自独立打包发布，但内置同一套 React 前端产物：Java 提供 `weibo-plus-java.7z`（`run.bat` 启动），Rust 提供 Windows x64 桌面包 `weibo-plus-rust.7z`（`weibo-plus.exe` 启动，依赖 WebView2 Runtime）。
+- 仅支持停止当前进程后再切换后端，不支持双后端并发读写同一 SQLite 文件。
