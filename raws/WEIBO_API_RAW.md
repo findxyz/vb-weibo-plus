@@ -1018,3 +1018,38 @@ mediaprops 解码后：
 写响应必须同时满足 HTTP 200 与根对象 `ok > 0` 才视为接口请求成功。页面点击后立即切换显示状态并本地增减计数，不根据写响应回写状态，不自动回滚；写操作之后不追加详情查询，也不自动重发，实际状态由下一次独立查询获取。明确的请求错误仍显示提示。官方网页可能附加设备参数 `fp` 或要求安全验证；本地遇到错误码 20062／20067 时提示前往微博网页版验证。
 
 页面通过 `/post/like?mblogId=<本地短码>` 查询状态，通过 `POST /post/like` 的 `mblogId`、`liked` 参数指定目标状态，成功返回 HTTP 204；数字 ID 由 `PostService` 从本地记录解析，只操作外层微博，不修改采集快照。`/weibo/blog/like?id=<数字 ID>` 的 GET／POST 仅作接口测试入口，两者复用同一个微博 API 类。
+
+## 微博评论、楼中楼与评论点赞
+
+2026-12-12 核对微博官方网页主包脚本（`weibo-pro-next`）并以现有 Credential 实测只读评论列表与楼中楼分页接口；完整调研记录见 `docs/research/weibo-post-comments.md`。
+
+| 操作 | 方法 | 微博接口 | 参数 |
+| --- | --- | --- | --- |
+| 查询一级热门评论 | GET | `https://weibo.com/ajax/statuses/buildComments` | `flow=0&is_reload=1&id=<微博数字 ID>&is_show_bulletin=2&is_mix=0&count=20&uid=<博主 UID>&fetch_level=0&locale=zh-CN`（翻页追加 `max_id`） |
+| 查询二级楼中楼回复 | GET | `https://weibo.com/ajax/statuses/buildComments` | `flow=0&is_reload=1&id=<一级评论 ID>&is_show_bulletin=2&is_mix=1&fetch_level=1&count=20&uid=<博主 UID>&locale=zh-CN`（翻页追加 `max_id`） |
+| 评论点赞（一级／楼中楼） | POST | `https://weibo.com/ajax/statuses/updateLike` | 表单 `object_id=<评论数字 ID>&object_type=comment` |
+| 取消评论点赞（一级／楼中楼） | POST | `https://weibo.com/ajax/statuses/destroyLike` | 表单 `object_id=<评论数字 ID>&object_type=comment` |
+
+写请求复用与微博点赞相同的 `XSRF-TOKEN`／`WBPSESS` Cookie 与 `X-XSRF-TOKEN` 请求头链路，成功条件为 HTTP 200 且 `ok > 0`。页面通过 `GET /post/comments`、`GET /post/commentReplies` 与 `POST /post/commentLike`（成功返回 HTTP 204）在线按需拉取与点赞，不写入也不改写本地 SQLite 归档快照；`/weibo/blog/comments`、`/weibo/blog/commentReplies` 与 `/weibo/blog/commentLike` 仅作底层接口测试入口。
+
+## 群聊消息表态（添加、取消与官方配置）
+
+2026-12-12 核对微博网页版群聊脚本（`h5.sinaimg.cn/m/pcweibochat/js/app.15b59f04.js`），并仅在授权测试群 `LinkNow`（`gid = 5046020575330655`）实测添加、多表态叠加、查询与取消清理全流程；完整调研记录见 `docs/research/weibo-chat-attitudes.md`。
+
+| 操作 | 方法 | 微博接口 | 参数 |
+| --- | --- | --- | --- |
+| 查询群聊主配置（含官方表态清单） | POST | `https://api.weibo.com/webim/query_primary_info.json` | 表单 `source=209678993` |
+| 添加／取消群聊消息表态 | POST | `https://api.weibo.com/webim/groupchat/attitude.json` | 表单 `gid=<群 ID>&mid=<消息 ID>&attitude=<表态名>&type=<1 添加 / 2 取消>&source=209678993` |
+
+请求头复用 `HEADERS_WEBIM_SEND`（`Referer: https://api.weibo.com/chat`、`Origin: https://api.weibo.com`、`Content-Type: application/x-www-form-urlencoded`、`Cookie`）。`attitude` 为不含方括号的表态名称（如 `good`、`鼓掌`、`太开心`），官方 `query_primary_info.json` 的 `attitude_config.attitudes` 共返回 25 项。
+
+实测响应示例：
+
+```json
+{
+  "result": true,
+  "ts": 1797078857
+}
+```
+
+同一条消息支持叠加多个不同表态，写入后可通过 `query_messages.json` 的 `attitude_info.attitudes`（`name`、`count`、`selected`）读到最新状态；登录失效时返回 `error_code = 21301`。本地后端通过 `GET /chat/attitudes`（只读查询）与 `POST /chat/attitudes`（参数 `gid`、`mid`、`attitude`、`selected`，成功返回 HTTP 204）提供统一接口，不修改本地 SQLite 消息表。

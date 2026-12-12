@@ -22,6 +22,7 @@ use crate::{
 
 const MESSAGES_URL: &str = "https://api.weibo.com/webim/groupchat/query_messages.json";
 const SEND_URL: &str = "https://api.weibo.com/webim/groupchat/send_message.json";
+const ATTITUDE_URL: &str = "https://api.weibo.com/webim/groupchat/attitude.json";
 static HISTORICAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Default, Serialize)]
@@ -61,6 +62,14 @@ pub(super) struct MessageKey {
 pub(super) struct AttitudeQuery {
     gid: i64,
     mids: String,
+}
+
+#[derive(Deserialize)]
+struct SetAttitudeParams {
+    gid: i64,
+    mid: i64,
+    attitude: String,
+    selected: bool,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +220,61 @@ pub(super) async fn attitudes(
         cursor = next;
     }
     Ok(Json(Value::Object(result)))
+}
+
+pub(super) async fn set_attitude(
+    State(state): State<AppState>,
+    request: Request,
+) -> Result<StatusCode, WeiboError> {
+    let params: SetAttitudeParams = post_parameters(request).await?;
+    validate_gid(params.gid)?;
+    if params.mid <= 0 {
+        return Err(bad_request("mid 必须是正整数。"));
+    }
+    let attitude = params.attitude.trim();
+    if attitude.is_empty() || attitude.chars().count() > 32 {
+        return Err(bad_request("表态名称不能为空且不能超过 32 个字符。"));
+    }
+    let form = [
+        ("gid", params.gid.to_string()),
+        ("mid", params.mid.to_string()),
+        ("attitude", attitude.to_owned()),
+        (
+            "type",
+            if params.selected {
+                "1".to_owned()
+            } else {
+                "2".to_owned()
+            },
+        ),
+        ("source", SOURCE.into()),
+    ];
+    let response = weibo::request(
+        &state,
+        Method::POST,
+        ATTITUDE_URL,
+        HeaderProfile::WebImSend,
+        true,
+        Retry::RateLimit,
+        |req| req.form(&form),
+    )
+    .await?;
+    let body: Value = weibo::json(response).await?;
+    if body["result"].as_bool() != Some(true) {
+        let error = body["error"].as_str().map(str::trim).unwrap_or("");
+        let fallback = if params.selected {
+            "表态失败"
+        } else {
+            "取消表态失败"
+        };
+        let message = if error.is_empty() {
+            fallback.to_owned()
+        } else {
+            format!("{fallback}：{error}")
+        };
+        return Err(WeiboError::new(StatusCode::BAD_GATEWAY, message));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn shared_weibo(

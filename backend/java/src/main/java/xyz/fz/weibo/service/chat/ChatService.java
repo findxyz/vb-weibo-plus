@@ -55,6 +55,7 @@ import xyz.fz.weibo.domain.WeiboVideoCover;
 import xyz.fz.weibo.entity.GroupEntity;
 import xyz.fz.weibo.entity.MessageEntity;
 import xyz.fz.weibo.exception.InvalidRequestException;
+import xyz.fz.weibo.model.request.GroupAttitudeRequest;
 import xyz.fz.weibo.model.request.GroupMediaRequest;
 import xyz.fz.weibo.model.request.GroupMediaUploadInitRequest;
 import xyz.fz.weibo.model.request.GroupMessagesRequest;
@@ -372,6 +373,18 @@ public class ChatService {
             cursor = requireMid(messages.getFirst());
         }
         return result;
+    }
+
+    public void setAttitude(long gid, long mid, String attitude, boolean selected) {
+        validateGid(gid);
+        if (mid <= 0) {
+            throw new InvalidRequestException("mid 必须是正整数。");
+        }
+        String normalized = attitude == null ? "" : attitude.trim();
+        if (normalized.isEmpty() || normalized.length() > 32) {
+            throw new InvalidRequestException("表态名称不能为空且不能超过 32 个字符。");
+        }
+        groupMessagesApi.setAttitude(new GroupAttitudeRequest(gid, mid, normalized, selected));
     }
 
     @Async

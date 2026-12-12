@@ -242,6 +242,19 @@ class ChatControllerTest {
     }
 
     @Test
+    void post_attitudes_delegates_and_returns_no_content() throws Exception {
+        mockMvc.perform(
+                        post("/chat/attitudes")
+                                .param("gid", "101")
+                                .param("mid", "200")
+                                .param("attitude", "鼓掌")
+                                .param("selected", "true"))
+                .andExpect(status().isNoContent());
+
+        verify(chatService).setAttitude(101L, 200L, "鼓掌", true);
+    }
+
+    @Test
     void messages_binds_inclusive_shanghai_times_filters_and_pagination() throws Exception {
         MessageView view =
                 new MessageView(

@@ -160,6 +160,16 @@ public class ChatController {
         return chatService.queryAttitudes(gid, parseMids(mids));
     }
 
+    @PostMapping("/attitudes")
+    public ResponseEntity<Void> setAttitude(
+            @RequestParam long gid,
+            @RequestParam long mid,
+            @RequestParam String attitude,
+            @RequestParam boolean selected) {
+        chatService.setAttitude(gid, mid, attitude, selected);
+        return ResponseEntity.noContent().build();
+    }
+
     private List<Long> parseMids(String mids) {
         List<Long> result = new ArrayList<>();
         for (String part : mids.split(",")) {

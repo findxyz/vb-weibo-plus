@@ -29,7 +29,10 @@ pub fn routes() -> Router<AppState> {
         .route("/chat/messages/cursor", get(cursor))
         .route("/chat/messages/weiboText", get(capture::weibo_text))
         .route("/chat/messages/send", post(capture::send_text))
-        .route("/chat/attitudes", get(capture::attitudes))
+        .route(
+            "/chat/attitudes",
+            get(capture::attitudes).post(capture::set_attitude),
+        )
         .route("/chat/incremental", post(capture::incremental_route))
         .route("/chat/since", post(capture::since_route))
         .route("/weibo/group/list", get(capture::raw_group_list))

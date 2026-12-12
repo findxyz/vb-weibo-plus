@@ -1,7 +1,16 @@
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@ui-sdk/react/popover';
+import { XIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
 import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
+import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
 import type { ImageSelection } from './ImageViewer';
@@ -14,33 +23,6 @@ const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   hour12: false,
 });
-
-const ATTITUDE_ICONS: Record<string, string> = {
-  good: '👍',
-  点赞: '👍',
-  赞啊: '👍',
-  干杯: '🍺',
-  心: '❤️',
-  给你小心心: '💗',
-  送花花: '💐',
-  爱慕: '😘',
-  憧憬: '😍',
-  太开心: '😆',
-  哈哈: '😃',
-  嘻嘻: '😁',
-  哇: '🤩',
-  期待: '🤞',
-  抱一抱: '🤗',
-  来抱抱: '🫂',
-  鼓掌: '👏',
-  求饶: '🙏',
-  打call: '🙌',
-  彩虹屁: '🌈',
-  不愧是你: '💯',
-  yeah: '🥳',
-  比耶: '✌️',
-  努力: '💪',
-};
 
 const HIDDEN_CAPTIONS = new Set(['分享图片', '分享视频', '[动画表情]']);
 const SYSTEM_SENDER = '粉丝群';
@@ -88,33 +70,74 @@ type Props = {
   isAdmin: boolean;
   onOpenImage: (selection: ImageSelection) => void;
   highlighted?: boolean;
+  attitudesEnabled?: boolean;
+  pendingAttitudes?: ReadonlySet<string>;
+  onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void;
 };
 
-function attitudeChips(attitudes: Attitude[]) {
+function attitudeChips(
+  mid: number,
+  attitudes: Attitude[],
+  interactive: boolean,
+  pendingAttitudes?: ReadonlySet<string>,
+  onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void,
+) {
   return attitudes
     .filter((attitude) => attitude?.name && (attitude.count ?? 0) > 0)
     .map((attitude) => {
       const name = attitude.name as string;
       const sticker = emojiSource(`[${name}]`);
-      return (
-        <span
-          key={name}
-          className={`attitude-chip${attitude.selected ? ' selected' : ''}`}
-          title={name}
-        >
+      const selected = Boolean(attitude.selected);
+      const pending = Boolean(pendingAttitudes?.has(`${mid}:${name}`));
+      const content = (
+        <>
           {sticker ? (
             <img className="attitude-chip-icon" src={sticker} alt={name} loading="lazy" />
           ) : (
             <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
           )}
           {attitude.count}
+        </>
+      );
+      if (interactive && onToggleAttitude) {
+        return (
+          <button
+            key={name}
+            type="button"
+            className={`attitude-chip attitude-chip-button${selected ? ' selected' : ''}`}
+            title={name}
+            aria-label={
+              selected
+                ? `取消表态 ${name}（${attitude.count}）`
+                : `表态 ${name}（${attitude.count}）`
+            }
+            aria-pressed={selected}
+            disabled={pending}
+            onClick={() => onToggleAttitude(mid, name, !selected)}
+          >
+            {content}
+          </button>
+        );
+      }
+      return (
+        <span key={name} className={`attitude-chip${selected ? ' selected' : ''}`} title={name}>
+          {content}
         </span>
       );
     });
 }
 
-export default function MessageItem({ message, isAdmin, onOpenImage, highlighted = false }: Props) {
+export default function MessageItem({
+  message,
+  isAdmin,
+  onOpenImage,
+  highlighted = false,
+  attitudesEnabled = false,
+  pendingAttitudes,
+  onToggleAttitude,
+}: Props) {
   const [playing, setPlaying] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
   const previewRef = useRef<HTMLButtonElement>(null);
   const isSystem = message.senderName?.trim() === SYSTEM_SENDER;
@@ -129,7 +152,20 @@ export default function MessageItem({ message, isAdmin, onOpenImage, highlighted
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
-  const attitudes = attitudeChips(message.attitudes ?? []);
+  const canReact = attitudesEnabled && Boolean(onToggleAttitude);
+  const currentAttitudes = message.attitudes ?? [];
+  const selectedNames = new Set(
+    currentAttitudes
+      .filter((item) => item?.name && item.selected)
+      .map((item) => item.name as string),
+  );
+  const attitudes = attitudeChips(
+    message.mid,
+    currentAttitudes,
+    canReact,
+    pendingAttitudes,
+    onToggleAttitude,
+  );
 
   if (isSystem) {
     return (
@@ -157,58 +193,119 @@ export default function MessageItem({ message, isAdmin, onOpenImage, highlighted
         <div className="message-meta">
           {`${message.senderName?.trim() || '未知成员'} · ${timeFormatter.format(new Date(message.createdAt))}`}
         </div>
-        {messageBody(message, text, hideText, onOpenImage)}
-        {hasImage && (
-          <button
-            ref={previewRef}
-            type="button"
-            className={isSticker ? 'media-preview sticker-preview' : 'media-preview'}
-            aria-label="查看原图"
-            onClick={() =>
-              onOpenImage({
-                images: [
-                  {
-                    url: message.originalUrl || message.previewUrl,
-                    previewUrl: message.previewUrl,
-                    loopGif: isSticker,
-                  },
-                ],
-                index: 0,
-              })
-            }
-          >
-            <img
-              src={imageSource}
-              alt=""
-              loading="lazy"
-              data-loaded={
-                isSticker ? Boolean(imageSource && loadedStickerSource === imageSource) : undefined
-              }
-              onLoad={isSticker ? () => setLoadedStickerSource(imageSource) : undefined}
-            />
-          </button>
-        )}
-        {hasVideo && !playing && (
-          <button
-            type="button"
-            className="media-preview video-preview"
-            aria-label="播放视频"
-            onClick={() => setPlaying(true)}
-          >
-            <img src={message.previewUrl} alt="" loading="lazy" />
-            <span aria-hidden="true">▶</span>
-          </button>
-        )}
-        {hasVideo && playing && (
-          <video
-            className="message-video"
-            src={message.videoUrl}
-            controls
-            preload="metadata"
-            aria-label="群聊视频"
-            autoPlay
-          />
-        )}
+        <div className="message-body-row">
+          <div className="message-body">
+            {messageBody(message, text, hideText, onOpenImage)}
+            {hasImage && (
+              <button
+                ref={previewRef}
+                type="button"
+                className={isSticker ? 'media-preview sticker-preview' : 'media-preview'}
+                aria-label="查看原图"
+                onClick={() =>
+                  onOpenImage({
+                    images: [
+                      {
+                        url: message.originalUrl || message.previewUrl,
+                        previewUrl: message.previewUrl,
+                        loopGif: isSticker,
+                      },
+                    ],
+                    index: 0,
+                  })
+                }
+              >
+                <img
+                  src={imageSource}
+                  alt=""
+                  loading="lazy"
+                  data-loaded={
+                    isSticker
+                      ? Boolean(imageSource && loadedStickerSource === imageSource)
+                      : undefined
+                  }
+                  onLoad={isSticker ? () => setLoadedStickerSource(imageSource) : undefined}
+                />
+              </button>
+            )}
+            {hasVideo && !playing && (
+              <button
+                type="button"
+                className="media-preview video-preview"
+                aria-label="播放视频"
+                onClick={() => setPlaying(true)}
+              >
+                <img src={message.previewUrl} alt="" loading="lazy" />
+                <span aria-hidden="true">▶</span>
+              </button>
+            )}
+            {hasVideo && playing && (
+              <video
+                className="message-video"
+                src={message.videoUrl}
+                controls
+                preload="metadata"
+                aria-label="群聊视频"
+                autoPlay
+              />
+            )}
+          </div>
+          {canReact && (
+            <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+              <PopoverTrigger
+                className="attitude-add-trigger"
+                aria-label="添加表态"
+                title="添加表态"
+              >
+                <span className="attitude-add-emoji" aria-hidden="true">
+                  😊
+                </span>
+                表态
+              </PopoverTrigger>
+              <PopoverContent
+                className="attitude-picker-popover"
+                side="top"
+                align="end"
+                sideOffset={6}
+              >
+                <div className="attitude-picker-header">
+                  <PopoverTitle className="attitude-picker-title">选择表态</PopoverTitle>
+                  <PopoverClose className="attitude-picker-close" aria-label="关闭表态选择">
+                    <XIcon aria-hidden="true" />
+                  </PopoverClose>
+                </div>
+                <div className="attitude-picker-grid">
+                  {OFFICIAL_ATTITUDES.map((name) => {
+                    const sticker = emojiSource(`[${name}]`);
+                    const selected = selectedNames.has(name);
+                    const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        className={`attitude-picker-item${selected ? ' selected' : ''}`}
+                        title={name}
+                        aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
+                        aria-pressed={selected}
+                        disabled={pending}
+                        onClick={() => {
+                          onToggleAttitude?.(message.mid, name, !selected);
+                          setPickerOpen(false);
+                        }}
+                      >
+                        {sticker ? (
+                          <img src={sticker} alt={name} loading="lazy" />
+                        ) : (
+                          <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
         {attitudes.length > 0 && <div className="message-attitudes">{attitudes}</div>}
       </div>
     </article>

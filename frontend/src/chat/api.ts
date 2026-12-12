@@ -176,6 +176,20 @@ export function fetchAttitudes(gid: number, mids: number[], signal: AbortSignal)
   return getJson<Record<string, Attitude[]>>(`/chat/attitudes?${query}`, signal);
 }
 
+export async function setAttitude(gid: number, mid: number, attitude: string, selected: boolean) {
+  const response = await fetch('/chat/attitudes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      gid: String(gid),
+      mid: String(mid),
+      attitude,
+      selected: String(selected),
+    }),
+  });
+  if (!response.ok) throw new HttpError(await readError(response), response.status);
+}
+
 export async function fetchMessageWeiboText(
   gid: number,
   mid: number,

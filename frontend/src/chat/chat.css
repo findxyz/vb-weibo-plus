@@ -988,6 +988,174 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+.message-body-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.message-body {
+  min-width: 0;
+  max-width: min(680px, calc(100% - 68px));
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+
+.message-body > .bubble {
+  max-width: 100%;
+}
+
+.attitude-add-trigger {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--tool-border);
+  border-radius: 999px;
+  background: linear-gradient(var(--surface), var(--tool-to));
+  color: var(--sidebar-text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.message:hover .attitude-add-trigger,
+.message:focus-within .attitude-add-trigger,
+.attitude-add-trigger[data-open] {
+  opacity: 1;
+}
+
+.attitude-add-trigger:hover,
+.attitude-add-trigger[data-open] {
+  border-color: var(--border-strong);
+  background: linear-gradient(var(--heading-from), var(--active-to));
+}
+
+.attitude-add-emoji {
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.attitude-picker-popover {
+  width: 228px;
+  max-width: calc(100vw - 24px);
+  padding: 0;
+  border: 2px solid var(--frame);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 35 85 / 32%);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 30px minmax(0, 1fr);
+}
+
+.attitude-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  color: #ffffff;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 38%), transparent 7px),
+    linear-gradient(
+      var(--titlebar-top) 0,
+      var(--titlebar-upper) 28%,
+      var(--titlebar-deep) 72%,
+      var(--titlebar-bottom) 100%
+    );
+  box-shadow:
+    inset 0 -2px 3px rgb(0 48 145 / 58%),
+    inset 0 1px 0 rgb(255 255 255 / 55%);
+}
+
+.attitude-picker-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #ffffff;
+  text-shadow: 0 1px 1px var(--titlebar-text-shadow);
+}
+
+.attitude-picker-close {
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 92%);
+  border-radius: 3px;
+  background: linear-gradient(var(--close-from), var(--close-to) 72%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 0 0 1px rgb(6 69 157 / 45%),
+    0 1px 1px rgb(0 39 111 / 40%);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.attitude-picker-close svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 1px var(--titlebar-text-shadow));
+}
+
+.attitude-picker-close:hover {
+  filter: brightness(1.06);
+}
+
+.attitude-picker-grid {
+  padding: 8px;
+  background: linear-gradient(180deg, var(--surface), var(--surface-subtle));
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.attitude-picker-item {
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.attitude-picker-item img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.attitude-picker-item:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--emoji-hover);
+}
+
+.attitude-picker-item.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.attitude-picker-item:disabled {
+  cursor: pointer;
+}
+
 .message-attitudes {
   display: grid;
   grid-template-columns: repeat(5, max-content);
@@ -1007,6 +1175,20 @@ h1 {
   font-size: 12px;
 }
 
+.attitude-chip-button {
+  cursor: pointer;
+  line-height: 1.5;
+}
+
+.attitude-chip-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: linear-gradient(var(--surface), var(--active-to));
+}
+
+.attitude-chip-button:disabled {
+  cursor: pointer;
+}
+
 .attitude-chip-icon {
   width: 16px;
   height: 16px;
@@ -1016,6 +1198,22 @@ h1 {
   border-color: var(--accent);
   color: var(--accent-strong);
   background: var(--accent-soft);
+}
+
+.attitude-feedback {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 6px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 12px;
+  box-shadow: 0 4px 12px rgb(16 24 32 / 14%);
+  pointer-events: none;
 }
 
 .bubble {
@@ -3311,8 +3509,7 @@ h1 {
 
 .sidebar-release-version {
   font-size: 12px;
-  font-weight: 600;
-  color: var(--sidebar-text);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;

@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import xyz.fz.weibo.client.WeiboConstants;
 import xyz.fz.weibo.client.WeiboHttpClient;
 import xyz.fz.weibo.client.exception.WeiboException;
+import xyz.fz.weibo.model.request.GroupAttitudeRequest;
 import xyz.fz.weibo.model.request.GroupSendImageRequest;
 import xyz.fz.weibo.model.request.GroupSendMessageRequest;
 import xyz.fz.weibo.model.response.GroupSendMessageResponse;
@@ -117,5 +118,37 @@ class GroupMessagesApiTest {
         assertThat(request.toParams())
                 .containsEntry("content", "hello")
                 .containsEntry("source", WeiboConstants.SOURCE);
+    }
+
+    @Test
+    void set_attitude_posts_type_one_or_two_and_throws_when_result_is_false() {
+        GroupMessagesApi api = new GroupMessagesApi(client, new ObjectMapper());
+        GroupAttitudeRequest add = new GroupAttitudeRequest(5046020575330655L, 99L, "good", true);
+        GroupAttitudeRequest cancel = new GroupAttitudeRequest(5046020575330655L, 99L, "鼓掌", false);
+        when(client.postForm(
+                        "https://api.weibo.com/webim/groupchat/attitude.json",
+                        add.toParams(),
+                        WeiboConstants.HEADERS_WEBIM_SEND,
+                        true))
+                .thenReturn(ResponseEntity.ok("{\"result\":true,\"ts\":1797078857}"));
+        when(client.postForm(
+                        "https://api.weibo.com/webim/groupchat/attitude.json",
+                        cancel.toParams(),
+                        WeiboConstants.HEADERS_WEBIM_SEND,
+                        true))
+                .thenReturn(ResponseEntity.ok("{\"result\":false,\"error\":\"操作太频繁\"}"));
+
+        api.setAttitude(add);
+
+        assertThat(add.toParams())
+                .containsEntry("gid", "5046020575330655")
+                .containsEntry("mid", "99")
+                .containsEntry("attitude", "good")
+                .containsEntry("type", "1")
+                .containsEntry("source", WeiboConstants.SOURCE);
+        assertThat(cancel.toParams()).containsEntry("type", "2");
+        assertThatThrownBy(() -> api.setAttitude(cancel))
+                .isInstanceOf(WeiboException.class)
+                .hasMessageContaining("取消表态失败：操作太频繁");
     }
 }

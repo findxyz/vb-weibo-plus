@@ -9,10 +9,12 @@ import {
   MESSAGE_PAGE_SIZE,
   nextAfterCursor,
   nextBeforeCursor,
+  setAttitude,
   type Attitude,
   type ChatMessage,
   type MessageCursor,
 } from './api';
+import { applyOptimisticAttitude } from './attitudes';
 import { STORAGE_KEYS } from '../shared/storage-keys';
 import MessageItem from './MessageItem';
 import ImageViewer, { type ImageSelection } from './ImageViewer';
@@ -41,6 +43,12 @@ function sumHeights(heights: Map<number, number>, messages: ChatMessage[]) {
   return sum;
 }
 
+function isAtBottom(container: HTMLElement) {
+  return (
+    container.scrollHeight - container.scrollTop - container.clientHeight <= FOLLOW_BOTTOM_THRESHOLD
+  );
+}
+
 type Props = {
   gid: number;
   admins: number[];
@@ -67,6 +75,8 @@ export default function MessageList({
   const [attitudesEnabled, setAttitudesEnabled] = useState(
     () => localStorage.getItem(STORAGE_KEYS.CHAT_ATTITUDES) === '1',
   );
+  const [pendingAttitudes, setPendingAttitudes] = useState<ReadonlySet<string>>(() => new Set());
+  const [attitudeError, setAttitudeError] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const topSpacerRef = useRef<HTMLDivElement>(null);
@@ -79,6 +89,8 @@ export default function MessageList({
   const loadingEarlierRef = useRef(false);
   const settleRef = useRef<{ boundary: ChatMessage } | null>(null);
   const pendingBottomRef = useRef<'once' | 'follow' | null>(null);
+  const pendingStickBottomRef = useRef(false);
+  const pendingRevealMidRef = useRef<number | null>(null);
   const followingRef = useRef(false);
   const scrollPositionRef = useRef({ top: 0, height: 0 });
   const pendingAnchorRef = useRef<Anchor | null>(null);
@@ -96,6 +108,8 @@ export default function MessageList({
   const initializingRef = useRef(true);
   const pollFailuresRef = useRef(0);
   const attitudesEnabledRef = useRef(attitudesEnabled);
+  const pendingAttitudesRef = useRef(new Set<string>());
+  const attitudeErrorTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,6 +117,11 @@ export default function MessageList({
     initializingRef.current = true;
     setStatus('loading');
     setErrorText('');
+    pendingAttitudesRef.current.clear();
+    pendingStickBottomRef.current = false;
+    pendingRevealMidRef.current = null;
+    setPendingAttitudes(new Set());
+    setAttitudeError('');
     fetchLatestMessages(gid, MESSAGE_PAGE_SIZE, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
@@ -129,7 +148,13 @@ export default function MessageList({
       .finally(() => {
         if (!controller.signal.aborted) initializingRef.current = false;
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (attitudeErrorTimerRef.current !== null) {
+        window.clearTimeout(attitudeErrorTimerRef.current);
+        attitudeErrorTimerRef.current = null;
+      }
+    };
   }, [gid]);
 
   useLayoutEffect(() => {
@@ -158,11 +183,19 @@ export default function MessageList({
     const bottomSpacer = bottomSpacerRef.current;
     if (!container || !topSpacer || !bottomSpacer) return;
     const heights = heightsRef.current;
+    const settle = settleRef.current;
     let resized = false;
+    let settledResize = false;
     for (const element of container.querySelectorAll<HTMLElement>('[data-mid]')) {
       const mid = Number(element.dataset.mid);
       const height = element.offsetHeight;
-      if (heights.has(mid) && heights.get(mid) !== height) resized = true;
+      if (heights.has(mid) && heights.get(mid) !== height) {
+        resized = true;
+        const message = messagesRef.current.get(mid);
+        if (message && settle && compareMessages(message, settle.boundary) <= 0) {
+          settledResize = true;
+        }
+      }
       heights.set(mid, height);
     }
     topSpacer.style.height = `${sumHeights(heights, ordered.slice(0, startIndex))}px`;
@@ -203,12 +236,27 @@ export default function MessageList({
     }
     const bottomRequest = pendingBottomRef.current;
     pendingBottomRef.current = null;
+    const stickBottom = pendingStickBottomRef.current;
+    pendingStickBottomRef.current = false;
+    const revealMid = pendingRevealMidRef.current;
+    pendingRevealMidRef.current = null;
     if (bottomRequest === 'once' || (bottomRequest === 'follow' && followingRef.current)) {
       setScrollTop(container, container.scrollHeight);
       settleRef.current = ordered.length ? { boundary: ordered[ordered.length - 1] } : null;
       setNewMessagesVisible(false);
-    } else if (resized && followingRef.current) {
+    } else if (resized && (followingRef.current || settledResize || stickBottom)) {
       setScrollTop(container, container.scrollHeight);
+    } else if (revealMid !== null) {
+      const element = container.querySelector<HTMLElement>(`[data-mid="${revealMid}"]`);
+      if (element) {
+        const overflow =
+          element.getBoundingClientRect().bottom +
+          GAP_HEIGHT -
+          container.getBoundingClientRect().bottom;
+        if (overflow > 0) {
+          setScrollTop(container, container.scrollTop + overflow);
+        }
+      }
     }
     if (scrollPositionRef.current.top === container.scrollTop) {
       scrollPositionRef.current.height = container.scrollHeight;
@@ -335,7 +383,7 @@ export default function MessageList({
       const top = container.scrollTop;
       const height = container.scrollHeight;
       scrollPositionRef.current = { top, height };
-      const atBottom = height - top - container.clientHeight <= FOLLOW_BOTTOM_THRESHOLD;
+      const atBottom = isAtBottom(container);
       const leftBottom = followingRef.current && top < previous.top && !atBottom;
       if ((height === previous.height || leftBottom) && top !== previous.top && !document.hidden) {
         updateFollowing(top > previous.top && atBottom);
@@ -487,7 +535,13 @@ export default function MessageList({
       });
       changed = true;
     }
-    if (changed) setOrdered([...messagesRef.current.values()].sort(compareMessages));
+    if (changed) {
+      const container = containerRef.current;
+      if (container && !document.hidden && isAtBottom(container)) {
+        pendingStickBottomRef.current = true;
+      }
+      setOrdered([...messagesRef.current.values()].sort(compareMessages));
+    }
   }
 
   async function loadAttitudes(items: ChatMessage[]) {
@@ -512,6 +566,70 @@ export default function MessageList({
     setAttitudesEnabled(next);
     localStorage.setItem(STORAGE_KEYS.CHAT_ATTITUDES, next ? '1' : '0');
     if (next) void loadAttitudes(ordered.slice(startIndex, endIndex + 1));
+  }
+
+  function showAttitudeError(message: string) {
+    setAttitudeError(message);
+    if (attitudeErrorTimerRef.current !== null) {
+      window.clearTimeout(attitudeErrorTimerRef.current);
+    }
+    attitudeErrorTimerRef.current = window.setTimeout(() => {
+      setAttitudeError('');
+      attitudeErrorTimerRef.current = null;
+    }, 3200);
+  }
+
+  async function handleToggleAttitude(mid: number, name: string, nextSelected: boolean) {
+    const key = `${mid}:${name}`;
+    if (pendingAttitudesRef.current.has(key)) return;
+    const current = messagesRef.current.get(mid);
+    if (!current) return;
+    const controller = abortRef.current;
+    const previous = current.attitudes ?? [];
+    const optimistic = applyOptimisticAttitude(previous, name, nextSelected);
+
+    const container = containerRef.current;
+    if (container && isAtBottom(container)) {
+      pendingStickBottomRef.current = true;
+    }
+    if (nextSelected) {
+      pendingRevealMidRef.current = mid;
+    }
+    pendingAttitudesRef.current.add(key);
+    setPendingAttitudes(new Set(pendingAttitudesRef.current));
+    messagesRef.current.set(mid, { ...current, attitudes: optimistic });
+    setOrdered([...messagesRef.current.values()].sort(compareMessages));
+
+    try {
+      await setAttitude(gid, mid, name, nextSelected);
+      if (controller?.signal.aborted) return;
+      setAnnouncement((previous) => ({
+        serial: previous.serial + 1,
+        text: nextSelected ? `已表态 ${name}` : `已取消表态 ${name}`,
+      }));
+    } catch (error) {
+      if (!controller?.signal.aborted) {
+        const latest = messagesRef.current.get(mid);
+        if (latest) {
+          messagesRef.current.set(mid, {
+            ...latest,
+            attitudes: applyOptimisticAttitude(latest.attitudes ?? [], name, !nextSelected),
+          });
+          setOrdered([...messagesRef.current.values()].sort(compareMessages));
+        }
+        if (error instanceof HttpError && error.status === 401) {
+          onAuthExpired();
+        } else {
+          const fallback = nextSelected ? '表态失败' : '取消表态失败';
+          showAttitudeError(error instanceof Error && error.message ? error.message : fallback);
+        }
+      }
+    } finally {
+      pendingAttitudesRef.current.delete(key);
+      if (!controller?.signal.aborted) {
+        setPendingAttitudes(new Set(pendingAttitudesRef.current));
+      }
+    }
   }
 
   async function catchUp(signal: AbortSignal) {
@@ -690,6 +808,11 @@ export default function MessageList({
       <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
         <span key={announcement.serial}>{announcement.text}</span>
       </span>
+      {attitudeError && (
+        <div className="attitude-feedback" role="alert">
+          {attitudeError}
+        </div>
+      )}
       <div className="messages" ref={containerRef}>
         <div className="list-spacer" ref={topSpacerRef} aria-hidden="true" />
         {status === 'loading' && (
@@ -709,16 +832,19 @@ export default function MessageList({
           </p>
         )}
         {status === 'ready' &&
-          ordered
-            .slice(startIndex, endIndex + 1)
-            .map((message) => (
-              <MessageItem
-                key={message.mid}
-                message={message}
-                isAdmin={adminIds.has(message.senderId)}
-                onOpenImage={setViewerImage}
-              />
-            ))}
+          ordered.slice(startIndex, endIndex + 1).map((message) => (
+            <MessageItem
+              key={message.mid}
+              message={message}
+              isAdmin={adminIds.has(message.senderId)}
+              onOpenImage={setViewerImage}
+              attitudesEnabled={attitudesEnabled}
+              pendingAttitudes={pendingAttitudes}
+              onToggleAttitude={(mid, name, nextSelected) => {
+                void handleToggleAttitude(mid, name, nextSelected);
+              }}
+            />
+          ))}
         <div className="list-spacer" ref={bottomSpacerRef} aria-hidden="true" />
       </div>
       <button
