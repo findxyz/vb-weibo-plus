@@ -79,32 +79,6 @@ graph TB
     CookieFile -.->|启动恢复| Client
 ```
 
-### 本地归档与在线按需交互
-
-```mermaid
-flowchart LR
-    subgraph LocalRead["本地归档读链路（离线可用）"]
-        UI1["本地微博 / 微博群聊"] -->|按日浏览 · 全文搜索 · 翻页| Svc1["PostService / ChatService"]
-        Svc1 --> DB[("SQLite weibo.db")]
-    end
-
-    subgraph OnlinePost["微博在线按需交互（不改写本地快照）"]
-        UI2["可见微博卡片"] -->|查询点赞与评论数| LikeApi["GET /post/like"]
-        UI2 -->|点击评论 / 展开楼中楼| CommentApi["GET /post/comments<br/>GET /post/commentReplies"]
-        UI2 -->|点赞 / 取消点赞| WriteApi["POST /post/like<br/>POST /post/commentLike"]
-        LikeApi --> WeiboAjax["微博 Ajax / 点赞接口"]
-        CommentApi --> WeiboAjax
-        WriteApi --> WeiboAjax
-    end
-
-    subgraph UpdateCheck["应用内版本检测（静默降级）"]
-        UI3["侧边栏左下角版本按钮"] -->|启动 / 手动刷新| RelCtrl["GET /weibo/release/latest"]
-        RelCtrl --> RelSvc["ReleaseService / release.rs<br/>对比构建注入版本 · 6 小时缓存"]
-        RelSvc -->|5 秒超时| GhApi["GitHub Releases API"]
-        RelSvc -.->|Java 匹配 java.7z · Rust 匹配 rust.7z| UI3
-    end
-```
-
 ## 后端
 
 默认端口为 `18080`。从仓库启动时，两个后端都使用根目录的 `weibo.db` 和 `.weibo_cookie.txt`。Windows x64 发布包从解压目录读取数据文件。切换后端前先停止当前进程。
