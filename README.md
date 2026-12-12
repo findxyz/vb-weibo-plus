@@ -2,10 +2,10 @@
 
 本机单用户微博客户端。扫码登录后，服务会在后台将群聊消息和博主微博增量同步到本地 SQLite，并提供两个网页界面：
 
-- **本地微博**：添加博主，按日历定位微博，滚动到底部连续加载更早日期的内容，支持按时间范围同步历史内容，以及使用当前微博账号点赞、取消点赞。可见微博按需查询当前已赞状态与点赞数。
-- **微博群聊**：查看群聊消息，发送文字、图片和视频，可选接入 OpenAI 兼容模型进行 AI 分析，或接入本地 ACP 智能体进行多轮群聊问答。
+- **本地微博**：添加博主，按日历定位微博，滚动到底部连续加载更早日期的内容，支持按时间范围同步历史内容；支持对可见微博按需查询最新已赞状态、点赞数与评论数，原地展开热门评论与楼中楼回复，并使用当前微博账号对微博、一级评论及楼中楼进行点赞／取消点赞。
+- **微博群聊**：查看群聊消息，按群开关后台自动增量同步，发送文字、图片和视频，可选接入 OpenAI 兼容模型进行 AI 分析，或接入本地 ACP 智能体进行多轮群聊问答。
 
-图片和视频由本地服务代理，可直接在浏览器中查看，无需登录微博网页版。
+两页左下角均内置轻量版本检测：构建期自动注入发布版本号，启动后只读查询 GitHub 最新 Release（断网或受限时静默降级），发现新版本时亮起提示点并按当前后端提供对应压缩包直链下载。图片和视频由本地服务代理，可直接在浏览器中查看，无需登录微博网页版。
 
 ## 页面预览
 
@@ -19,7 +19,7 @@
 
 ## 系统架构
 
-React 页面通过 HTTP／SSE 访问本地后端（默认 `:18080`）。后端负责微博 API、群聊 WebSocket、本地 SQLite、图片／视频代理、可选的 AI 分析与本地 ACP 群聊问答。ffmpeg 用于 HEIC 图片转换和视频发送。下图以 Java 实现为例。
+React 页面通过 HTTP／SSE 访问本地后端（默认 `:18080`）。后端负责微博 API、群聊 WebSocket、本地 SQLite、图片／视频代理、可选的 AI 分析、本地 ACP 群聊问答，以及只读的 GitHub Release 版本检测。ffmpeg 用于 HEIC 图片转换和视频发送。下图以 Java 实现为例。
 
 React 工程位于 `frontend/`。Java 后端位于 `backend/java/`，Rust 后端位于 `backend/rust/`。两个后端提供相同的前端入口，运行时选择其中一个。
 
@@ -28,14 +28,14 @@ React 工程位于 `frontend/`。Java 后端位于 `backend/java/`，Rust 后端
 ```mermaid
 graph TB
     subgraph Browser["浏览器前端（React 静态页面）"]
-        ChatUI["chat/index.html + React<br/>群聊查看 · 发送消息 · AI 分析 · 群聊问答"]
-        PostUI["post/index.html + React<br/>微博浏览 · 日历 · 博主管理"]
+        ChatUI["chat/index.html + React<br/>群聊查看 · 发送消息 · AI 分析 · 群聊问答 · 更新提醒"]
+        PostUI["post/index.html + React<br/>微博浏览 · 日历 · 博主管理 · 评论点赞 · 更新提醒"]
     end
 
     subgraph SpringBoot["Spring Boot :18080"]
-        Controller["Controller 层<br/>8 个 REST 控制器（含 GroupQaController + SSE 适配器）"]
-        Service["Service 层<br/>service.chat · service.post<br/>service.analysis · service.qa"]
-        API["API 适配层<br/>8 个微博 HTTP 端点封装"]
+        Controller["Controller 层<br/>9 个 REST 控制器（含 GroupQaController + SSE 适配器、WeiboReleaseController）"]
+        Service["Service 层<br/>service.chat · service.post<br/>service.analysis · service.qa · service.release"]
+        API["API 适配层<br/>11 个微博 HTTP 端点封装"]
         Push["GroupPushApi<br/>Bayeux WebSocket"]
         Client["Client 层<br/>WeiboHttpClient · AiClient<br/>AcpAgentClient · HiddenProcessLauncher"]
         Repo["Repository 层<br/>8 个 JPA Repository"]
@@ -49,6 +49,7 @@ graph TB
 
     subgraph External["外部服务与本地进程"]
         Weibo["微博 Web/API<br/>api.weibo.com · weibo.com/ajax · 图床 CDN"]
+        GitHub["GitHub Releases API<br/>api.github.com · 版本检查 · 可选"]
         AiAPI["OpenAI 兼容 AI API<br/>可选"]
         AcpCli["本地 ACP 智能体 CLI<br/>stdio JSON-RPC 2.0 · 可选"]
         FFmpeg["ffmpeg / ffprobe<br/>HEIC 转码 · 视频封面 · 可选"]
@@ -62,6 +63,7 @@ graph TB
     Service -->|开启 / 关闭| Push
     Service --> Client
     Service --> Repo
+    Service -->|只读检查 / 静默降级| GitHub
     API --> Client
     Client -->|携带 Cookie 的 HTTP| Weibo
     Push -->|携带 Credential 的 WebSocket| Weibo
@@ -75,6 +77,32 @@ graph TB
     SyncTask -->|定时拉取 / 维持连接| Service
     Playwright -.->|写入 Cookie| CookieFile
     CookieFile -.->|启动恢复| Client
+```
+
+### 本地归档与在线按需交互
+
+```mermaid
+flowchart LR
+    subgraph LocalRead["本地归档读链路（离线可用）"]
+        UI1["本地微博 / 微博群聊"] -->|按日浏览 · 全文搜索 · 翻页| Svc1["PostService / ChatService"]
+        Svc1 --> DB[("SQLite weibo.db")]
+    end
+
+    subgraph OnlinePost["微博在线按需交互（不改写本地快照）"]
+        UI2["可见微博卡片"] -->|查询点赞与评论数| LikeApi["GET /post/like"]
+        UI2 -->|点击评论 / 展开楼中楼| CommentApi["GET /post/comments<br/>GET /post/commentReplies"]
+        UI2 -->|点赞 / 取消点赞| WriteApi["POST /post/like<br/>POST /post/commentLike"]
+        LikeApi --> WeiboAjax["微博 Ajax / 点赞接口"]
+        CommentApi --> WeiboAjax
+        WriteApi --> WeiboAjax
+    end
+
+    subgraph UpdateCheck["应用内版本检测（静默降级）"]
+        UI3["侧边栏左下角版本按钮"] -->|启动 / 手动刷新| RelCtrl["GET /weibo/release/latest"]
+        RelCtrl --> RelSvc["ReleaseService / release.rs<br/>对比构建注入版本 · 6 小时缓存"]
+        RelSvc -->|5 秒超时| GhApi["GitHub Releases API"]
+        RelSvc -.Java 匹配 java.7z / Rust 匹配 rust.7z.-> UI3
+    end
 ```
 
 ## 后端
@@ -104,7 +132,7 @@ cd backend/java
 .\mvnw.cmd spring-boot:run
 ```
 
-在 `backend/java/` 运行 `.\mvnw.cmd -Pquick test` 可快速检查后端。运行 `.\mvnw.cmd clean package` 生成 `target/weibo-plus-java.7z`，解压后双击 `run.bat` 启动。
+在 `backend/java/` 运行 `.\mvnw.cmd -Pquick test` 可快速检查后端。运行 `.\mvnw.cmd clean package` 生成 `target/weibo-plus-java.7z`，解压后双击 `run.bat` 启动。构建时会自动读取当前 `HEAD` 上的 `weibo-plus-*` Git tag（也可用 `-Dweibo.app.version` 或环境变量 `WEIBO_APP_VERSION` 覆盖）注入版本号；未打 tag 时记为开发版。
 
 #### 群聊问答（Group QA）架构
 
@@ -250,7 +278,7 @@ cargo run --locked --manifest-path backend/rust/Cargo.toml
 & .\backend\rust\release\build.ps1
 ```
 
-完整解压 `backend/rust/target/weibo-plus-rust.7z` 到可写目录，双击 `weibo-plus.exe`。运行需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+完整解压 `backend/rust/target/weibo-plus-rust.7z` 到可写目录，双击 `weibo-plus.exe`。运行需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。编译期同样会自动读取 `HEAD` 上的 `weibo-plus-*` Git tag（或环境变量 `WEIBO_APP_VERSION`）注入当前版本号。
 
 ## 前端
 
