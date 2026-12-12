@@ -101,7 +101,7 @@ flowchart LR
         UI3["侧边栏左下角版本按钮"] -->|启动 / 手动刷新| RelCtrl["GET /weibo/release/latest"]
         RelCtrl --> RelSvc["ReleaseService / release.rs<br/>对比构建注入版本 · 6 小时缓存"]
         RelSvc -->|5 秒超时| GhApi["GitHub Releases API"]
-        RelSvc -.Java 匹配 java.7z / Rust 匹配 rust.7z.-> UI3
+        RelSvc -.->|Java 匹配 java.7z · Rust 匹配 rust.7z| UI3
     end
 ```
 
