@@ -3661,6 +3661,9 @@ h1 {
 .sidebar-release-highlights {
   margin: 0;
   padding: 8px 10px 8px 22px;
+  max-height: min(220px, 40vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);

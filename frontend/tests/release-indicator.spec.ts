@@ -152,3 +152,56 @@ test('chat_sidebar_bottom_left_shows_update_dot_and_popover', async ({ page }) =
     /weibo-plus-rust\.7z$/,
   );
 });
+
+test('release_highlights_scroll_internally_when_notes_are_long', async ({ page }) => {
+  const longNote = '这是一段很长的版本更新说明，用来验证弹窗高度受限并在内容框内部滚动。'.repeat(
+    12,
+  );
+  await page.setViewportSize({ width: 1200, height: 640 });
+  await page.route('**/weibo/login/status', (route) => route.fulfill({ json: { valid: true } }));
+  await page.route(
+    (url) => url.pathname === '/chat/groups',
+    (route) => route.fulfill({ json: [] }),
+  );
+  await page.route(
+    (url) => url.pathname === '/weibo/release/current',
+    (route) => route.fulfill({ json: { currentVersion: 'weibo-plus-20261212.05' } }),
+  );
+  await page.route(
+    (url) => url.pathname === '/weibo/release/latest',
+    (route) =>
+      route.fulfill({
+        json: {
+          currentVersion: 'weibo-plus-20261212.05',
+          latestVersion: 'weibo-plus-20261212.05',
+          hasUpdate: false,
+          releaseUrl:
+            'https://github.com/findxyz/vb-weibo-plus/releases/tag/weibo-plus-20261212.05',
+          downloadUrl: null,
+          assetName: null,
+          publishedAt: '2026-12-12T13:00:00Z',
+          notes: `### 更新内容\n\n- 第一条：${longNote}\n- 第二条：${longNote}\n- 第三条：${longNote}`,
+        },
+      }),
+  );
+
+  await page.goto(`${baseUrl}chat/index.html`);
+  await page.locator('.sidebar-release-trigger').click();
+
+  const popover = page.locator('.sidebar-release-popover');
+  const highlights = page.locator('.sidebar-release-highlights');
+  await expect(popover).toBeVisible();
+  const popoverBox = await popover.boundingBox();
+  expect(popoverBox).not.toBeNull();
+  if (popoverBox) {
+    expect(popoverBox.y).toBeGreaterThanOrEqual(0);
+  }
+  const metrics = await highlights.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+    overflowY: getComputedStyle(element).overflowY,
+  }));
+  expect(metrics.overflowY).toBe('auto');
+  expect(metrics.clientHeight).toBeLessThanOrEqual(220);
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+});

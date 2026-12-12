@@ -2662,6 +2662,9 @@ select:focus-visible,
 .release-highlights {
   margin: 0;
   padding: 8px 10px 8px 22px;
+  max-height: min(220px, 40vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   font-size: 12px;
