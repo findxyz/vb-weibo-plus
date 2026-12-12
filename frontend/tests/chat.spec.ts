@@ -250,6 +250,19 @@ test.beforeAll(async () => {
   backend = createHttpServer(async (request, response) => {
     const url = new URL(request.url!, 'http://fixture');
     const path = url.pathname;
+    if (path === '/weibo/release/latest') {
+      sendJson(response, 200, {
+        currentVersion: 'dev',
+        latestVersion: '',
+        hasUpdate: false,
+        releaseName: '',
+        publishedAt: '',
+        releaseNotes: '',
+        releaseUrl: '',
+        downloadUrl: '',
+      });
+      return;
+    }
     requests.push(`${request.method} ${request.url}`);
     if (request.method === 'POST' && path === '/chat/groups/autoCapture') {
       let body = '';

@@ -8,6 +8,7 @@ mod media;
 mod openapi;
 mod post;
 pub mod qa;
+mod release;
 mod shanghai;
 mod static_files;
 pub mod weibo;
@@ -27,6 +28,8 @@ pub struct AppState {
     pub credential: Credential,
     pub http: reqwest::Client,
     pub(crate) ai_http: reqwest::Client,
+    pub(crate) release_http: reqwest::Client,
+    pub(crate) release_cache: Arc<tokio::sync::Mutex<Option<release::CachedRelease>>>,
     pub(crate) post_history: Arc<Mutex<Option<post::HistoryStatus>>>,
     pub(crate) qa: Arc<qa::QaRuntime>,
 }
@@ -70,12 +73,18 @@ impl AppState {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
+        let release_http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(5))
+            .build()?;
         Ok(Self {
             config,
             db,
             credential,
             http,
             ai_http,
+            release_http,
+            release_cache: Arc::default(),
             post_history: Arc::default(),
             qa,
         })
@@ -84,6 +93,7 @@ impl AppState {
 
 pub fn app(state: AppState) -> Router {
     let routes = login::routes()
+        .merge(release::routes())
         .merge(chat::routes())
         .merge(post::routes())
         .merge(media::routes())

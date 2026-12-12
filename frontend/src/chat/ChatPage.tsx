@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { STORAGE_KEYS } from '../shared/storage-keys';
 import Avatar from './Avatar';
 import AnalysisDialog from './AnalysisDialog';
+import ChatReleaseButton from './ChatReleaseButton';
 import Composer from './Composer';
 import DreamLauncher from './DreamLauncher';
 import GroupList from './GroupList';
@@ -320,7 +321,12 @@ export default function ChatPage() {
           onRetry={() => {
             void groupsQuery.refetch();
           }}
-          footer={loginPanel}
+          footer={
+            <div className="groups-footer">
+              {loginPanel}
+              <ChatReleaseButton />
+            </div>
+          }
         />
         <section className={`conversation${immersive ? ' immersive' : ''}`}>
           {selectedGroup ? (

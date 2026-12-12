@@ -54,6 +54,8 @@ pub struct Config {
     pub openapi_enabled: bool,
     pub swagger_ui_enabled: bool,
     pub weibo_origin: Option<String>,
+    pub current_version: Option<String>,
+    pub release_latest_url: Option<String>,
 }
 
 impl Default for Config {
@@ -81,6 +83,8 @@ impl Default for Config {
             openapi_enabled: false,
             swagger_ui_enabled: false,
             weibo_origin: None,
+            current_version: None,
+            release_latest_url: None,
         }
     }
 }

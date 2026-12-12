@@ -148,6 +148,22 @@ test.beforeAll(async () => {
   backend = createHttpServer((request, response) => {
     const url = new URL(request.url!, 'http://fixture');
     const path = url.pathname;
+    if (path === '/weibo/release/latest') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          currentVersion: 'dev',
+          latestVersion: '',
+          hasUpdate: false,
+          releaseName: '',
+          publishedAt: '',
+          releaseNotes: '',
+          releaseUrl: '',
+          downloadUrl: '',
+        }),
+      );
+      return;
+    }
     if (path === '/post/range' && request.method === 'GET') {
       response.writeHead(historyTask ? 200 : 204, { 'Content-Type': 'application/json' });
       response.end(historyTask ? JSON.stringify(historyTask) : undefined);

@@ -104,6 +104,10 @@
                 <targetPath>static</targetPath>
                 <filtering>false</filtering>
             </resource>
+            <resource>
+                <directory>${project.build.directory}/generated-resources/release</directory>
+                <filtering>false</filtering>
+            </resource>
         </resources>
         <pluginManagement>
             <plugins>
@@ -287,6 +291,50 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
+                    <execution>
+                        <id>write-release-version</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <mkdir dir="${project.build.directory}/generated-resources/release"/>
+                                <property environment="env"/>
+                                <exec executable="git" dir="${project.basedir}/../.."
+                                      outputproperty="git.release.tag"
+                                      failifexecutionfails="false" failonerror="false">
+                                    <arg value="tag"/>
+                                    <arg value="--points-at"/>
+                                    <arg value="HEAD"/>
+                                    <arg value="--list"/>
+                                    <arg value="weibo-plus-*"/>
+                                    <arg value="--sort=-creatordate"/>
+                                </exec>
+                                <condition property="resolved.release.version" value="${weibo.app.version}">
+                                    <and>
+                                        <isset property="weibo.app.version"/>
+                                        <not><equals arg1="${weibo.app.version}" arg2="" trim="true"/></not>
+                                    </and>
+                                </condition>
+                                <condition property="resolved.release.version" value="${env.WEIBO_APP_VERSION}">
+                                    <and>
+                                        <isset property="env.WEIBO_APP_VERSION"/>
+                                        <not><equals arg1="${env.WEIBO_APP_VERSION}" arg2="" trim="true"/></not>
+                                    </and>
+                                </condition>
+                                <condition property="resolved.release.version" value="${git.release.tag}">
+                                    <and>
+                                        <isset property="git.release.tag"/>
+                                        <not><equals arg1="${git.release.tag}" arg2="" trim="true"/></not>
+                                    </and>
+                                </condition>
+                                <property name="resolved.release.version" value="dev"/>
+                                <echo file="${project.build.directory}/generated-resources/release/weibo-release-version.txt"
+                                      encoding="UTF-8" message="${resolved.release.version}"/>
+                            </target>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>trim-playwright-driver</id>
                         <phase>package</phase>

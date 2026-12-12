@@ -57,6 +57,26 @@ public class WeiboConfig {
     }
 
     @Bean
+    public RestTemplate releaseRestTemplate() {
+        ConnectionConfig connectionConfig =
+                ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(5)).build();
+        PoolingHttpClientConnectionManager connectionManager =
+                new PoolingHttpClientConnectionManager();
+        connectionManager.setDefaultConnectionConfig(connectionConfig);
+        RequestConfig requestConfig =
+                RequestConfig.custom().setResponseTimeout(Timeout.ofSeconds(5)).build();
+        CloseableHttpClient httpClient =
+                HttpClientBuilder.create()
+                        .setConnectionManager(connectionManager)
+                        .setDefaultRequestConfig(requestConfig)
+                        .build();
+        RestTemplate restTemplate =
+                new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClient));
+        restTemplate.setErrorHandler(new NoOpResponseErrorHandler());
+        return restTemplate;
+    }
+
+    @Bean
     public ObjectMapper objectMapper() {
         return new ObjectMapper()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);

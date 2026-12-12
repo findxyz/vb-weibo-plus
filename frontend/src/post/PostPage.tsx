@@ -15,6 +15,7 @@ import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
 import DateCalendar from './DateCalendar';
 import PostFeed from './PostFeed';
 import PostLogin from './PostLogin';
+import PostReleaseButton from './PostReleaseButton';
 import PostSearch from './PostSearch';
 import { type Blogger, isUnauthorized, useDefaultReading } from './queries';
 import SyncHistory from './SyncHistory';
@@ -187,6 +188,7 @@ export default function PostPage() {
                 onStart={login.start}
               />
             )}
+            <PostReleaseButton />
           </section>
         </aside>
         <section className="feed" aria-label="博文区域">
