@@ -14,6 +14,8 @@ import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
 import type { ImageSelection } from './ImageViewer';
+import { canAskMessage } from './message-ask';
+import MessageAskPopover from './MessageAskPopover';
 import { useLoopingGif } from './useLoopingGif';
 
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -73,6 +75,12 @@ type Props = {
   attitudesEnabled?: boolean;
   pendingAttitudes?: ReadonlySet<string>;
   onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void;
+  askEnabled?: boolean;
+  askDisabled?: boolean;
+  askDisabledReason?: string;
+  onPrepareAsk?: () => void;
+  onSubmitAsk?: (question: string) => void;
+  onAuthExpired?: () => void;
 };
 
 function attitudeChips(
@@ -135,6 +143,12 @@ export default function MessageItem({
   attitudesEnabled = false,
   pendingAttitudes,
   onToggleAttitude,
+  askEnabled = false,
+  askDisabled = false,
+  askDisabledReason = '',
+  onPrepareAsk,
+  onSubmitAsk,
+  onAuthExpired,
 }: Props) {
   const [playing, setPlaying] = useState(false);
   const [videoWidth, setVideoWidth] = useState<number>();
@@ -154,6 +168,7 @@ export default function MessageItem({
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
   const canReact = attitudesEnabled && Boolean(onToggleAttitude);
+  const canAsk = askEnabled && Boolean(onSubmitAsk) && canAskMessage(message);
   const currentAttitudes = message.attitudes ?? [];
   const selectedNames = new Set(
     currentAttitudes
@@ -194,7 +209,11 @@ export default function MessageItem({
         <div className="message-meta">
           {`${message.senderName?.trim() || '未知成员'} · ${timeFormatter.format(new Date(message.createdAt))}`}
         </div>
-        <div className="message-body-row">
+        <div
+          className="message-body-row"
+          onPointerMove={canAsk ? onPrepareAsk : undefined}
+          onFocus={canAsk ? onPrepareAsk : undefined}
+        >
           <div className="message-body">
             {messageBody(message, text, hideText, onOpenImage)}
             {hasImage && (
@@ -264,60 +283,73 @@ export default function MessageItem({
               />
             )}
           </div>
-          {canReact && (
-            <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-              <PopoverTrigger
-                className="attitude-add-trigger"
-                aria-label="添加表态"
-                title="添加表态"
-              >
-                <span className="attitude-add-emoji" aria-hidden="true">
-                  😊
-                </span>
-                表态
-              </PopoverTrigger>
-              <PopoverContent
-                className="attitude-picker-popover"
-                side="top"
-                align="end"
-                sideOffset={6}
-              >
-                <div className="attitude-picker-header">
-                  <PopoverTitle className="attitude-picker-title">选择表态</PopoverTitle>
-                  <PopoverClose className="attitude-picker-close" aria-label="关闭表态选择">
-                    <XIcon aria-hidden="true" />
-                  </PopoverClose>
-                </div>
-                <div className="attitude-picker-grid">
-                  {OFFICIAL_ATTITUDES.map((name) => {
-                    const sticker = emojiSource(`[${name}]`);
-                    const selected = selectedNames.has(name);
-                    const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        className={`attitude-picker-item${selected ? ' selected' : ''}`}
-                        title={name}
-                        aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
-                        aria-pressed={selected}
-                        disabled={pending}
-                        onClick={() => {
-                          onToggleAttitude?.(message.mid, name, !selected);
-                          setPickerOpen(false);
-                        }}
-                      >
-                        {sticker ? (
-                          <img src={sticker} alt={name} loading="lazy" />
-                        ) : (
-                          <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </PopoverContent>
-            </Popover>
+          {(canAsk || canReact) && (
+            <div className="message-actions">
+              {canAsk && onSubmitAsk && (
+                <MessageAskPopover
+                  message={message}
+                  disabled={askDisabled}
+                  disabledReason={askDisabledReason}
+                  onSubmit={onSubmitAsk}
+                  onAuthExpired={() => onAuthExpired?.()}
+                />
+              )}
+              {canReact && (
+                <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                  <PopoverTrigger
+                    className="attitude-add-trigger"
+                    aria-label="添加表态"
+                    title="添加表态"
+                  >
+                    <span className="attitude-add-emoji" aria-hidden="true">
+                      😊
+                    </span>
+                    表态
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="attitude-picker-popover"
+                    side="top"
+                    align="end"
+                    sideOffset={6}
+                  >
+                    <div className="attitude-picker-header">
+                      <PopoverTitle className="attitude-picker-title">选择表态</PopoverTitle>
+                      <PopoverClose className="attitude-picker-close" aria-label="关闭表态选择">
+                        <XIcon aria-hidden="true" />
+                      </PopoverClose>
+                    </div>
+                    <div className="attitude-picker-grid">
+                      {OFFICIAL_ATTITUDES.map((name) => {
+                        const sticker = emojiSource(`[${name}]`);
+                        const selected = selectedNames.has(name);
+                        const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            className={`attitude-picker-item${selected ? ' selected' : ''}`}
+                            title={name}
+                            aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
+                            aria-pressed={selected}
+                            disabled={pending}
+                            onClick={() => {
+                              onToggleAttitude?.(message.mid, name, !selected);
+                              setPickerOpen(false);
+                            }}
+                          >
+                            {sticker ? (
+                              <img src={sticker} alt={name} loading="lazy" />
+                            ) : (
+                              <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
           )}
         </div>
         {attitudes.length > 0 && <div className="message-attitudes">{attitudes}</div>}

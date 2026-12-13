@@ -6,7 +6,7 @@ import { fetchMessageWeiboCover, fetchMessageWeiboText, messageWeiboVideoUrl } f
 import type { ImageSelection } from './ImageViewer';
 import MessageText from './MessageText';
 
-type WeiboStatus = {
+export type WeiboStatus = {
   idstr?: string | null;
   isLongText?: boolean;
   user?: {

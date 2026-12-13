@@ -9,7 +9,10 @@ import DreamLauncher from './DreamLauncher';
 import GroupList from './GroupList';
 import HistoryDialog from './HistoryDialog';
 import MessageList from './MessageList';
-import PhoenixCompanion from './PhoenixCompanion';
+import PhoenixCompanion, {
+  type PhoenixCompanionHandle,
+  type PhoenixQaAvailability,
+} from './PhoenixCompanion';
 import {
   type ChatGroup,
   fetchGroups,
@@ -74,6 +77,22 @@ export default function ChatPage() {
   const [refreshToken, setRefreshToken] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
+  const [qaAvailability, setQaAvailability] = useState<PhoenixQaAvailability>({
+    busy: false,
+    hasAgent: false,
+  });
+  const phoenixRef = useRef<PhoenixCompanionHandle>(null);
+  const handleQaAvailabilityChange = useCallback((next: PhoenixQaAvailability) => {
+    setQaAvailability((current) =>
+      current.busy === next.busy && current.hasAgent === next.hasAgent ? current : next,
+    );
+  }, []);
+  const handlePrepareAsk = useCallback(() => {
+    phoenixRef.current?.ensureAgentsLoaded();
+  }, []);
+  const handleSubmitAsk = useCallback((question: string) => {
+    phoenixRef.current?.askInNewSession(question);
+  }, []);
   const [immersive, setImmersive] = useState(
     () => localStorage.getItem(STORAGE_KEYS.CHAT_IMMERSIVE) === '1',
   );
@@ -202,6 +221,13 @@ export default function ChatPage() {
   }
 
   const memberMeta = selectedGroup ? groupMemberCount(selectedGroup) : '';
+  const askEnabled = Boolean(selectedGroup && !immersive);
+  const askDisabled = qaAvailability.busy || !qaAvailability.hasAgent;
+  const askDisabledReason = qaAvailability.busy
+    ? '成步堂正在思考中，请稍候。'
+    : !qaAvailability.hasAgent
+      ? '请先在成步堂中配置智能体。'
+      : '';
   const messageCount =
     selectedGroup && typeof selectedGroup.messageCount === 'number'
       ? selectedGroup.messageCount
@@ -399,6 +425,11 @@ export default function ChatPage() {
                 refreshToken={refreshToken}
                 pollingEnabled={!loginExpired}
                 onAuthExpired={markLoginExpired}
+                askEnabled={askEnabled}
+                askDisabled={askDisabled}
+                askDisabledReason={askDisabledReason}
+                onPrepareAsk={handlePrepareAsk}
+                onSubmitAsk={handleSubmitAsk}
               />
             ) : (
               <p className="messages-state">
@@ -406,7 +437,12 @@ export default function ChatPage() {
               </p>
             )}
             {selectedGroup && !immersive && (
-              <PhoenixCompanion gid={selectedGroup.gid} groupTitle={groupName(selectedGroup)} />
+              <PhoenixCompanion
+                ref={phoenixRef}
+                gid={selectedGroup.gid}
+                groupTitle={groupName(selectedGroup)}
+                onAvailabilityChange={handleQaAvailabilityChange}
+              />
             )}
           </div>
           <Composer

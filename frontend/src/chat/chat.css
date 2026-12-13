@@ -1009,6 +1009,14 @@ h1 {
   max-width: 100%;
 }
 
+.message-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.message-ask-trigger,
 .attitude-add-trigger {
   flex: none;
   height: 22px;
@@ -1028,13 +1036,31 @@ h1 {
   transition: opacity 120ms ease;
 }
 
+.message-body-row:hover .message-ask-trigger,
 .message-body-row:hover .attitude-add-trigger,
+.message-content:has(.message-attitudes:hover) .message-ask-trigger,
 .message-content:has(.message-attitudes:hover) .attitude-add-trigger,
+.message-body-row:has(.attitude-add-trigger[data-open]) .message-ask-trigger,
+.message-body-row:has(.message-ask-trigger[data-open]) .attitude-add-trigger,
+.message-ask-trigger:focus-visible,
 .attitude-add-trigger:focus-visible,
+.message-ask-trigger[data-open],
 .attitude-add-trigger[data-open] {
   opacity: 1;
 }
 
+.message-body-row:hover .message-ask-trigger:disabled,
+.message-content:has(.message-attitudes:hover) .message-ask-trigger:disabled,
+.message-body-row:has(.attitude-add-trigger[data-open]) .message-ask-trigger:disabled {
+  opacity: 0.55;
+}
+
+.message-ask-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.message-ask-trigger:hover:not(:disabled),
+.message-ask-trigger[data-open],
 .attitude-add-trigger:hover,
 .attitude-add-trigger[data-open] {
   border-color: var(--border-strong);
@@ -1047,8 +1073,8 @@ h1 {
   line-height: 1;
 }
 
+.message-ask-popover,
 .attitude-picker-popover {
-  width: 228px;
   max-width: calc(100vw - 24px);
   padding: 0;
   border: 2px solid var(--frame);
@@ -1062,6 +1088,15 @@ h1 {
   grid-template-rows: 30px minmax(0, 1fr);
 }
 
+.attitude-picker-popover {
+  width: 228px;
+}
+
+.message-ask-popover {
+  width: 296px;
+}
+
+.message-ask-header,
 .attitude-picker-header {
   display: flex;
   align-items: center;
@@ -1082,6 +1117,7 @@ h1 {
     inset 0 1px 0 rgb(255 255 255 / 55%);
 }
 
+.message-ask-title,
 .attitude-picker-title {
   margin: 0;
   font-size: 12px;
@@ -1091,6 +1127,7 @@ h1 {
   text-shadow: 0 1px 1px var(--titlebar-text-shadow);
 }
 
+.message-ask-close,
 .attitude-picker-close {
   width: 20px;
   height: 18px;
@@ -1107,6 +1144,7 @@ h1 {
   cursor: pointer;
 }
 
+.message-ask-close svg,
 .attitude-picker-close svg {
   width: 10px;
   height: 10px;
@@ -1114,8 +1152,100 @@ h1 {
   filter: drop-shadow(0 1px var(--titlebar-text-shadow));
 }
 
+.message-ask-close:hover,
 .attitude-picker-close:hover {
   filter: brightness(1.06);
+}
+
+.message-ask-body {
+  padding: 8px;
+  background: linear-gradient(180deg, var(--surface), var(--surface-subtle));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message-ask-input {
+  width: 100%;
+  min-height: 62px;
+  padding: 6px 8px;
+  border: 1px solid var(--search-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.message-ask-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.message-ask-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.message-ask-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.message-ask-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.message-ask-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.message-ask-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.message-ask-cancel,
+.message-ask-submit {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--tool-border);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(var(--surface), var(--tool-to));
+  color: var(--sidebar-text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.message-ask-btn-emoji {
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.message-ask-cancel:hover,
+.message-ask-submit:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: linear-gradient(var(--heading-from), var(--active-to));
+}
+
+.message-ask-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .attitude-picker-grid {
@@ -2395,6 +2525,8 @@ h1 {
 .phoenix-qa-question {
   align-self: flex-end;
   max-width: 82%;
+  max-height: 240px;
+  overflow-y: auto;
   padding: 8px 13px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

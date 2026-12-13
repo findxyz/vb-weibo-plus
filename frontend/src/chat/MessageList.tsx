@@ -55,6 +55,11 @@ type Props = {
   refreshToken?: number;
   pollingEnabled?: boolean;
   onAuthExpired: () => void;
+  askEnabled?: boolean;
+  askDisabled?: boolean;
+  askDisabledReason?: string;
+  onPrepareAsk?: () => void;
+  onSubmitAsk?: (question: string) => void;
 };
 
 export default function MessageList({
@@ -63,6 +68,11 @@ export default function MessageList({
   refreshToken = 0,
   pollingEnabled = true,
   onAuthExpired,
+  askEnabled = false,
+  askDisabled = false,
+  askDisabledReason = '',
+  onPrepareAsk,
+  onSubmitAsk,
 }: Props) {
   const [ordered, setOrdered] = useState<ChatMessage[]>([]);
   const [windowMids, setWindowMids] = useState<{ start: number; end: number } | null>(null);
@@ -843,6 +853,12 @@ export default function MessageList({
               onToggleAttitude={(mid, name, nextSelected) => {
                 void handleToggleAttitude(mid, name, nextSelected);
               }}
+              askEnabled={askEnabled}
+              askDisabled={askDisabled}
+              askDisabledReason={askDisabledReason}
+              onPrepareAsk={onPrepareAsk}
+              onSubmitAsk={onSubmitAsk}
+              onAuthExpired={onAuthExpired}
             />
           ))}
         <div className="list-spacer" ref={bottomSpacerRef} aria-hidden="true" />

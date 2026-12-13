@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { STORAGE_KEYS } from '../shared/storage-keys';
 import {
   fetchQaAgents,
@@ -115,12 +115,24 @@ function writeLastQaAgentId(id: string) {
   } catch {}
 }
 
+export type PhoenixQaAvailability = {
+  busy: boolean;
+  hasAgent: boolean;
+};
+
+export type PhoenixCompanionHandle = {
+  ensureAgentsLoaded: () => void;
+  askInNewSession: (question: string) => boolean;
+};
+
 type Props = {
   gid: number;
   groupTitle: string;
+  ref?: Ref<PhoenixCompanionHandle>;
+  onAvailabilityChange?: (availability: PhoenixQaAvailability) => void;
 };
 
-export default function PhoenixCompanion({ gid, groupTitle }: Props) {
+export default function PhoenixCompanion({ gid, groupTitle, ref, onAvailabilityChange }: Props) {
   const [idlePose, setIdlePose] = useState<PhoenixPose>('normal');
   const [reactionPose, setReactionPose] = useState<PhoenixPose | null>(null);
   const [stage, setStage] = useState<QaStage>('idle');
@@ -155,6 +167,9 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const lastRandomRef = useRef<PhoenixPose | null>(null);
   const reactionTimersRef = useRef<number[]>([]);
   const streamControllerRef = useRef<AbortController | null>(null);
+  const agentsControllerRef = useRef<AbortController | null>(null);
+  const agentsLoadedRef = useRef(false);
+  const agentsLoadingRef = useRef(false);
   const sessionIdRef = useRef<string | null>(null);
   const openRef = useRef(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -245,6 +260,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   useEffect(() => {
     return () => {
       streamControllerRef.current?.abort();
+      agentsControllerRef.current?.abort();
       clearTimerList(reactionTimersRef.current);
     };
   }, []);
@@ -269,6 +285,40 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     return () => window.clearTimeout(timer);
   }, [idlePose, stage, reactionPose]);
 
+  function ensureAgentsLoaded() {
+    if (agentsLoadedRef.current || agentsLoadingRef.current) return;
+    agentsLoadingRef.current = true;
+    agentsControllerRef.current?.abort();
+    const controller = new AbortController();
+    agentsControllerRef.current = controller;
+    void fetchQaAgents(controller.signal)
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        agentsLoadedRef.current = true;
+        setAgents(list);
+        setAgentsLoaded(true);
+        setSelectedAgentId((current) => {
+          const preferred = current || readLastQaAgentId();
+          if (list.some((item) => item.id === preferred)) return preferred;
+          const fallback = list[0]?.id ?? '';
+          writeLastQaAgentId(fallback);
+          return fallback;
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          agentsLoadedRef.current = true;
+          setAgentsLoaded(true);
+        }
+      })
+      .finally(() => {
+        if (agentsControllerRef.current === controller) {
+          agentsControllerRef.current = null;
+        }
+        agentsLoadingRef.current = false;
+      });
+  }
+
   useEffect(() => {
     if (!open) return;
     setUnreadDone(false);
@@ -283,6 +333,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     void fetchQaAgents(controller.signal)
       .then((list) => {
         if (!active) return;
+        agentsLoadedRef.current = true;
         setAgents(list);
         setAgentsLoaded(true);
         setSelectedAgentId((current) => {
@@ -294,7 +345,10 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
         });
       })
       .catch(() => {
-        if (active) setAgentsLoaded(true);
+        if (active) {
+          agentsLoadedRef.current = true;
+          setAgentsLoaded(true);
+        }
       });
 
     setRecentLoading(true);
@@ -345,6 +399,10 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
   const busy = stage !== 'idle';
   const selectedAgent = agents.find((item) => item.id === selectedAgentId) ?? null;
   const hasAgent = selectedAgent !== null;
+
+  useEffect(() => {
+    onAvailabilityChange?.({ busy, hasAgent });
+  }, [busy, hasAgent, onAvailabilityChange]);
   const activePose: PhoenixPose =
     stage === 'reading'
       ? 'document'
@@ -492,32 +550,46 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     }
   }
 
-  async function handleSend() {
-    const question = draft.trim();
+  async function sendQuestion(rawQuestion: string, options?: { forceNewSession?: boolean }) {
+    const question = rawQuestion.trim();
+    const forceNewSession = Boolean(options?.forceNewSession);
     if (!question || busy || !selectedAgent) return;
 
     clearTimerList(reactionTimersRef.current);
     setReactionPose(null);
     setErrorText('');
     setConfigOpen(false);
-    setDraft('');
+    setSidebarOpen(false);
+    setAgentMenuOpen(false);
+    setUnreadDone(false);
+    if (!forceNewSession) {
+      setDraft('');
+    }
+    if (forceNewSession) {
+      setOpen(true);
+      openRef.current = true;
+      setSessionId(null);
+      sessionIdRef.current = null;
+      setSessionAgentId('');
+      setSessionModel('');
+      setSessionEffort('');
+    }
     setStage('thinking');
 
-    const effectiveModel = sessionId ? sessionModel : selectedAgent.model;
-    const effectiveEffort = sessionId ? sessionEffort : selectedAgent.effort;
+    const activeSessionId = forceNewSession ? null : sessionIdRef.current;
+    const effectiveModel = activeSessionId ? sessionModel : selectedAgent.model;
+    const effectiveEffort = activeSessionId ? sessionEffort : selectedAgent.effort;
     const localTurnId = -Date.now();
-    setTurns((prev) => [
-      ...prev,
-      {
-        id: localTurnId,
-        question,
-        answer: '',
-        model: effectiveModel,
-        effort: effectiveEffort,
-        status: 'RUNNING',
-        createdAt: Date.now(),
-      },
-    ]);
+    const nextTurn: GroupQaTurn = {
+      id: localTurnId,
+      question,
+      answer: '',
+      model: effectiveModel,
+      effort: effectiveEffort,
+      status: 'RUNNING',
+      createdAt: Date.now(),
+    };
+    setTurns((prev) => (forceNewSession ? [nextTurn] : [...prev, nextTurn]));
 
     const controller = new AbortController();
     streamControllerRef.current = controller;
@@ -593,7 +665,7 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
     try {
       await streamQaTurn(
         gid,
-        sessionIdRef.current,
+        activeSessionId,
         selectedAgent.id,
         question,
         controller.signal,
@@ -621,6 +693,21 @@ export default function PhoenixCompanion({ gid, groupTitle }: Props) {
       }
     }
   }
+
+  async function handleSend() {
+    await sendQuestion(draft);
+  }
+
+  useImperativeHandle(ref, () => ({
+    ensureAgentsLoaded() {
+      ensureAgentsLoaded();
+    },
+    askInNewSession(question: string) {
+      if (busy || !selectedAgent || !question.trim()) return false;
+      void sendQuestion(question, { forceNewSession: true });
+      return true;
+    },
+  }));
 
   const sessionLocked = sessionId !== null;
   const sessionAgentMissing =
