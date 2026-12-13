@@ -1809,7 +1809,7 @@ h1 {
 
 .media-preview:not(.video-preview) {
   width: fit-content;
-  max-width: min(320px, 70vw, 100%);
+  max-width: min(320px, 70vw);
   min-height: 0;
   background: transparent;
 }

@@ -510,3 +510,121 @@ test('chat_attitudes_do_not_pull_viewport_back_after_scrolling_up', async ({ pag
     )
     .toBeGreaterThan(100);
 });
+
+test('chat_attitudes_trigger_stays_adjacent_to_landscape_image_preview', async ({ page }) => {
+  const landscapeSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#086ce0"/></svg>';
+  await page.addInitScript(() => {
+    localStorage.setItem('weibo-chat:attitudes', '1');
+  });
+  await page.route('**/weibo/login/status', (route) => route.fulfill({ json: { valid: true } }));
+  await page.route('**/weibo/release/current', (route) =>
+    route.fulfill({ json: { currentVersion: 'weibo-plus-20261213.07' } }),
+  );
+  await page.route('**/weibo/release/latest**', (route) =>
+    route.fulfill({
+      json: {
+        currentVersion: 'weibo-plus-20261213.07',
+        latestVersion: 'weibo-plus-20261213.07',
+        hasUpdate: false,
+        releaseUrl: 'https://github.com/findxyz/vb-weibo-plus/releases',
+        downloadUrl: null,
+        assetName: null,
+        publishedAt: null,
+        notes: '',
+      },
+    }),
+  );
+  await page.route(
+    (url) => url.pathname === '/chat/qa/agents',
+    (route) => route.fulfill({ json: [] }),
+  );
+  await page.route(
+    (url) => url.pathname === '/chat/qa/sessions',
+    (route) => route.fulfill({ json: { items: [], page: 1, size: 50, total: 0, hasMore: false } }),
+  );
+  await page.route(
+    (url) => url.pathname === '/chat/groups',
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            gid: 1,
+            name: 'LinkNow',
+            avatar: '',
+            memberCount: 3,
+            maxMember: 200,
+            ownerId: 10,
+            admins: [],
+            summary: '',
+            groupType: 1,
+            latestSenderName: '成员甲',
+            latestMessage: '分享图片',
+            messageCount: 1,
+            autoCapture: true,
+          },
+        ],
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === '/chat/messages/cursor',
+    (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              mid: 501,
+              gid: 1,
+              msgType: 321,
+              msgTypeName: '普通消息',
+              mediaType: 1,
+              senderId: 1001,
+              senderName: '成员甲',
+              senderAvatar: '',
+              text: '分享图片',
+              urlObjects: [],
+              picInfos: [],
+              template: null,
+              templateData: {},
+              recallMids: [],
+              recallBy: null,
+              createdAt: 1770000000000,
+              savedAt: 1770000000000,
+              previewUrl: '/chat/media?gid=1&mid=501&variant=preview',
+              originalUrl: '/chat/media?gid=1&mid=501&variant=original',
+              videoUrl: '',
+              fileUrl: '',
+            },
+          ],
+          size: 50,
+          hasMore: false,
+          nextBeforeCreatedAt: null,
+          nextBeforeMid: null,
+          nextAfterCreatedAt: null,
+          nextAfterMid: null,
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === '/chat/attitudes',
+    (route) => route.fulfill({ json: {} }),
+  );
+  await page.route('**/chat/media**', (route) =>
+    route.fulfill({ contentType: 'image/svg+xml', body: landscapeSvg }),
+  );
+
+  await page.goto(`${baseUrl}chat/index.html`);
+  const preview = page.locator('[data-mid="501"] button.media-preview');
+  await expect(preview.locator('img')).toHaveJSProperty('naturalWidth', 1280);
+  await page.locator('[data-mid="501"] .message-body-row').hover();
+  const trigger = page.locator('[data-mid="501"] .attitude-add-trigger');
+  await expect(trigger).toBeVisible();
+
+  const previewBox = await preview.boundingBox();
+  const triggerBox = await trigger.boundingBox();
+  expect(previewBox).not.toBeNull();
+  expect(triggerBox).not.toBeNull();
+  const gap = (triggerBox?.x ?? 0) - ((previewBox?.x ?? 0) + (previewBox?.width ?? 0));
+  expect(gap).toBeGreaterThanOrEqual(6);
+  expect(gap).toBeLessThanOrEqual(12);
+});
