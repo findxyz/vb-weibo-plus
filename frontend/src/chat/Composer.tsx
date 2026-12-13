@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import EmojiPanel from './EmojiPanel';
 import { HttpError, sendImage, sendText, sendVideo } from './api';
+import { composeQuotedContent, type ReplyTarget } from './message-reply';
 
 const HINT_DEFAULT = '按下 Enter 发送内容 / Shift+Enter 换行';
 const HINT_SENDING = '发送中…';
@@ -16,12 +17,16 @@ type Attachment = { kind: 'image' | 'video'; file: File; url: string };
 
 export default function Composer({
   gid,
+  replyTarget = null,
+  onCancelReply,
   onSent,
   onAuthExpired,
   onOpenHistory,
   onOpenAnalysis,
 }: {
   gid: number | null;
+  replyTarget?: ReplyTarget | null;
+  onCancelReply?: () => void;
   onSent: (gid: number) => void;
   onAuthExpired: () => void;
   onOpenHistory?: () => void;
@@ -43,6 +48,17 @@ export default function Composer({
   useEffect(() => {
     if (gid == null) setEmojiOpen(false);
   }, [gid]);
+
+  useEffect(() => {
+    if (!replyTarget) return;
+    setAttachment(null);
+    if (imageInputRef.current) imageInputRef.current.value = '';
+    if (videoInputRef.current) videoInputRef.current.value = '';
+    setHint((current) =>
+      current.level === 'sending' ? current : { text: HINT_DEFAULT, level: 'default' },
+    );
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [replyTarget]);
 
   useEffect(
     () => () => {
@@ -87,6 +103,7 @@ export default function Composer({
       return;
     }
     setEmojiOpen(false);
+    if (replyTarget) onCancelReply?.();
     setAttachment({ kind, file, url: URL.createObjectURL(file) });
     setHint({ text: isImage ? '按下 Enter 发送图片' : '按下 Enter 发送视频', level: 'default' });
     requestAnimationFrame(() => attachmentRef.current?.focus());
@@ -131,11 +148,13 @@ export default function Composer({
     }
     const content = text.trim();
     if (!content) return;
+    const payload = replyTarget ? composeQuotedContent(replyTarget, content) : content;
     setSending(true);
     setHint({ text: HINT_SENDING, level: 'sending' });
     try {
-      await sendText(gid, content);
+      await sendText(gid, payload);
       setText('');
+      if (replyTarget) onCancelReply?.();
       defaultHint();
       onSent(gid);
     } catch (error) {
@@ -247,6 +266,26 @@ export default function Composer({
         onInsert={insert}
         onClose={() => setEmojiOpen(false)}
       />
+      {replyTarget && !attachment && (
+        <div className="composer-reply" role="region" aria-label="引用回复目标">
+          <span className="composer-reply-label">
+            ↩️ 回复 @{replyTarget.senderName}：{replyTarget.preview}
+          </span>
+          <button
+            type="button"
+            className="composer-reply-cancel"
+            aria-label="取消引用回复"
+            title="取消引用回复"
+            disabled={sending}
+            onClick={() => {
+              onCancelReply?.();
+              requestAnimationFrame(() => inputRef.current?.focus());
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {attachment && (
         <div
           ref={attachmentRef}
@@ -288,6 +327,11 @@ export default function Composer({
           onChange={(event) => changeText(event.target.value)}
           onPaste={sending ? undefined : handlePaste}
           onKeyDown={(event) => {
+            if (event.key === 'Escape' && replyTarget && !sending) {
+              event.preventDefault();
+              onCancelReply?.();
+              return;
+            }
             if (event.key === 'Enter' && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
               event.preventDefault();
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;

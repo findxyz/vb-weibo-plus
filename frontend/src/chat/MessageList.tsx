@@ -60,6 +60,8 @@ type Props = {
   askDisabledReason?: string;
   onPrepareAsk?: () => void;
   onSubmitAsk?: (question: string) => void;
+  replyEnabled?: boolean;
+  onReply?: (message: ChatMessage) => void;
 };
 
 export default function MessageList({
@@ -73,6 +75,8 @@ export default function MessageList({
   askDisabledReason = '',
   onPrepareAsk,
   onSubmitAsk,
+  replyEnabled = false,
+  onReply,
 }: Props) {
   const [ordered, setOrdered] = useState<ChatMessage[]>([]);
   const [windowMids, setWindowMids] = useState<{ start: number; end: number } | null>(null);
@@ -858,6 +862,8 @@ export default function MessageList({
               askDisabledReason={askDisabledReason}
               onPrepareAsk={onPrepareAsk}
               onSubmitAsk={onSubmitAsk}
+              replyEnabled={replyEnabled}
+              onReply={onReply}
               onAuthExpired={onAuthExpired}
             />
           ))}

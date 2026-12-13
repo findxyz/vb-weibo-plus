@@ -15,6 +15,7 @@ import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
 import type { ImageSelection } from './ImageViewer';
 import { canAskMessage } from './message-ask';
+import { canReplyMessage } from './message-reply';
 import MessageAskPopover from './MessageAskPopover';
 import { useLoopingGif } from './useLoopingGif';
 
@@ -80,6 +81,8 @@ type Props = {
   askDisabledReason?: string;
   onPrepareAsk?: () => void;
   onSubmitAsk?: (question: string) => void;
+  replyEnabled?: boolean;
+  onReply?: (message: ChatMessage) => void;
   onAuthExpired?: () => void;
 };
 
@@ -148,6 +151,8 @@ export default function MessageItem({
   askDisabledReason = '',
   onPrepareAsk,
   onSubmitAsk,
+  replyEnabled = false,
+  onReply,
   onAuthExpired,
 }: Props) {
   const [playing, setPlaying] = useState(false);
@@ -169,6 +174,7 @@ export default function MessageItem({
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
   const canReact = attitudesEnabled && Boolean(onToggleAttitude);
   const canAsk = askEnabled && Boolean(onSubmitAsk) && canAskMessage(message);
+  const canReply = replyEnabled && Boolean(onReply) && canReplyMessage(message);
   const currentAttitudes = message.attitudes ?? [];
   const selectedNames = new Set(
     currentAttitudes
@@ -283,8 +289,22 @@ export default function MessageItem({
               />
             )}
           </div>
-          {(canAsk || canReact) && (
+          {(canReply || canAsk || canReact) && (
             <div className="message-actions">
+              {canReply && onReply && (
+                <button
+                  type="button"
+                  className="message-reply-trigger"
+                  aria-label="引用回复"
+                  title="引用回复"
+                  onClick={() => onReply(message)}
+                >
+                  <span className="attitude-add-emoji" aria-hidden="true">
+                    ↩️
+                  </span>
+                  回复
+                </button>
+              )}
               {canAsk && onSubmitAsk && (
                 <MessageAskPopover
                   message={message}

@@ -15,12 +15,14 @@ import PhoenixCompanion, {
 } from './PhoenixCompanion';
 import {
   type ChatGroup,
+  type ChatMessage,
   fetchGroups,
   fetchLoginStatus,
   HttpError,
   setGroupAutoCapture,
   startQrLogin as requestQrLogin,
 } from './api';
+import { buildReplyTarget, type ReplyTarget } from './message-reply';
 import { groupMemberCount, groupName } from './display';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
 
@@ -93,6 +95,13 @@ export default function ChatPage() {
   const handleSubmitAsk = useCallback((question: string) => {
     phoenixRef.current?.askInNewSession(question);
   }, []);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const handleReplyMessage = useCallback((message: ChatMessage) => {
+    setReplyTarget(buildReplyTarget(message));
+  }, []);
+  const handleCancelReply = useCallback(() => {
+    setReplyTarget(null);
+  }, []);
   const [immersive, setImmersive] = useState(
     () => localStorage.getItem(STORAGE_KEYS.CHAT_IMMERSIVE) === '1',
   );
@@ -156,6 +165,7 @@ export default function ChatPage() {
   }, [groups, selectedGid]);
 
   useEffect(() => {
+    setReplyTarget(null);
     if (selectedGid != null)
       localStorage.setItem(STORAGE_KEYS.CHAT_LAST_GROUP, String(selectedGid));
   }, [selectedGid]);
@@ -189,6 +199,7 @@ export default function ChatPage() {
     setHistoryOpen(false);
     setAnalysisOpen(false);
     setAutoCaptureError(null);
+    setReplyTarget(null);
     setSelectedGid(gid);
     setReloadToken((token) => token + 1);
   }
@@ -430,6 +441,8 @@ export default function ChatPage() {
                 askDisabledReason={askDisabledReason}
                 onPrepareAsk={handlePrepareAsk}
                 onSubmitAsk={handleSubmitAsk}
+                replyEnabled={askEnabled}
+                onReply={handleReplyMessage}
               />
             ) : (
               <p className="messages-state">
@@ -447,6 +460,8 @@ export default function ChatPage() {
           </div>
           <Composer
             gid={selectedGroup?.gid ?? null}
+            replyTarget={replyTarget}
+            onCancelReply={handleCancelReply}
             onSent={(gid) => {
               if (gid === selectedGidRef.current) setRefreshToken((value) => value + 1);
             }}
