@@ -451,6 +451,51 @@ class AcpAgentClientTest {
         }
     }
 
+    @Test
+    void run_inserts_paragraph_break_after_tool_calls_without_duplicating_newlines(
+            @TempDir Path tempDir) {
+        HiddenProcessStarter starter =
+                (command, cwd, env) ->
+                        InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(true, false, false));
+
+        AcpAgentClient client =
+                new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
+        try {
+            QaAgentRunConfig config =
+                    new QaAgentRunConfig("agent-break", "acp", "fake-acp", "", "", "", 30);
+            RecordingListener listener = new RecordingListener();
+
+            QaAgentResult result =
+                    client.run(
+                            config,
+                            "local-break",
+                            "",
+                            "TOOL_BREAK_MARKDOWN",
+                            listener,
+                            new QaCancelToken());
+
+            String expected =
+                    "让我先调阅一下聊天记录，看看有没有相关线索。\n\n"
+                            + "让我再补充查证一下。\n\n"
+                            + "## 证物分析：「血肉苦弱，机械飞升」\n\n"
+                            + "补充说明";
+            assertThat(result.answer()).isEqualTo(expected);
+            assertThat(String.join("", listener.deltas)).isEqualTo(expected);
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。", "## 标题")).isEqualTo("\n\n");
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。\n", "## 标题")).isEqualTo("\n");
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。\r\n", "## 标题")).isEqualTo("\n");
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。", "\n## 标题")).isEqualTo("\n");
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。", "\r\n## 标题")).isEqualTo("\n");
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。\n\n", "## 标题")).isEmpty();
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。\r\n\r\n", "## 标题")).isEmpty();
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。\n", "\n## 标题")).isEmpty();
+            assertThat(AcpConnection.paragraphBreakSeparator("前文。", "\n\n## 标题")).isEmpty();
+        } finally {
+            client.shutdown();
+        }
+    }
+
     private HiddenProcessStarter unusedStarter() {
         return (command, cwd, env) -> {
             throw new IOException("unexpected process start");
@@ -893,6 +938,21 @@ class AcpAgentClientTest {
                 sendResult(mapper, proc, id, result);
                 return;
             }
+            if (prompt.contains("TOOL_BREAK_MARKDOWN")) {
+                sendToolCall(mapper, proc, sessionId, "initial_lookup");
+                sendTextChunk(mapper, proc, sessionId, "让我先调阅一下聊天记录，看看有没有相关线索。");
+                sendToolCall(mapper, proc, sessionId, "first_lookup");
+                sendToolCallUpdate(mapper, proc, sessionId, "first_lookup");
+                sendTextChunk(mapper, proc, sessionId, "让我再补充查证一下。\n");
+                sendToolCall(mapper, proc, sessionId, "second_lookup");
+                sendTextChunk(mapper, proc, sessionId, "## 证物分析：「血肉苦弱，机械飞升」");
+                sendToolCall(mapper, proc, sessionId, "third_lookup");
+                sendTextChunk(mapper, proc, sessionId, "\n\n补充说明");
+                ObjectNode result = mapper.createObjectNode();
+                result.put("stopReason", "end_turn");
+                sendResult(mapper, proc, id, result);
+                return;
+            }
             if (prompt.contains("FALLBACK_ONLY")) {
                 ObjectNode result = mapper.createObjectNode();
                 result.put("response", "兜底回答:" + sessionModels.getOrDefault(sessionId, "legacy-1"));
@@ -1015,13 +1075,29 @@ class AcpAgentClientTest {
         private void sendToolCall(
                 ObjectMapper mapper, InMemoryAcpProcess proc, String sessionId, String title)
                 throws IOException {
+            sendToolUpdate(mapper, proc, sessionId, "tool_call", title);
+        }
+
+        private void sendToolCallUpdate(
+                ObjectMapper mapper, InMemoryAcpProcess proc, String sessionId, String title)
+                throws IOException {
+            sendToolUpdate(mapper, proc, sessionId, "tool_call_update", title);
+        }
+
+        private void sendToolUpdate(
+                ObjectMapper mapper,
+                InMemoryAcpProcess proc,
+                String sessionId,
+                String kind,
+                String title)
+                throws IOException {
             ObjectNode notif = mapper.createObjectNode();
             notif.put("jsonrpc", "2.0");
             notif.put("method", "session/update");
             ObjectNode params = notif.putObject("params");
             params.put("sessionId", sessionId);
             ObjectNode update = params.putObject("update");
-            update.put("sessionUpdate", "tool_call");
+            update.put("sessionUpdate", kind);
             update.put("title", title);
             proc.sendJson(mapper, notif);
         }

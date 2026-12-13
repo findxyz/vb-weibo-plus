@@ -932,7 +932,7 @@ impl AcpConnection {
             }
         } else if kind == "tool_call" || kind == "tool_call_update" {
             let title = update["title"].as_str().unwrap_or_default();
-            turn.listener.on_tool_call(title);
+            turn.record_tool_call(title);
         }
     }
 
@@ -1111,10 +1111,16 @@ struct SessionInitResult {
     legacy_models: Option<Value>,
 }
 
+struct TurnTextState {
+    text: String,
+    has_visible_text: bool,
+    pending_paragraph_break: bool,
+}
+
 struct TurnContext {
     listener: Arc<dyn QaAgentListener>,
     cancelled: Arc<AtomicBool>,
-    chunks: Mutex<Vec<String>>,
+    state: Mutex<TurnTextState>,
 }
 
 impl TurnContext {
@@ -1122,23 +1128,91 @@ impl TurnContext {
         Self {
             listener,
             cancelled,
-            chunks: Mutex::new(Vec::new()),
+            state: Mutex::new(TurnTextState {
+                text: String::new(),
+                has_visible_text: false,
+                pending_paragraph_break: false,
+            }),
         }
+    }
+
+    fn record_tool_call(&self, title: &str) {
+        if let Ok(mut state) = self.state.lock()
+            && state.has_visible_text
+        {
+            state.pending_paragraph_break = true;
+        }
+        self.listener.on_tool_call(title);
     }
 
     fn append_delta(&self, delta: &str) {
-        if let Ok(mut chunks) = self.chunks.lock() {
-            chunks.push(delta.to_owned());
-        }
-        self.listener.on_delta(delta);
+        let emitted = if let Ok(mut state) = self.state.lock() {
+            let separator = if state.pending_paragraph_break {
+                state.pending_paragraph_break = false;
+                paragraph_break_separator(&state.text, delta)
+            } else {
+                ""
+            };
+            let mut combined = String::with_capacity(separator.len() + delta.len());
+            combined.push_str(separator);
+            combined.push_str(delta);
+            state.text.push_str(&combined);
+            if !state.has_visible_text && delta.chars().any(|ch| !ch.is_whitespace()) {
+                state.has_visible_text = true;
+            }
+            combined
+        } else {
+            delta.to_owned()
+        };
+        self.listener.on_delta(&emitted);
     }
 
     fn streamed_answer(&self) -> String {
-        self.chunks
+        self.state
             .lock()
-            .map(|chunks| chunks.concat())
+            .map(|state| state.text.clone())
             .unwrap_or_default()
     }
+}
+
+fn paragraph_break_separator(existing: &str, next: &str) -> &'static str {
+    let existing_breaks = trailing_newline_count(existing);
+    let next_breaks = leading_newline_count(next);
+    match existing_breaks + next_breaks {
+        0 => "\n\n",
+        1 => "\n",
+        _ => "",
+    }
+}
+
+fn trailing_newline_count(text: &str) -> usize {
+    let mut count = 0;
+    for ch in text.chars().rev() {
+        if ch == '\n' {
+            count += 1;
+            if count >= 2 {
+                break;
+            }
+        } else if ch != '\r' {
+            break;
+        }
+    }
+    count
+}
+
+fn leading_newline_count(text: &str) -> usize {
+    let mut count = 0;
+    for ch in text.chars() {
+        if ch == '\n' {
+            count += 1;
+            if count >= 2 {
+                break;
+            }
+        } else if ch != '\r' {
+            break;
+        }
+    }
+    count
 }
 
 fn resolve_session_directory(base_working_directory: &Path, local_session_id: &str) -> PathBuf {
@@ -1737,6 +1811,42 @@ mod tests {
     }
 
     #[test]
+    fn turn_context_inserts_paragraph_break_only_when_needed_after_tool_calls() {
+        let listener = Arc::new(RecordingListener::new());
+        let turn = TurnContext::new(
+            Arc::clone(&listener) as Arc<dyn QaAgentListener>,
+            Arc::new(AtomicBool::new(false)),
+        );
+        turn.record_tool_call("initial_lookup");
+        turn.append_delta("第一段查证说明。");
+        turn.record_tool_call("second_lookup");
+        turn.record_tool_call("second_lookup_update");
+        turn.append_delta("第二段查证说明。\n");
+        turn.record_tool_call("third_lookup");
+        turn.append_delta("## 最终结论");
+        turn.record_tool_call("fourth_lookup");
+        turn.append_delta("\n\n补充说明");
+
+        let expected = "第一段查证说明。\n\n第二段查证说明。\n\n## 最终结论\n\n补充说明";
+        assert_eq!(turn.streamed_answer(), expected);
+        assert_eq!(listener.deltas.lock().unwrap().concat(), expected);
+        assert_eq!(listener.tools.lock().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn paragraph_break_separator_handles_existing_and_crlf_newlines() {
+        assert_eq!(paragraph_break_separator("前文。", "## 标题"), "\n\n");
+        assert_eq!(paragraph_break_separator("前文。\n", "## 标题"), "\n");
+        assert_eq!(paragraph_break_separator("前文。\r\n", "## 标题"), "\n");
+        assert_eq!(paragraph_break_separator("前文。", "\n## 标题"), "\n");
+        assert_eq!(paragraph_break_separator("前文。", "\r\n## 标题"), "\n");
+        assert_eq!(paragraph_break_separator("前文。\n\n", "## 标题"), "");
+        assert_eq!(paragraph_break_separator("前文。\r\n\r\n", "## 标题"), "");
+        assert_eq!(paragraph_break_separator("前文。\n", "\n## 标题"), "");
+        assert_eq!(paragraph_break_separator("前文。", "\n\n## 标题"), "");
+    }
+
+    #[test]
     fn hidden_process_runs_command_and_captures_output() {
         let launcher = HiddenProcessLauncher::new();
         let command = if cfg!(windows) {
@@ -1883,6 +1993,48 @@ rl.on('line', async (line) => {
   } else if (msg.method === 'session/prompt') {
     const sid = msg.params.sessionId;
     const promptText = (msg.params.prompt && msg.params.prompt[0] && msg.params.prompt[0].text) || '';
+    if (promptText.includes('TOOL_BREAK_MARKDOWN')) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: '让我先调阅一下聊天记录，看看有没有相关线索。' }
+          }
+        }
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: 'tool_call', title: 'lookup_messages' }
+        }
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: 'tool_call_update', title: 'lookup_messages' }
+        }
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: '## 证物分析：「血肉苦弱，机械飞升」' }
+          }
+        }
+      });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      return;
+    }
     if (promptText.includes('SLOW_CANCEL')) {
       send({
         jsonrpc: '2.0',
@@ -2013,6 +2165,26 @@ rl.on('line', async (line) => {
         assert_eq!(
             sanitized,
             base_workspace.join("sessions").join("___escape_dir")
+        );
+
+        let break_listener = Arc::new(RecordingListener::new());
+        let break_result = client
+            .run(
+                &config,
+                "sess-alpha",
+                &result.external_session_id,
+                "TOOL_BREAK_MARKDOWN",
+                Arc::clone(&break_listener) as Arc<dyn QaAgentListener>,
+                Box::new(|_| {}),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+        let expected_break =
+            "让我先调阅一下聊天记录，看看有没有相关线索。\n\n## 证物分析：「血肉苦弱，机械飞升」";
+        assert_eq!(break_result.answer, expected_break);
+        assert_eq!(
+            break_listener.deltas.lock().unwrap().concat(),
+            expected_break
         );
 
         let cancel_flag = Arc::new(AtomicBool::new(false));

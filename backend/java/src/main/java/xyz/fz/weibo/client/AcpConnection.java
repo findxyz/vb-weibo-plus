@@ -392,7 +392,7 @@ final class AcpConnection {
                 turn.appendDelta(delta);
             }
         } else if ("tool_call".equals(kind) || "tool_call_update".equals(kind)) {
-            turn.listener().onToolCall(update.path("title").asText(""));
+            turn.recordToolCall(update.path("title").asText(""));
         }
     }
 
@@ -443,6 +443,62 @@ final class AcpConnection {
         return result;
     }
 
+    static String paragraphBreakSeparator(String existing, String next) {
+        return paragraphBreakSeparator(updateTrailingNewlines(0, existing), next);
+    }
+
+    private static String paragraphBreakSeparator(int existingBreaks, String next) {
+        int total = existingBreaks + leadingNewlineCount(next);
+        if (total == 0) {
+            return "\n\n";
+        }
+        if (total == 1) {
+            return "\n";
+        }
+        return "";
+    }
+
+    private static int updateTrailingNewlines(int current, String chunk) {
+        int count = 0;
+        for (int i = chunk.length() - 1; i >= 0; i--) {
+            char c = chunk.charAt(i);
+            if (c == '\n') {
+                count++;
+                if (count >= 2) {
+                    return 2;
+                }
+            } else if (c != '\r') {
+                return count;
+            }
+        }
+        return Math.min(2, current + count);
+    }
+
+    private static int leadingNewlineCount(String text) {
+        int count = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n') {
+                count++;
+                if (count >= 2) {
+                    break;
+                }
+            } else if (c != '\r') {
+                break;
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasNonWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (!Character.isWhitespace(text.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private record SessionInitResult(
             String sessionId, JsonNode configOptions, JsonNode legacyModels) {}
 
@@ -451,23 +507,44 @@ final class AcpConnection {
         private final QaAgentListener listener;
         private final QaCancelToken cancelToken;
         private final List<String> chunks = new ArrayList<>();
+        private boolean hasVisibleText;
+        private int trailingNewlines;
+        private boolean pendingParagraphBreak;
 
         private TurnContext(QaAgentListener listener, QaCancelToken cancelToken) {
             this.listener = listener;
             this.cancelToken = cancelToken;
         }
 
-        private QaAgentListener listener() {
-            return listener;
-        }
-
         private boolean isCancelled() {
             return cancelToken.isCancelled();
         }
 
-        private synchronized void appendDelta(String delta) {
-            chunks.add(delta);
-            listener.onDelta(delta);
+        private void recordToolCall(String title) {
+            synchronized (this) {
+                if (hasVisibleText) {
+                    pendingParagraphBreak = true;
+                }
+            }
+            listener.onToolCall(title);
+        }
+
+        private void appendDelta(String delta) {
+            String emitted;
+            synchronized (this) {
+                String separator = "";
+                if (pendingParagraphBreak) {
+                    pendingParagraphBreak = false;
+                    separator = paragraphBreakSeparator(trailingNewlines, delta);
+                }
+                emitted = separator.isEmpty() ? delta : separator + delta;
+                chunks.add(emitted);
+                trailingNewlines = updateTrailingNewlines(trailingNewlines, emitted);
+                if (!hasVisibleText && hasNonWhitespace(delta)) {
+                    hasVisibleText = true;
+                }
+            }
+            listener.onDelta(emitted);
         }
 
         private synchronized String streamedAnswer() {
