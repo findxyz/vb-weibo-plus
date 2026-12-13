@@ -271,19 +271,17 @@ test('chat_avatars_render_images_when_online', async ({ page }) => {
       route.fulfill({
         json: {
           hasMore: false,
-          items: [
-            {
-              mid: 1,
-              gid: 1,
-              senderId: 1001,
-              senderName: '张三',
-              senderAvatar: 'https://tvax1.sinaimg.cn/user.jpg',
-              createdAt: Date.parse('2026-12-13T07:00:00Z'),
-              text: '在线消息',
-              msgTypeName: '普通消息',
-              mediaType: 0,
-            },
-          ],
+          items: Array.from({ length: 40 }, (_, index) => ({
+            mid: index + 1,
+            gid: 1,
+            senderId: 1001 + index,
+            senderName: `成员${index + 1}`,
+            senderAvatar: `https://tvax1.sinaimg.cn/user-${index + 1}.jpg`,
+            createdAt: Date.parse('2026-12-13T07:00:00Z') + index * 60_000,
+            text: `在线消息 ${index + 1}\n补充一行撑开高度\n再补一行确保列表滚动到底部`,
+            msgTypeName: '普通消息',
+            mediaType: 0,
+          })),
         },
       }),
   );
@@ -299,8 +297,12 @@ test('chat_avatars_render_images_when_online', async ({ page }) => {
   await expect(page.locator('.group-avatar')).toHaveAttribute('data-loading-status', 'loaded');
   await expect(page.locator('.group-avatar img')).toHaveJSProperty('naturalWidth', 48);
   await expect(page.locator('.main-group-avatar')).toHaveAttribute('data-loading-status', 'loaded');
-  await expect(page.locator('[data-mid="1"] .message-avatar')).toHaveAttribute(
+  await expect(page.locator('[data-mid="40"] .message-avatar')).toHaveAttribute(
     'data-loading-status',
     'loaded',
+  );
+  await expect(page.locator('[data-mid="40"] .message-avatar img')).toHaveJSProperty(
+    'naturalWidth',
+    48,
   );
 });

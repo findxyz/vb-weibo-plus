@@ -528,6 +528,7 @@ h1 {
 .main-group-avatar,
 .message-avatar,
 .weibo-card-avatar {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
