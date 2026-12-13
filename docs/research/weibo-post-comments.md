@@ -89,7 +89,8 @@ Java（`PostController` → `PostService` → `PostCommentApi`）与 Rust（`bac
 | `GET /post/commentReplies` | `mblogId`、`rootCommentId`、`maxId`（可选）、`count`（同上） | 楼中楼分页；未传 `maxId` 时向微博发送 `max_id=0` |
 | `POST /post/commentLike` | `commentId`、`liked` | 成功返回 HTTP 204 |
 
-- 查询返回 `items`、`total`、`nextMaxId`、`hasMore`；当前页为空或微博 `max_id` 不大于 0 时，`nextMaxId` 为空且 `hasMore` 为 `false`。
+- 查询返回 `items`、`total`、`nextMaxId`、`hasMore`；当前页为空、微博 `max_id` 不大于 0，或首页已返回的一级评论数与各条 `replyCount` 之和（楼中楼为已返回回复数）达到 `total` 时，`nextMaxId` 为空且 `hasMore` 为 `false`。
+- 上游分页边界补充（2026-12-13 实测）：微博 `buildComments`（`flow=0`）在最后一页仍经常返回非 0 的 `max_id`（下一页返回空数组与 `max_id=0`），且大贴中间页可能因过滤返回少于 `count` 条评论（如 19 条后仍有后续页）；因此不能简单用 `items.length < count` 判定无更多，需由首页后端与多页前端按累计条数对比 `total` 提前结束，并对因审核／折叠导致 `total` 虚高的空尾页展示终态提示。
 - 参数非法返回 HTTP 400；微博返回 `20062`／`20067` 时返回 HTTP 502，并提示前往微博网页版完成安全验证。
 - 评论配图只接受 `*.sinaimg.cn` 地址并经 `/chat/image` 代理；`url_struct` 中没有图片时回退读取 `pic` 字段。
 - `/weibo/blog/comments`、`/weibo/blog/commentReplies` 与 `/weibo/blog/commentLike` 仅作底层接口测试入口。

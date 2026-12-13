@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use axum::extract::{RawQuery, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -1357,11 +1359,13 @@ async fn query_comments(
         ("fetch_level", "0".to_owned()),
         ("locale", "zh-CN".to_owned()),
     ];
-    if let Some(cursor) = cursor.filter(|value| value != "0") {
+    let cursor = cursor.filter(|value| value != "0");
+    let first_page = cursor.is_none();
+    if let Some(cursor) = cursor {
         query.push(("max_id", cursor));
     }
     let body = fetch_comments(state, &query).await?;
-    Ok(parse_comment_page(&body, post_uid, true))
+    Ok(parse_comment_page(&body, post_uid, true, first_page))
 }
 
 async fn query_comment_replies(
@@ -1377,6 +1381,7 @@ async fn query_comment_replies(
     }
     validate_comment_count(count)?;
     let cursor = normalize_max_id(max_id)?.unwrap_or_else(|| "0".to_owned());
+    let first_page = cursor == "0";
     let query = vec![
         ("flow", "0".to_owned()),
         ("is_reload", "1".to_owned()),
@@ -1390,7 +1395,7 @@ async fn query_comment_replies(
         ("locale", "zh-CN".to_owned()),
     ];
     let body = fetch_comments(state, &query).await?;
-    Ok(parse_comment_page(&body, post_uid, false))
+    Ok(parse_comment_page(&body, post_uid, false, first_page))
 }
 
 async fn fetch_comments(state: &AppState, query: &[(&str, String)]) -> ApiResult<Value> {
@@ -1415,7 +1420,12 @@ async fn fetch_comments(state: &AppState, query: &[(&str, String)]) -> ApiResult
     Ok(body)
 }
 
-fn parse_comment_page(body: &Value, post_uid: i64, include_replies: bool) -> Value {
+fn parse_comment_page(
+    body: &Value,
+    post_uid: i64,
+    include_replies: bool,
+    first_page: bool,
+) -> Value {
     let items: Vec<Value> = body["data"]
         .as_array()
         .into_iter()
@@ -1424,7 +1434,9 @@ fn parse_comment_page(body: &Value, post_uid: i64, include_replies: bool) -> Val
         .map(|item| parse_comment(item, post_uid, include_replies))
         .collect();
     let total = non_negative_i32(&body["total_number"]);
-    let next_max_id = if items.is_empty() {
+    let all_accounted =
+        first_page && total > 0 && accounted_comment_count(&items, include_replies) >= total as usize;
+    let next_max_id = if items.is_empty() || all_accounted {
         None
     } else {
         integer(&body["max_id"])
@@ -1438,6 +1450,24 @@ fn parse_comment_page(body: &Value, post_uid: i64, include_replies: bool) -> Val
         "nextMaxId": next_max_id,
         "hasMore": has_more
     })
+}
+
+fn accounted_comment_count(items: &[Value], include_replies: bool) -> usize {
+    let mut seen = HashSet::new();
+    let mut count = 0_usize;
+    for item in items {
+        let id = string(&item["id"]);
+        if !id.is_empty() && !seen.insert(id.to_owned()) {
+            continue;
+        }
+        count = count.saturating_add(1);
+        if include_replies {
+            let reply_count = non_negative_i32(&item["replyCount"]) as usize;
+            let preview_len = item["replies"].as_array().map_or(0, Vec::len);
+            count = count.saturating_add(reply_count.max(preview_len));
+        }
+    }
+    count
 }
 
 fn parse_comment(node: &Value, post_uid: i64, include_replies: bool) -> Value {

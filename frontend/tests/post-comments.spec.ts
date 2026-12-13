@@ -348,3 +348,86 @@ test('handles_comment_unauthorized_and_fits_viewports_without_horizontal_overflo
   await rootLikeButton.click();
   await expect(page.getByRole('button', { name: '扫码登录' })).toBeVisible();
 });
+
+test('hides_load_more_once_loaded_comments_and_replies_reach_total_even_with_trailing_cursor', async ({
+  page,
+}) => {
+  rootPages = {
+    '': {
+      total: 5,
+      nextMaxId: 'cursor-page-2',
+      hasMore: true,
+      items: [
+        {
+          ...rootPages[''].items[0],
+          id: 'c-1',
+          rootId: 'c-1',
+          content: '首页评论',
+          contentRaw: '首页评论',
+          replyCount: 3,
+          replies: [],
+        },
+      ],
+    },
+    'cursor-page-2': {
+      total: 5,
+      nextMaxId: 'cursor-phantom-3',
+      hasMore: true,
+      items: [
+        {
+          ...rootPages['cursor-page-2'].items[0],
+          id: 'c-2',
+          rootId: 'c-2',
+          content: '最后一页评论',
+          contentRaw: '最后一页评论',
+          replyCount: 0,
+          replies: [],
+        },
+      ],
+    },
+  };
+
+  await page.goto(`${baseUrl}post/index.html`);
+  await page.getByRole('button', { name: '查看评论' }).click();
+  await expect(page.getByText('首页评论')).toBeVisible();
+  await expect(page.getByRole('button', { name: '加载更多评论' })).toBeVisible();
+
+  await page.getByRole('button', { name: '加载更多评论' }).click();
+  await expect(page.getByText('最后一页评论')).toBeVisible();
+  await expect(page.getByRole('button', { name: '加载更多评论' })).toHaveCount(0);
+  expect(commentRequests).toEqual(['outer-post:', 'outer-post:cursor-page-2']);
+});
+
+test('shows_end_notice_when_load_more_returns_empty_trailing_page', async ({ page }) => {
+  rootPages = {
+    '': {
+      total: 43,
+      nextMaxId: 'cursor-empty-2',
+      hasMore: true,
+      items: [
+        {
+          ...rootPages[''].items[0],
+          id: 'c-10',
+          rootId: 'c-10',
+          content: '热门评论一',
+          contentRaw: '热门评论一',
+          replyCount: 2,
+          replies: [],
+        },
+      ],
+    },
+    'cursor-empty-2': {
+      total: 43,
+      nextMaxId: null,
+      hasMore: false,
+      items: [],
+    },
+  };
+
+  await page.goto(`${baseUrl}post/index.html`);
+  await page.getByRole('button', { name: '查看评论' }).click();
+  await expect(page.getByText('热门评论一')).toBeVisible();
+  await page.getByRole('button', { name: '加载更多评论' }).click();
+  await expect(page.getByRole('button', { name: '加载更多评论' })).toHaveCount(0);
+  await expect(page.getByText('没有更多可展示评论')).toBeVisible();
+});

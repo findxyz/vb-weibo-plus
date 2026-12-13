@@ -1816,6 +1816,11 @@ select:focus-visible,
   color: var(--muted);
 }
 
+.comment-end-status {
+  text-align: center;
+  padding-top: 2px;
+}
+
 .comment-error-row {
   display: flex;
   align-items: center;

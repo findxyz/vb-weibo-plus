@@ -250,6 +250,52 @@ class PostCommentIntegrationTest {
     }
 
     @Test
+    void clears_has_more_on_first_page_when_all_comments_and_replies_match_total()
+            throws Exception {
+        upstream.expect(
+                        requestTo(
+                                "https://weibo.com/ajax/statuses/buildComments?flow=0&is_reload=1&id=5316949752945053&is_show_bulletin=2&is_mix=0&count=20&uid=1401527553&fetch_level=0&locale=zh-CN"))
+                .andRespond(
+                        withSuccess(
+                                """
+                                {
+                                  "ok": 1,
+                                  "total_number": 5,
+                                  "max_id": 5375639815195355,
+                                  "data": [
+                                    {
+                                      "idstr": "5375291369456401",
+                                      "rootidstr": "5375291369456401",
+                                      "created_at": "Sat Dec 12 10:54:42 +0800 2026",
+                                      "text": "第一条",
+                                      "text_raw": "第一条",
+                                      "total_number": 2,
+                                      "user": {"id": 201, "screen_name": "用户甲", "verified": false}
+                                    },
+                                    {
+                                      "idstr": "5375291369456402",
+                                      "rootidstr": "5375291369456402",
+                                      "created_at": "Sat Dec 12 10:55:42 +0800 2026",
+                                      "text": "第二条",
+                                      "text_raw": "第二条",
+                                      "total_number": 1,
+                                      "user": {"id": 202, "screen_name": "用户乙", "verified": false}
+                                    }
+                                  ]
+                                }
+                                """,
+                                MediaType.APPLICATION_JSON));
+
+        mvc.perform(get("/post/comments").param("mblogId", "local-post"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(5))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.nextMaxId").value(nullValue()));
+        upstream.verify();
+    }
+
+    @Test
     void likes_and_cancels_comment_like_through_weibo_comment_endpoints() throws Exception {
         expectCommentLikeWrite("updateLike", "5375291369456401");
         mvc.perform(

@@ -42,6 +42,43 @@ function dedupeComments(pages: PostCommentPage[] | undefined) {
   return items;
 }
 
+function countAccountedComments(items: PostComment[], includeReplies: boolean) {
+  let total = 0;
+  for (const item of items) {
+    total += 1;
+    if (includeReplies) {
+      total += Math.max(item.replyCount, item.replies?.length ?? 0);
+    }
+  }
+  return total;
+}
+
+function resolveNextPageParam(
+  lastPage: PostCommentPage,
+  allPages: PostCommentPage[],
+  includeReplies: boolean,
+) {
+  if (!lastPage.hasMore || !lastPage.nextMaxId || lastPage.items.length === 0) return undefined;
+  if (allPages.length > 1) {
+    const priorIds = new Set(dedupeComments(allPages.slice(0, -1)).map((item) => item.id));
+    if (!lastPage.items.some((item) => item.id && !priorIds.has(item.id))) return undefined;
+  }
+  const total = lastPage.total || allPages[0]?.total || 0;
+  if (total > 0) {
+    const unique = dedupeComments(allPages);
+    if (countAccountedComments(unique, includeReplies) >= total) return undefined;
+  }
+  return lastPage.nextMaxId;
+}
+
+function endedWithNoNewItems(pages: PostCommentPage[] | undefined) {
+  if (!pages || pages.length < 2) return false;
+  const lastPage = pages[pages.length - 1];
+  if (lastPage.items.length === 0) return true;
+  const priorIds = new Set(dedupeComments(pages.slice(0, -1)).map((item) => item.id));
+  return !lastPage.items.some((item) => item.id && !priorIds.has(item.id));
+}
+
 function CommentText({
   comment,
   isReply,
@@ -309,8 +346,7 @@ function CommentReplies({
     staleTime: 0,
     gcTime: 0,
     initialPageParam: '',
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextMaxId ?? undefined) : undefined,
+    getNextPageParam: (lastPage, allPages) => resolveNextPageParam(lastPage, allPages, false),
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({
         mblogId,
@@ -394,6 +430,15 @@ function CommentReplies({
               <ChevronDownIcon aria-hidden="true" />
             </Button>
           )}
+          {expanded &&
+            query.isSuccess &&
+            displayed.length > 0 &&
+            !query.hasNextPage &&
+            endedWithNoNewItems(query.data?.pages) && (
+              <span className="comment-status" role="status">
+                没有更多可展示回复
+              </span>
+            )}
           {expanded && (
             <Button
               type="button"
@@ -473,8 +518,7 @@ export default function PostComments({
     staleTime: 0,
     gcTime: 0,
     initialPageParam: '',
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? (lastPage.nextMaxId ?? undefined) : undefined,
+    getNextPageParam: (lastPage, allPages) => resolveNextPageParam(lastPage, allPages, true),
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams({ mblogId, count: '20' });
       if (typeof pageParam === 'string' && pageParam) params.set('maxId', pageParam);
@@ -591,6 +635,15 @@ export default function PostComments({
           </Button>
         </div>
       )}
+      {enabled &&
+        query.isSuccess &&
+        items.length > 0 &&
+        !query.hasNextPage &&
+        endedWithNoNewItems(query.data?.pages) && (
+          <p className="comment-status comment-end-status" role="status">
+            没有更多可展示评论
+          </p>
+        )}
     </section>
   );
 }

@@ -54,6 +54,7 @@ public class PostCommentApi {
         requireUid(postUid);
         requireCount(count);
         final String cursor = normalizeMaxId(maxId);
+        final boolean firstPage = cursor == null || "0".equals(cursor);
         Map<String, String> params = new LinkedHashMap<>();
         params.put("flow", "0");
         params.put("is_reload", "1");
@@ -64,10 +65,10 @@ public class PostCommentApi {
         params.put("uid", Long.toString(postUid));
         params.put("fetch_level", "0");
         params.put("locale", "zh-CN");
-        if (cursor != null && !"0".equals(cursor)) {
+        if (!firstPage) {
             params.put("max_id", cursor);
         }
-        return parsePage(requestComments(params), postUid, true);
+        return parsePage(requestComments(params), postUid, true, firstPage);
     }
 
     public PostCommentPage queryReplies(
@@ -76,6 +77,7 @@ public class PostCommentApi {
         requireUid(postUid);
         requireCount(count);
         final String cursor = normalizeMaxId(maxId);
+        final boolean firstPage = cursor == null || "0".equals(cursor);
         Map<String, String> params = new LinkedHashMap<>();
         params.put("flow", "0");
         params.put("is_reload", "1");
@@ -87,7 +89,7 @@ public class PostCommentApi {
         params.put("count", Integer.toString(count));
         params.put("uid", Long.toString(postUid));
         params.put("locale", "zh-CN");
-        return parsePage(requestComments(params), postUid, false);
+        return parsePage(requestComments(params), postUid, false, firstPage);
     }
 
     public void setLike(String commentId, boolean liked) {
@@ -115,7 +117,8 @@ public class PostCommentApi {
         }
     }
 
-    private PostCommentPage parsePage(JsonNode body, long postUid, boolean includeReplies) {
+    private PostCommentPage parsePage(
+            JsonNode body, long postUid, boolean includeReplies, boolean firstPage) {
         List<PostCommentView> items = new ArrayList<>();
         JsonNode data = body.path("data");
         if (data.isArray()) {
@@ -126,8 +129,26 @@ public class PostCommentApi {
             }
         }
         int total = nonNegativeInt(body.path("total_number"));
-        String nextMaxId = items.isEmpty() ? null : positiveCursor(body.path("max_id"));
+        boolean allAccounted =
+                firstPage && total > 0 && accountedCount(items, includeReplies) >= total;
+        String nextMaxId =
+                items.isEmpty() || allAccounted ? null : positiveCursor(body.path("max_id"));
         return new PostCommentPage(List.copyOf(items), total, nextMaxId, nextMaxId != null);
+    }
+
+    private int accountedCount(List<PostCommentView> items, boolean includeReplies) {
+        Set<String> seen = new LinkedHashSet<>();
+        long count = 0;
+        for (PostCommentView item : items) {
+            if (!item.id().isEmpty() && !seen.add(item.id())) {
+                continue;
+            }
+            count += 1;
+            if (includeReplies) {
+                count += Math.max(item.replyCount(), item.replies().size());
+            }
+        }
+        return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count;
     }
 
     private PostCommentView parseComment(JsonNode node, long postUid, boolean includeReplies) {

@@ -282,9 +282,36 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
             "/ajax/statuses/buildComments",
             get(|Query(query): Query<HashMap<String, String>>| async move {
                 if query.get("fetch_level").map(String::as_str) == Some("0") {
-                    assert_eq!(query.get("id").map(String::as_str), Some("5316949752945053"));
                     assert_eq!(query.get("uid").map(String::as_str), Some("1401527553"));
                     assert_eq!(query.get("flow").map(String::as_str), Some("0"));
+                    if query.get("id").map(String::as_str) == Some("5316949752945054") {
+                        return Json(json!({
+                            "ok": 1,
+                            "total_number": 5,
+                            "max_id": 5_375_639_815_195_355_i64,
+                            "data": [
+                                {
+                                    "idstr": "5375291369456401",
+                                    "rootidstr": "5375291369456401",
+                                    "created_at": "Sat Dec 12 10:54:42 +0800 2026",
+                                    "text": "第一条",
+                                    "text_raw": "第一条",
+                                    "total_number": 2,
+                                    "user": {"id": 201, "screen_name": "用户甲", "verified": false}
+                                },
+                                {
+                                    "idstr": "5375291369456402",
+                                    "rootidstr": "5375291369456402",
+                                    "created_at": "Sat Dec 12 10:55:42 +0800 2026",
+                                    "text": "第二条",
+                                    "text_raw": "第二条",
+                                    "total_number": 1,
+                                    "user": {"id": 202, "screen_name": "用户乙", "verified": false}
+                                }
+                            ]
+                        }));
+                    }
+                    assert_eq!(query.get("id").map(String::as_str), Some("5316949752945053"));
                     return Json(json!({
                         "ok": 1,
                         "total_number": 52,
@@ -428,7 +455,8 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
             db.execute_batch(
                 "INSERT INTO bloggers(uid, screen_name, verified) VALUES (1401527553, '博主本人', 1);
                  INSERT INTO posts(mblogid, post_id, uid, content, comments_count, created_at, saved_at)
-                     VALUES ('local-post', 5316949752945053, 1401527553, '正文', 5, 1786896000000, 1);",
+                     VALUES ('local-post', 5316949752945053, 1401527553, '正文', 5, 1786896000000, 1),
+                            ('local-post-complete', 5316949752945054, 1401527553, '正文二', 5, 1786896000001, 1);",
             )
         })
         .await
@@ -469,6 +497,14 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
     );
     assert_eq!(comments["items"][0]["replies"][0]["author"], true);
     assert_eq!(comments["items"][0]["replies"][0]["likeCount"], 9);
+
+    let (status, complete) =
+        json_response(router.clone(), "/post/comments?mblogId=local-post-complete").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(complete["total"], 5);
+    assert_eq!(complete["items"].as_array().unwrap().len(), 2);
+    assert_eq!(complete["hasMore"], false);
+    assert_eq!(complete["nextMaxId"], Value::Null);
 
     let (status, replies) = json_response(
         router.clone(),
