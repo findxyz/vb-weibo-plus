@@ -90,7 +90,7 @@ async function mockCommonRoutes(page: Page) {
   );
 }
 
-test('chat_quick_reply_quotes_text_nested_reply_weibo_and_image_in_composer', async ({ page }) => {
+test('chat_quick_reply_quotes_text_nested_reply_and_weibo_only', async ({ page }) => {
   await mockCommonRoutes(page);
 
   const messagesByGid: Record<number, unknown[]> = {
@@ -162,6 +162,56 @@ test('chat_quick_reply_quotes_text_nested_reply_weibo_and_image_in_composer', as
         msgTypeName: '系统',
         mediaType: 0,
       },
+      {
+        mid: 106,
+        gid: 1,
+        senderId: 1005,
+        senderName: '周七',
+        senderAvatar: '',
+        createdAt: Date.parse('2026-12-13T03:34:10Z'),
+        text: '分享视频',
+        msgTypeName: '视频',
+        mediaType: 10,
+        previewUrl:
+          'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"/>',
+        videoUrl: '/chat/media?gid=1&mid=106&variant=video',
+      },
+      {
+        mid: 107,
+        gid: 1,
+        senderId: 1006,
+        senderName: '吴八',
+        senderAvatar: '',
+        createdAt: Date.parse('2026-12-13T03:34:20Z'),
+        text: '[动画表情]',
+        msgTypeName: '表情',
+        mediaType: 15,
+        previewUrl:
+          'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"/>',
+      },
+      {
+        mid: 108,
+        gid: 1,
+        senderId: 1007,
+        senderName: '郑九',
+        senderAvatar: '',
+        createdAt: Date.parse('2026-12-13T03:34:30Z'),
+        text: 'report.pdf',
+        msgTypeName: '文件',
+        mediaType: 5,
+        fileUrl: '/chat/media?gid=1&mid=108&variant=file',
+      },
+      {
+        mid: 109,
+        gid: 1,
+        senderId: 1008,
+        senderName: '钱十',
+        senderAvatar: '',
+        createdAt: Date.parse('2026-12-13T03:34:40Z'),
+        text: '分享语音',
+        msgTypeName: '语音',
+        mediaType: 4,
+      },
     ],
     2: [
       {
@@ -220,7 +270,12 @@ test('chat_quick_reply_quotes_text_nested_reply_weibo_and_image_in_composer', as
 
   await page.goto(`${baseUrl}chat/index.html`);
   await expect(page.locator('[data-mid="101"]')).toBeVisible();
+  await expect(page.locator('[data-mid="104"] .message-reply-trigger')).toHaveCount(0);
   await expect(page.locator('[data-mid="105"] .message-reply-trigger')).toHaveCount(0);
+  await expect(page.locator('[data-mid="106"] .message-reply-trigger')).toHaveCount(0);
+  await expect(page.locator('[data-mid="107"] .message-reply-trigger')).toHaveCount(0);
+  await expect(page.locator('[data-mid="108"] .message-reply-trigger')).toHaveCount(0);
+  await expect(page.locator('[data-mid="109"] .message-reply-trigger')).toHaveCount(0);
 
   const msg101 = page.locator('[data-mid="101"]');
   await msg101.locator('.message-body-row').hover();
@@ -277,9 +332,9 @@ test('chat_quick_reply_quotes_text_nested_reply_weibo_and_image_in_composer', as
       '「@王五:[微博] 这是一条精选微博摘要内容」\n- - - - - - - - - - - - - - -\n这条微博很有意思',
   });
 
-  await page.locator('[data-mid="104"] .message-body-row').hover();
-  await page.locator('[data-mid="104"] .message-reply-trigger').click();
-  await expect(replyBar).toContainText('回复 @赵六：[图片]');
+  await page.locator('[data-mid="101"] .message-body-row').hover();
+  await page.locator('[data-mid="101"] .message-reply-trigger').click();
+  await expect(replyBar).toContainText('回复 @张三：今天中午吃什么？');
   await textarea.press('Escape');
   await expect(replyBar).toHaveCount(0);
 

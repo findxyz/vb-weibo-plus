@@ -8,7 +8,7 @@ export type ReplyTarget = {
 };
 
 const SYSTEM_SENDER = '粉丝群';
-const HIDDEN_CAPTIONS = new Set(['分享图片', '分享视频', '[动画表情]']);
+const NON_REPLYABLE_MEDIA_TYPES = new Set([1, 4, 5, 10, 13, 15]);
 const QUOTE_DIVIDER = '\n- - - - - - - - - - - - - - -\n';
 const MAX_QUOTE_LENGTH = 120;
 
@@ -32,42 +32,34 @@ function truncateSnippet(value: string) {
   return `${chars.slice(0, MAX_QUOTE_LENGTH).join('')}…`;
 }
 
-export function canReplyMessage(message: ChatMessage): boolean {
-  return message.senderName?.trim() !== SYSTEM_SENDER;
+function resolveReplyPreview(message: ChatMessage): string | null {
+  if (message.senderName?.trim() === SYSTEM_SENDER) return null;
+  if (message.fileUrl || message.videoUrl || message.previewUrl) return null;
+  if (NON_REPLYABLE_MEDIA_TYPES.has(message.mediaType)) return null;
+
+  const card = getMessageWeiboCard(message);
+  if (card?.status) {
+    const summary = stripHtml(card.status.text);
+    return summary ? truncateSnippet(`[微博] ${summary}`) : null;
+  }
+
+  const rawText = message.text?.trim() ?? '';
+  if (!rawText) return null;
+  const snippet = truncateSnippet(extractLatestText(rawText));
+  return snippet || null;
 }
 
-export function buildReplyTarget(message: ChatMessage): ReplyTarget {
-  const senderName = message.senderName?.trim() || '未知成员';
-  let preview = '';
-  if (message.fileUrl) {
-    const name = message.text?.trim() ?? '';
-    preview = truncateSnippet(name ? `[文件] ${name}` : '[文件]');
-  } else {
-    const card = getMessageWeiboCard(message);
-    if (card?.status) {
-      const summary = stripHtml(card.status.text);
-      preview = truncateSnippet(summary ? `[微博] ${summary}` : '[微博]');
-    } else {
-      const hasVideo = Boolean(message.videoUrl) && Boolean(message.previewUrl);
-      const hasImage = Boolean(message.previewUrl) && !hasVideo;
-      const isSticker = message.mediaType === 15;
-      const rawText = message.text?.trim() ?? '';
-      const hideText = (hasVideo || hasImage) && HIDDEN_CAPTIONS.has(rawText);
-      if (!hideText && rawText) {
-        preview = truncateSnippet(extractLatestText(rawText));
-      } else if (hasVideo) {
-        preview = '[视频]';
-      } else if (hasImage) {
-        preview = isSticker ? '[动画表情]' : '[图片]';
-      } else {
-        preview = `[${message.msgTypeName || '消息'}]`;
-      }
-    }
-  }
+export function canReplyMessage(message: ChatMessage): boolean {
+  return resolveReplyPreview(message) !== null;
+}
+
+export function buildReplyTarget(message: ChatMessage): ReplyTarget | null {
+  const preview = resolveReplyPreview(message);
+  if (!preview) return null;
   return {
     mid: message.mid,
-    senderName,
-    preview: preview || '[消息]',
+    senderName: message.senderName?.trim() || '未知成员',
+    preview,
   };
 }
 

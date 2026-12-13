@@ -97,7 +97,8 @@ export default function ChatPage() {
   }, []);
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
   const handleReplyMessage = useCallback((message: ChatMessage) => {
-    setReplyTarget(buildReplyTarget(message));
+    const target = buildReplyTarget(message);
+    if (target) setReplyTarget(target);
   }, []);
   const handleCancelReply = useCallback(() => {
     setReplyTarget(null);
