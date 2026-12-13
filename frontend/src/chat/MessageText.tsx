@@ -1,8 +1,22 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { URL_TEXT_RE, stripUrlTrailing } from '../shared/linkify';
 import { emojiSource } from './emoji';
 
 const EMOJI_PHRASE_RE = /\[[^\[\]]+\]/g;
+
+function EmojiIcon({ phrase, src }: { phrase: string; src: string }) {
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (failedSrc === src) return <>{phrase}</>;
+  return (
+    <img
+      className="emoji"
+      src={src}
+      alt={phrase}
+      loading="lazy"
+      onError={() => setFailedSrc(src)}
+    />
+  );
+}
 
 function pushText(nodes: ReactNode[], text: string, keys: { value: number }) {
   let offset = 0;
@@ -10,15 +24,7 @@ function pushText(nodes: ReactNode[], text: string, keys: { value: number }) {
     const source = emojiSource(match[0]);
     if (!source) continue;
     if (match.index > offset) nodes.push(text.slice(offset, match.index));
-    nodes.push(
-      <img
-        key={`emoji-${keys.value++}`}
-        className="emoji"
-        src={source}
-        alt={match[0]}
-        loading="lazy"
-      />,
-    );
+    nodes.push(<EmojiIcon key={`emoji-${keys.value++}`} phrase={match[0]} src={source} />);
     offset = match.index + match[0].length;
   }
   if (offset < text.length) nodes.push(text.slice(offset));

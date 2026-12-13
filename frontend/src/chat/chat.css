@@ -520,6 +520,10 @@ h1 {
   display: none;
 }
 
+[hidden]:not([hidden="until-found"]) {
+  display: none !important;
+}
+
 .group-avatar,
 .main-group-avatar,
 .message-avatar,
@@ -821,6 +825,16 @@ h1 {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.emoji-cell-fallback {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .emoji-cell:hover {
@@ -1468,6 +1482,10 @@ h1 {
   grid-template-columns: repeat(3, minmax(0, 120px));
   gap: 4px;
   margin-bottom: 8px;
+}
+
+.weibo-card-pictures:not(:has(button:not([hidden]))) {
+  display: none;
 }
 
 .weibo-card-video-cover {

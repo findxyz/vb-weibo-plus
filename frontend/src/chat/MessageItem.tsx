@@ -86,6 +86,30 @@ type Props = {
   onAuthExpired?: () => void;
 };
 
+function AttitudeIcon({
+  name,
+  sticker,
+  className,
+}: {
+  name: string;
+  sticker?: string;
+  className?: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (sticker && failedSrc !== sticker) {
+    return (
+      <img
+        className={className}
+        src={sticker}
+        alt={name}
+        loading="lazy"
+        onError={() => setFailedSrc(sticker)}
+      />
+    );
+  }
+  return <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>;
+}
+
 function attitudeChips(
   mid: number,
   attitudes: Attitude[],
@@ -102,11 +126,7 @@ function attitudeChips(
       const pending = Boolean(pendingAttitudes?.has(`${mid}:${name}`));
       const content = (
         <>
-          {sticker ? (
-            <img className="attitude-chip-icon" src={sticker} alt={name} loading="lazy" />
-          ) : (
-            <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
-          )}
+          <AttitudeIcon name={name} sticker={sticker} className="attitude-chip-icon" />
           {attitude.count}
         </>
       );
@@ -159,6 +179,8 @@ export default function MessageItem({
   const [videoWidth, setVideoWidth] = useState<number>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
+  const [failedImageSrc, setFailedImageSrc] = useState<string>();
+  const [failedVideoCoverSrc, setFailedVideoCoverSrc] = useState<string>();
   const previewRef = useRef<HTMLButtonElement>(null);
   const isSystem = message.senderName?.trim() === SYSTEM_SENDER;
   const hasVideo = Boolean(message.videoUrl) && Boolean(message.previewUrl);
@@ -169,6 +191,8 @@ export default function MessageItem({
     hasImage && !isSystem && isSticker,
     previewRef,
   );
+  const imageFailed = Boolean(imageSource) && failedImageSrc === imageSource;
+  const videoCoverFailed = failedVideoCoverSrc === message.previewUrl;
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
@@ -227,6 +251,7 @@ export default function MessageItem({
                 ref={previewRef}
                 type="button"
                 className={isSticker ? 'media-preview sticker-preview' : 'media-preview'}
+                hidden={imageFailed}
                 aria-label="查看原图"
                 onClick={() =>
                   onOpenImage({
@@ -251,6 +276,9 @@ export default function MessageItem({
                       : undefined
                   }
                   onLoad={isSticker ? () => setLoadedStickerSource(imageSource) : undefined}
+                  onError={() => {
+                    if (imageSource) setFailedImageSrc(imageSource);
+                  }}
                 />
               </button>
             )}
@@ -266,6 +294,7 @@ export default function MessageItem({
                   src={message.previewUrl}
                   alt=""
                   loading="lazy"
+                  hidden={videoCoverFailed}
                   onLoad={(event) => {
                     const next = fittedVideoWidth(
                       event.currentTarget.naturalWidth,
@@ -273,6 +302,7 @@ export default function MessageItem({
                     );
                     if (next) setVideoWidth(next);
                   }}
+                  onError={() => setFailedVideoCoverSrc(message.previewUrl)}
                 />
                 <span aria-hidden="true">▶</span>
               </button>
@@ -357,11 +387,7 @@ export default function MessageItem({
                               setPickerOpen(false);
                             }}
                           >
-                            {sticker ? (
-                              <img src={sticker} alt={name} loading="lazy" />
-                            ) : (
-                              <span aria-hidden="true">{ATTITUDE_ICONS[name] ?? name}</span>
-                            )}
+                            <AttitudeIcon name={name} sticker={sticker} />
                           </button>
                         );
                       })}

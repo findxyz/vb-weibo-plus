@@ -1,3 +1,6 @@
+import { Avatar as UiAvatar, AvatarFallback, AvatarImage } from '@ui-sdk/react/avatar';
+import { useState } from 'react';
+
 type Props = {
   name?: string | null;
   avatar?: string | null;
@@ -7,28 +10,60 @@ type Props = {
 };
 
 export default function Avatar({ name, avatar, className, senderId, profileUrl }: Props) {
-  const content = avatar ? (
-    <img src={`/chat/image?${new URLSearchParams({ url: avatar })}`} alt="" />
-  ) : (
-    name?.trim().slice(0, 1) || '群'
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const trimmed = avatar?.trim() ?? '';
+  const showImage =
+    Boolean(trimmed) &&
+    URL.canParse(trimmed) &&
+    /^https?:\/\//i.test(trimmed) &&
+    trimmed !== failedSrc;
+  const fallbackText = Array.from(name?.trim() ?? '')[0] || '群';
+
+  function handleLoadingStatusChange(status: 'idle' | 'loading' | 'loaded' | 'error') {
+    if (status === 'error' && showImage) setFailedSrc(trimmed);
+  }
+
+  const children = (
+    <>
+      {showImage && (
+        <AvatarImage
+          src={`/chat/image?${new URLSearchParams({ url: trimmed })}`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+        />
+      )}
+      <AvatarFallback>{fallbackText}</AvatarFallback>
+    </>
   );
+
   if (profileUrl) {
     return (
-      <a
+      <UiAvatar
         className={className}
-        href={profileUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-sender-id={senderId}
-        aria-label={`查看${name?.trim() || '群友'}的微博主页`}
+        onLoadingStatusChange={handleLoadingStatusChange}
+        render={
+          <a
+            href={profileUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-sender-id={senderId}
+            aria-label={`查看${name?.trim() || '群友'}的微博主页`}
+          />
+        }
       >
-        {content}
-      </a>
+        {children}
+      </UiAvatar>
     );
   }
   return (
-    <span className={className} aria-hidden="true" data-sender-id={senderId}>
-      {content}
-    </span>
+    <UiAvatar
+      className={className}
+      aria-hidden="true"
+      data-sender-id={senderId}
+      onLoadingStatusChange={handleLoadingStatusChange}
+    >
+      {children}
+    </UiAvatar>
   );
 }

@@ -227,6 +227,31 @@ function WeiboMixedVideoTile({
   );
 }
 
+function WeiboPictureButton({
+  src,
+  className,
+  index,
+  onOpen,
+}: {
+  src: string;
+  className: string;
+  index: number;
+  onOpen: () => void;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string>();
+  return (
+    <button
+      type="button"
+      className={className}
+      hidden={failedSrc === src}
+      aria-label={`查看微博图片 ${index + 1}`}
+      onClick={onOpen}
+    >
+      <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailedSrc(src)} />
+    </button>
+  );
+}
+
 function WeiboMixedMedia({
   id,
   gid,
@@ -329,15 +354,13 @@ function WeiboMixedMedia({
           />
         ))}
         {images.map((image, index) => (
-          <button
+          <WeiboPictureButton
             key={image.url}
-            type="button"
+            src={image.previewUrl}
             className="weibo-card-media-tile weibo-card-picture"
-            aria-label={`查看微博图片 ${index + 1}`}
-            onClick={() => onOpenImage({ images, index })}
-          >
-            <img src={image.previewUrl} alt="" loading="lazy" />
-          </button>
+            index={index}
+            onOpen={() => onOpenImage({ images, index })}
+          />
         ))}
       </div>
     </div>
@@ -436,15 +459,13 @@ function WeiboContent({
       {!isMixedMedia && images.length > 0 && (
         <div className="weibo-card-pictures">
           {images.map((image, index) => (
-            <button
+            <WeiboPictureButton
               key={image.url}
-              type="button"
+              src={image.previewUrl}
               className="weibo-card-picture"
-              aria-label={`查看微博图片 ${index + 1}`}
-              onClick={() => onOpenImage({ images, index })}
-            >
-              <img src={image.previewUrl} alt="" loading="lazy" />
-            </button>
+              index={index}
+              onOpen={() => onOpenImage({ images, index })}
+            />
           ))}
         </div>
       )}

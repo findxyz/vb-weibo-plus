@@ -8,6 +8,14 @@ type Props = {
   onInsert: (phrase: string) => void;
 };
 
+function EmojiCellIcon({ phrase, url }: { phrase: string; url: string }) {
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (failedSrc === url) {
+    return <span className="emoji-cell-fallback">{phrase.replace(/^\[|\]$/g, '')}</span>;
+  }
+  return <img src={url} alt={phrase} loading="lazy" onError={() => setFailedSrc(url)} />;
+}
+
 export default function EmojiPanel({ open, triggerRef, onClose, onInsert }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<[string, string][] | null>(null);
@@ -52,7 +60,7 @@ export default function EmojiPanel({ open, triggerRef, onClose, onInsert }: Prop
             title={phrase}
             onClick={() => onInsert(phrase)}
           >
-            <img src={url} alt={phrase} loading="lazy" />
+            <EmojiCellIcon phrase={phrase} url={url} />
           </button>
         ))}
       </div>
