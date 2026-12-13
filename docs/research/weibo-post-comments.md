@@ -93,4 +93,5 @@ Java（`PostController` → `PostService` → `PostCommentApi`）与 Rust（`bac
 - 上游分页边界补充（2026-12-13 实测）：微博 `buildComments`（`flow=0`）在最后一页仍经常返回非 0 的 `max_id`（下一页返回空数组与 `max_id=0`），且大贴中间页可能因过滤返回少于 `count` 条评论（如 19 条后仍有后续页）；因此不能简单用 `items.length < count` 判定无更多，需由首页后端与多页前端按累计条数对比 `total` 提前结束，并对因审核／折叠导致 `total` 虚高的空尾页展示终态提示。
 - 参数非法返回 HTTP 400；微博返回 `20062`／`20067` 时返回 HTTP 502，并提示前往微博网页版完成安全验证。
 - 评论配图只接受 `*.sinaimg.cn` 地址并经 `/chat/image` 代理；`url_struct` 中没有图片时回退读取 `pic` 字段。
+- 评论配图归属边界补充（2026-12-13 实测）：楼中楼直接回复带图一级评论时，微博会把父评论的 `url_struct` 拷贝到子回复对象中（子回复自身 `pic_num = 0`、`mix_media_ids = null`，且 `url_struct[].vip_gif.comment_id` 指向父评论 ID）；真正自带配图的楼中楼则具备 `pic_num > 0`、`vip_gif.comment_id == 自身 ID` 与自身 `short_url`。Java 与 Rust 双端均在 `pic_num == 0` 且无 `pic` 对象时跳过配图，并逐项校验 `url_struct` 归属（`vip_gif.comment_id` 或 `mix_media_ids` / `text_raw` 中的 `short_url`），避免父图泄漏到纯文字回复中，同时保留楼中楼自身配图。
 - `/weibo/blog/comments`、`/weibo/blog/commentReplies` 与 `/weibo/blog/commentLike` 仅作底层接口测试入口。

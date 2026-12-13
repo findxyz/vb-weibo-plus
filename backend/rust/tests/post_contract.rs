@@ -387,6 +387,68 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
                 }
                 assert_eq!(query.get("fetch_level").map(String::as_str), Some("1"));
                 assert_eq!(query.get("id").map(String::as_str), Some("5375291369456401"));
+                if query.get("max_id").map(String::as_str) == Some("0") {
+                    return Json(json!({
+                        "ok": 1,
+                        "total_number": 2,
+                        "max_id": 0,
+                        "data": [
+                            {
+                                "idstr": "5375332557262127",
+                                "rootidstr": "5375291369456401",
+                                "created_at": "Sat Dec 12 11:00:00 +0800 2026",
+                                "text": "好图",
+                                "text_raw": "好图",
+                                "pic_num": 0,
+                                "user": {"id": 1_401_527_553_i64, "screen_name": "博主本人"},
+                                "url_struct": [
+                                    {
+                                        "short_url": "http://t.cn/AXQPn5nW",
+                                        "pic_ids": ["parent-pid"],
+                                        "pic_infos": {
+                                            "parent-pid": {
+                                                "bmiddle": {"url": "https://wx3.sinaimg.cn/bmiddle/parent-pid.jpg", "width": 440, "height": 146}
+                                            }
+                                        },
+                                        "vip_gif": {"comment_id": 5_375_291_369_456_401_i64}
+                                    }
+                                ]
+                            },
+                            {
+                                "idstr": "5375332557262128",
+                                "rootidstr": "5375291369456401",
+                                "created_at": "Sat Dec 12 11:05:00 +0800 2026",
+                                "text": "我也发一张 ",
+                                "text_raw": "我也发一张 http://t.cn/AXOwnPic",
+                                "pic_num": 1,
+                                "mix_media_ids": ["http://t.cn/AXOwnPic"],
+                                "user": {"id": 202, "screen_name": "带图回复"},
+                                "url_struct": [
+                                    {
+                                        "short_url": "http://t.cn/AXQPn5nW",
+                                        "pic_ids": ["parent-pid"],
+                                        "pic_infos": {
+                                            "parent-pid": {
+                                                "bmiddle": {"url": "https://wx3.sinaimg.cn/bmiddle/parent-pid.jpg", "width": 440, "height": 146}
+                                            }
+                                        },
+                                        "vip_gif": {"comment_id": 5_375_291_369_456_401_i64}
+                                    },
+                                    {
+                                        "short_url": "http://t.cn/AXOwnPic",
+                                        "pic_ids": ["own-pid"],
+                                        "pic_infos": {
+                                            "own-pid": {
+                                                "bmiddle": {"url": "https://wx4.sinaimg.cn/bmiddle/own-pid.jpg", "width": 440, "height": 440}
+                                            }
+                                        },
+                                        "vip_gif": {"comment_id": 5_375_332_557_262_128_i64}
+                                    }
+                                ]
+                            }
+                        ]
+                    }));
+                }
                 assert_eq!(query.get("max_id").map(String::as_str), Some("12345"));
                 Json(json!({
                     "ok": 1,
@@ -516,6 +578,16 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
     assert_eq!(replies["hasMore"], false);
     assert_eq!(replies["nextMaxId"], Value::Null);
     assert_eq!(replies["items"][0]["id"], "5375332557262999");
+
+    let (status, filtered_replies) = json_response(
+        router.clone(),
+        "/post/commentReplies?mblogId=local-post&rootCommentId=5375291369456401",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(filtered_replies["items"][0]["pics"].as_array().unwrap().len(), 0);
+    assert_eq!(filtered_replies["items"][1]["pics"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered_replies["items"][1]["pics"][0]["pid"], "own-pid");
 
     let post_form = |uri: &str, form: &'static str| {
         Request::post(uri)

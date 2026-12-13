@@ -226,12 +226,21 @@ public class PostCommentApi {
     }
 
     private List<PostImageView> parsePics(JsonNode node) {
+        if (node.has("pic_num")
+                && !node.path("pic_num").isNull()
+                && nonNegativeInt(node.path("pic_num")) == 0
+                && !node.path("pic").isObject()) {
+            return List.of();
+        }
+        String commentId = nonBlankId(node, "idstr", "id");
         List<PostImageView> pics = new ArrayList<>();
         Set<String> seenPids = new LinkedHashSet<>();
         JsonNode urlStruct = node.path("url_struct");
         if (urlStruct.isArray()) {
             for (JsonNode entry : urlStruct) {
-                collectUrlStructPics(entry, seenPids, pics);
+                if (belongsToComment(node, entry, commentId)) {
+                    collectUrlStructPics(entry, seenPids, pics);
+                }
             }
         }
         if (pics.isEmpty() && node.path("pic").isObject()) {
@@ -241,6 +250,32 @@ public class PostCommentApi {
             }
         }
         return List.copyOf(pics);
+    }
+
+    private boolean belongsToComment(JsonNode node, JsonNode entry, String commentId) {
+        String ownerId = nonBlankId(entry.path("vip_gif"), "comment_id_str", "comment_id");
+        if (!ownerId.isEmpty() && !commentId.isEmpty()) {
+            return ownerId.equals(commentId);
+        }
+        String shortUrl = entry.path("short_url").asText("").trim();
+        if (shortUrl.isEmpty()) {
+            return true;
+        }
+        JsonNode mixMediaIds = node.path("mix_media_ids");
+        if (mixMediaIds.isArray()) {
+            for (JsonNode item : mixMediaIds) {
+                if (shortUrl.equals(item.asText("").trim())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        String textRaw = node.path("text_raw").asText("");
+        String text = node.path("text").asText("");
+        if (!textRaw.isEmpty() || !text.isEmpty()) {
+            return textRaw.contains(shortUrl) || text.contains(shortUrl);
+        }
+        return true;
     }
 
     private void collectUrlStructPics(

@@ -1554,9 +1554,19 @@ fn parse_reply_target(reply: &Value) -> Value {
 }
 
 fn parse_comment_pics(node: &Value) -> Vec<Value> {
+    if node.get("pic_num").is_some_and(|value| !value.is_null())
+        && non_negative_i32(&node["pic_num"]) == 0
+        && !node["pic"].is_object()
+    {
+        return Vec::new();
+    }
+    let comment_id = non_blank_id(node, "idstr", "id");
     let mut pics = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for entry in node["url_struct"].as_array().into_iter().flatten() {
+        if !url_struct_belongs_to_comment(node, entry, &comment_id) {
+            continue;
+        }
         let Some(pic_infos) = entry["pic_infos"].as_object() else {
             continue;
         };
@@ -1593,6 +1603,28 @@ fn parse_comment_pics(node: &Value) -> Vec<Value> {
         }
     }
     pics
+}
+
+fn url_struct_belongs_to_comment(node: &Value, entry: &Value, comment_id: &str) -> bool {
+    let owner_id = non_blank_id(&entry["vip_gif"], "comment_id_str", "comment_id");
+    if !owner_id.is_empty() && !comment_id.is_empty() {
+        return owner_id == comment_id;
+    }
+    let short_url = string(&entry["short_url"]).trim();
+    if short_url.is_empty() {
+        return true;
+    }
+    if let Some(mix_media_ids) = node["mix_media_ids"].as_array() {
+        return mix_media_ids
+            .iter()
+            .any(|item| string(item).trim() == short_url);
+    }
+    let text_raw = string(&node["text_raw"]);
+    let text = string(&node["text"]);
+    if !text_raw.is_empty() || !text.is_empty() {
+        return text_raw.contains(short_url) || text.contains(short_url);
+    }
+    true
 }
 
 fn build_comment_pic(pid: &str, info: &Value) -> Option<Value> {

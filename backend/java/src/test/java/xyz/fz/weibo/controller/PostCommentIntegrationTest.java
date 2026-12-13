@@ -296,6 +296,91 @@ class PostCommentIntegrationTest {
     }
 
     @Test
+    void ignores_parent_url_struct_pics_leaked_onto_replies_while_keeping_reply_own_pics()
+            throws Exception {
+        upstream.expect(
+                        requestTo(
+                                "https://weibo.com/ajax/statuses/buildComments?flow=0&is_reload=1&id=5375291369456401&is_show_bulletin=2&is_mix=1&fetch_level=1&max_id=0&count=20&uid=1401527553&locale=zh-CN"))
+                .andRespond(
+                        withSuccess(
+                                """
+                                {
+                                  "ok": 1,
+                                  "total_number": 2,
+                                  "max_id": 0,
+                                  "data": [
+                                    {
+                                      "idstr": "5375332557262127",
+                                      "rootidstr": "5375291369456401",
+                                      "created_at": "Sat Dec 12 11:00:00 +0800 2026",
+                                      "text": "好图",
+                                      "text_raw": "好图",
+                                      "pic_num": 0,
+                                      "user": {"id": 1401527553, "screen_name": "博主本人", "verified": true},
+                                      "url_struct": [
+                                        {
+                                          "short_url": "http://t.cn/AXQPn5nW",
+                                          "pic_ids": ["parent-pid"],
+                                          "pic_infos": {
+                                            "parent-pid": {
+                                              "bmiddle": {"url": "https://wx3.sinaimg.cn/bmiddle/parent-pid.jpg", "width": 440, "height": 146}
+                                            }
+                                          },
+                                          "vip_gif": {"comment_id": 5375291369456401}
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "idstr": "5375332557262128",
+                                      "rootidstr": "5375291369456401",
+                                      "created_at": "Sat Dec 12 11:05:00 +0800 2026",
+                                      "text": "我也发一张 ",
+                                      "text_raw": "我也发一张 http://t.cn/AXOwnPic",
+                                      "pic_num": 1,
+                                      "mix_media_ids": ["http://t.cn/AXOwnPic"],
+                                      "user": {"id": 202, "screen_name": "带图回复", "verified": false},
+                                      "url_struct": [
+                                        {
+                                          "short_url": "http://t.cn/AXQPn5nW",
+                                          "pic_ids": ["parent-pid"],
+                                          "pic_infos": {
+                                            "parent-pid": {
+                                              "bmiddle": {"url": "https://wx3.sinaimg.cn/bmiddle/parent-pid.jpg", "width": 440, "height": 146}
+                                            }
+                                          },
+                                          "vip_gif": {"comment_id": 5375291369456401}
+                                        },
+                                        {
+                                          "short_url": "http://t.cn/AXOwnPic",
+                                          "pic_ids": ["own-pid"],
+                                          "pic_infos": {
+                                            "own-pid": {
+                                              "bmiddle": {"url": "https://wx4.sinaimg.cn/bmiddle/own-pid.jpg", "width": 440, "height": 440}
+                                            }
+                                          },
+                                          "vip_gif": {"comment_id": 5375332557262128}
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                                """,
+                                MediaType.APPLICATION_JSON));
+
+        mvc.perform(
+                        get("/post/commentReplies")
+                                .param("mblogId", "local-post")
+                                .param("rootCommentId", "5375291369456401"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value("5375332557262127"))
+                .andExpect(jsonPath("$.items[0].pics.length()").value(0))
+                .andExpect(jsonPath("$.items[1].id").value("5375332557262128"))
+                .andExpect(jsonPath("$.items[1].pics.length()").value(1))
+                .andExpect(jsonPath("$.items[1].pics[0].pid").value("own-pid"));
+        upstream.verify();
+    }
+
+    @Test
     void likes_and_cancels_comment_like_through_weibo_comment_endpoints() throws Exception {
         expectCommentLikeWrite("updateLike", "5375291369456401");
         mvc.perform(
