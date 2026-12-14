@@ -3004,7 +3004,12 @@ test('video_card_plays_in_place_with_native_controls', async ({ page, context })
       link.locator('img').evaluate((element) => (element as HTMLImageElement).naturalWidth),
     )
     .toBe(300);
-  await expect(link.locator('img')).toHaveCSS('width', '320px');
+  await expect(link.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect
+    .poll(() =>
+      link.evaluate((element: HTMLElement) => [element.offsetWidth, element.offsetHeight]),
+    )
+    .toEqual([333, 200]);
   const cover = (await link.locator('img').boundingBox())!;
   const play = (await link.locator('.post-video-play').boundingBox())!;
   expect(play.x + play.width / 2).toBeCloseTo(cover.x + cover.width / 2, 1);
@@ -3019,6 +3024,10 @@ test('video_card_plays_in_place_with_native_controls', async ({ page, context })
   const player = page.locator('.post-card video');
   await expect(player).toHaveAttribute('src', '/post/video?mblogId=local-1');
   await expect(player).toHaveAttribute('controls', '');
+  await expect(player).toHaveAttribute('playsinline', '');
+  expect(await player.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight])).toEqual([
+    356, 200,
+  ]);
   await expect
     .poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime))
     .toBeGreaterThan(0);
@@ -3087,8 +3096,8 @@ test('failed_video_cover_keeps_a_visible_clickable_and_keyboard_accessible_place
   await expect(link.locator('img[hidden]')).toHaveCount(1);
   await expect(link).toBeVisible();
   const rectangle = (await link.boundingBox())!;
-  expect(rectangle.width).toBe(320);
-  expect(rectangle.height).toBe(240);
+  expect(rectangle.width).toBe(267);
+  expect(rectangle.height).toBe(200);
   await page.route('**/post/video?*', (route) =>
     route.fulfill({
       path: 'tests/fixtures/history-video.mp4',
@@ -3240,26 +3249,6 @@ for (const viewport of [
         pageUrl: 'https://video.example.test/retweet',
       },
     };
-    const measure = () =>
-      page
-        .locator('.post-video, .post-video img, .post-video-play, .post-video-play span')
-        .evaluateAll((elements) =>
-          elements.map((element) => {
-            const rect = element.getBoundingClientRect();
-            const style = getComputedStyle(element);
-            return {
-              x: rect.x,
-              y: rect.y,
-              width: rect.width,
-              height: rect.height,
-              border: style.borderStyle === 'none' ? 'none' : style.border,
-              radius: style.borderRadius,
-              background: style.background,
-              objectFit: style.objectFit,
-            };
-          }),
-        );
-    const { legacy } = approvedGeometry[`video-${viewport.width}`];
     await page.goto(`${baseUrl}post/index.html`);
     await expect(page.locator('.post-video')).toHaveCount(2);
     await expect
@@ -3270,26 +3259,117 @@ for (const viewport of [
           .evaluate((element) => (element as HTMLImageElement).naturalWidth),
       )
       .toBe(300);
-    const actual = await measure();
-    expect(actual.map(({ width, height, objectFit }) => ({ width, height, objectFit }))).toEqual(
-      legacy.map(
-        ({ width, height, objectFit }: { width: number; height: number; objectFit: string }) => ({
-          width,
-          height,
-          objectFit,
-        }),
-      ),
-    );
+    await expect(page.locator('.post-video img').first()).toHaveAttribute('data-loaded', 'true');
+    await expect(page.locator('.post-video img').last()).toHaveAttribute('data-loaded', 'true');
+    for (const video of await page.locator('.post-video').all()) {
+      expect(await video.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight])).toEqual([
+        333, 200,
+      ]);
+      await expect(video.locator('img')).toHaveCSS('object-fit', 'cover');
+      const cover = (await video.boundingBox())!;
+      const play = (await video.locator('.post-video-play').boundingBox())!;
+      expect(play.x + play.width / 2).toBeCloseTo(cover.x + cover.width / 2, 1);
+      expect(play.y + play.height / 2).toBeCloseTo(cover.y + cover.height / 2, 1);
+    }
     expect(
       await page
         .locator('.posts')
         .evaluate((element) => element.scrollWidth <= element.clientWidth),
     ).toBe(true);
     await expect(page.locator('.post-video-play span').first()).toHaveCSS('width', '48px');
-    await expect(page.locator('.post-video img').first()).toHaveCSS('width', '320px');
     await page.screenshot({ path: testInfo.outputPath('video-react.png') });
   });
 }
+
+test('post_video_frames_keep_fixed_height_and_adapt_width_like_weibo_card', async ({ page }) => {
+  posts = {
+    ...posts,
+    total: 3,
+    items: [
+      {
+        ...posts.items[0],
+        mblogId: 'portrait-video',
+        content: '竖屏微博视频',
+        video: {
+          coverUrl: '/post/videoCover?mblogId=portrait-video',
+          pageUrl: 'https://video.example.test/portrait',
+        },
+      },
+      {
+        ...posts.items[0],
+        mblogId: 'landscape-video',
+        content: '横屏微博视频',
+        video: {
+          coverUrl: '/post/videoCover?mblogId=landscape-video',
+          pageUrl: 'https://video.example.test/landscape',
+        },
+      },
+      {
+        ...posts.items[0],
+        mblogId: 'ultrawide-video',
+        content: '超宽微博视频',
+        video: {
+          coverUrl: '/post/videoCover?mblogId=ultrawide-video',
+          pageUrl: 'https://video.example.test/ultrawide',
+        },
+      },
+    ],
+  };
+
+  await page.route('**/post/videoCover?*', async (route) => {
+    const url = new URL(route.request().url());
+    const id = url.searchParams.get('mblogId');
+    await route.fulfill({
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body:
+        id === 'portrait-video'
+          ? '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>'
+          : id === 'ultrawide-video'
+            ? '<svg xmlns="http://www.w3.org/2000/svg" width="508" height="200"/>'
+            : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>',
+    });
+  });
+  await page.route('**/post/video?*', (route) =>
+    route.fulfill({
+      path: 'tests/fixtures/history-video.mp4',
+      contentType: 'video/mp4',
+    }),
+  );
+
+  await page.goto(`${baseUrl}post/index.html`);
+  const covers = page.locator('.post-video');
+  await expect(covers).toHaveCount(3);
+  await expect(covers.nth(0).locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(covers.nth(1).locator('img')).toHaveAttribute('data-loaded', 'true');
+  await covers.nth(2).scrollIntoViewIfNeeded();
+  await expect(covers.nth(2).locator('img')).toHaveAttribute('data-loaded', 'true');
+
+  await expect
+    .poll(() => covers.nth(0).evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([113, 200]);
+  await expect
+    .poll(() => covers.nth(1).evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+  await expect
+    .poll(() => covers.nth(2).evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+  await expect(covers.nth(2)).toHaveAttribute('data-fit', 'contain');
+  await expect(covers.nth(2).locator('img')).toHaveCSS('object-fit', 'contain');
+
+  await covers.nth(0).click();
+  const portraitPlayer = page.locator('.post-card video.post-video-player').first();
+  await expect(portraitPlayer).toBeVisible();
+  expect(
+    await portraitPlayer.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+
+  await page.locator('.post-video[data-fit="contain"]').click();
+  const ultrawidePlayer = page.locator('.post-card video.post-video-player').last();
+  await expect(ultrawidePlayer).toBeVisible();
+  expect(
+    await ultrawidePlayer.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+});
 
 test('video_component_hot_updates_keep_the_open_image_viewer_and_document', async ({ page }) => {
   const component = new URL('../src/post/PostVideo.tsx', import.meta.url);

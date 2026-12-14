@@ -9,7 +9,7 @@ import { XIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
-import WeiboCard, { fittedVideoWidth, VIDEO_PLAYER_WIDTH, type WeiboUrlObject } from './WeiboCard';
+import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
 import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
@@ -18,6 +18,7 @@ import { canAskMessage } from './message-ask';
 import { canReplyMessage } from './message-reply';
 import MessageAskPopover from './MessageAskPopover';
 import { useLoopingGif } from './useLoopingGif';
+import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -176,7 +177,9 @@ export default function MessageItem({
   onAuthExpired,
 }: Props) {
   const [playing, setPlaying] = useState(false);
-  const [videoWidth, setVideoWidth] = useState<number>();
+  const [playFailed, setPlayFailed] = useState(false);
+  const [videoFrame, setVideoFrame] = useState<{ src: string; fit: VideoFrameFit }>();
+  const [loadedVideoCoverSrc, setLoadedVideoCoverSrc] = useState<string>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
   const [failedImageSrc, setFailedImageSrc] = useState<string>();
@@ -193,6 +196,8 @@ export default function MessageItem({
   );
   const imageFailed = Boolean(imageSource) && failedImageSrc === imageSource;
   const videoCoverFailed = failedVideoCoverSrc === message.previewUrl;
+  const videoCoverLoaded = loadedVideoCoverSrc === message.previewUrl;
+  const videoFit = videoFrame?.src === message.previewUrl ? videoFrame.fit : undefined;
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
@@ -286,21 +291,27 @@ export default function MessageItem({
               <button
                 type="button"
                 className="media-preview video-preview"
-                style={videoWidth ? { width: `${videoWidth}px` } : undefined}
+                data-fit={videoFit?.contained ? 'contain' : undefined}
+                style={videoFit ? { width: `${videoFit.width}px` } : undefined}
                 aria-label="播放视频"
-                onClick={() => setPlaying(true)}
+                onClick={() => {
+                  setPlayFailed(false);
+                  setPlaying(true);
+                }}
               >
                 <img
                   src={message.previewUrl}
                   alt=""
                   loading="lazy"
                   hidden={videoCoverFailed}
+                  data-loaded={videoCoverLoaded}
                   onLoad={(event) => {
-                    const next = fittedVideoWidth(
+                    const next = fitVideoFrame(
                       event.currentTarget.naturalWidth,
                       event.currentTarget.naturalHeight,
                     );
-                    if (next) setVideoWidth(next);
+                    if (next) setVideoFrame({ src: message.previewUrl, fit: next });
+                    setLoadedVideoCoverSrc(message.previewUrl);
                   }}
                   onError={() => setFailedVideoCoverSrc(message.previewUrl)}
                 />
@@ -313,11 +324,16 @@ export default function MessageItem({
                 style={{ width: `${VIDEO_PLAYER_WIDTH}px` }}
                 src={message.videoUrl}
                 controls
-                preload="metadata"
-                aria-label="群聊视频"
                 autoPlay
+                playsInline
+                aria-label="群聊视频"
+                onError={() => {
+                  setPlaying(false);
+                  setPlayFailed(true);
+                }}
               />
             )}
+            {hasVideo && playFailed && <div role="status">视频播放失败。</div>}
           </div>
           {(canReply || canAsk || canReact) && (
             <div className="message-actions">

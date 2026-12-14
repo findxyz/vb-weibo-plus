@@ -1,10 +1,10 @@
 import { PlayIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
+import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 import type { GalleryImage } from './ImageViewer';
 import type { PostImage } from './queries';
 import type { VideoSource } from './video';
 
-const VIDEO_PLAYER_WIDTH = 356;
 const PLAY_POST_VIDEO_LABEL = '播放微博视频';
 const PLAY_RETWEET_VIDEO_LABEL = '播放转发视频';
 
@@ -24,9 +24,13 @@ export default function PostVideo({
   retweeted?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [loadedSrc, setLoadedSrc] = useState<string>();
+  const [frame, setFrame] = useState<{ src: string; fit: VideoFrameFit }>();
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
   const failed = failedSrc === video.coverUrl;
+  const loaded = loadedSrc === video.coverUrl;
+  const frameFit = frame?.src === video.coverUrl ? frame.fit : undefined;
   if (playing) {
     const query = new URLSearchParams({ mblogId });
     if (retweeted) query.set('retweeted', 'true');
@@ -50,6 +54,8 @@ export default function PostVideo({
       <button
         type="button"
         className={`post-video${failed ? ' cover-failed' : ''}`}
+        data-fit={frameFit?.contained ? 'contain' : undefined}
+        style={frameFit ? { width: `${frameFit.width}px` } : undefined}
         aria-label={retweeted ? PLAY_RETWEET_VIDEO_LABEL : PLAY_POST_VIDEO_LABEL}
         onClick={() => {
           setPlayFailed(false);
@@ -62,6 +68,15 @@ export default function PostVideo({
           loading="lazy"
           decoding="async"
           hidden={failed}
+          data-loaded={loaded}
+          onLoad={(event) => {
+            const next = fitVideoFrame(
+              event.currentTarget.naturalWidth,
+              event.currentTarget.naturalHeight,
+            );
+            if (next) setFrame({ src: video.coverUrl, fit: next });
+            setLoadedSrc(video.coverUrl);
+          }}
           onError={() => setFailedSrc(video.coverUrl)}
         />
         <span className="post-video-play" aria-hidden="true">
@@ -96,9 +111,11 @@ export function PostMixedMedia({
   onOpen: (images: GalleryImage[], index: number) => void;
 }) {
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [loadedSrc, setLoadedSrc] = useState<string>();
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
   const failed = failedSrc === video.coverUrl;
+  const loaded = loadedSrc === video.coverUrl;
   const seen = new Map<string, number>();
   const images = pics.flatMap((pic) => {
     const src = validImageUrl(pic.thumbnailUrl) || validImageUrl(pic.originalUrl);
@@ -166,6 +183,8 @@ export function PostMixedMedia({
             loading="lazy"
             decoding="async"
             hidden={failed}
+            data-loaded={loaded}
+            onLoad={() => setLoadedSrc(video.coverUrl)}
             onError={() => setFailedSrc(video.coverUrl)}
           />
           <span className="post-video-play" aria-hidden="true">

@@ -1535,6 +1535,14 @@ h1 {
   background: #000000;
 }
 
+.weibo-card-video-cover[data-fit="contain"] {
+  background: #000000;
+}
+
+.weibo-card-video-cover[data-fit="contain"] img {
+  object-fit: contain;
+}
+
 .weibo-card-video-cover img[data-loaded="true"] {
   opacity: 1;
 }
@@ -1866,11 +1874,34 @@ h1 {
   max-height: none;
 }
 
+.media-preview.video-preview {
+  background: var(--surface-subtle);
+}
+
 .media-preview.video-preview img {
   width: 100%;
   height: 100%;
   max-height: none;
   object-fit: cover;
+  opacity: 0;
+}
+
+.media-preview.video-preview[data-fit="contain"] {
+  background: #000000;
+}
+
+.media-preview.video-preview[data-fit="contain"] img {
+  object-fit: contain;
+}
+
+.media-preview.video-preview img[data-loaded="true"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .media-preview.video-preview img {
+    transition: opacity 160ms ease-out;
+  }
 }
 
 .message-video {

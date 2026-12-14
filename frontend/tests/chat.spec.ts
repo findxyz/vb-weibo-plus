@@ -1911,7 +1911,7 @@ test('chat_loads_the_original_weibo_text_and_video_cover_inside_the_repost', asy
 test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing', async ({
   page,
 }) => {
-  const items = makeMessages(1, 4, '视频演示');
+  const items = makeMessages(1, 6, '视频演示');
   items[0].mediaType = 14;
   items[0].urlObjects = [
     {
@@ -1940,6 +1940,20 @@ test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing',
   items[3].text = '分享视频';
   items[3].previewUrl = '/chat/media?gid=1&mid=4&variant=preview';
   items[3].videoUrl = '/chat/media?gid=1&mid=4&variant=video';
+  items[4].mediaType = 14;
+  items[4].urlObjects = [
+    {
+      status: {
+        idstr: '1003',
+        text: '超宽微博视频',
+        biz_ids: [230444],
+      },
+    },
+  ];
+  items[5].mediaType = 10;
+  items[5].text = '分享视频';
+  items[5].previewUrl = '/chat/media?gid=1&mid=6&variant=preview';
+  items[5].videoUrl = '/chat/media?gid=1&mid=6&variant=video';
   messagesByGid.set(1, items);
 
   await page.route('**/chat/media?*', async (route) => {
@@ -1950,27 +1964,36 @@ test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing',
       await route.fulfill({ path: 'tests/fixtures/history-video.mp4', contentType: 'video/mp4' });
       return;
     }
-    const isPortrait = mid === 1 || mid === 3;
-    const svg = isPortrait
-      ? '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>'
-      : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>';
+    const svg =
+      mid === 1 || mid === 3
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>'
+        : mid === 5 || mid === 6
+          ? '<svg xmlns="http://www.w3.org/2000/svg" width="508" height="200"/>'
+          : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>';
     await route.fulfill({
       headers: { 'Content-Type': 'image/svg+xml' },
       body: svg,
     });
   });
 
-  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.setViewportSize({ width: 1280, height: 1500 });
   await openChat(page);
 
   const portraitCard = page.locator('[data-mid="1"] .weibo-card-video-cover');
   const landscapeCard = page.locator('[data-mid="2"] .weibo-card-video-cover');
   const portraitDirect = page.locator('[data-mid="3"] button.video-preview');
   const landscapeDirect = page.locator('[data-mid="4"] button.video-preview');
+  const ultrawideCard = page.locator('[data-mid="5"] .weibo-card-video-cover');
+  const ultrawideDirect = page.locator('[data-mid="6"] button.video-preview');
 
   await portraitCard.scrollIntoViewIfNeeded();
   await expect(portraitCard.locator('img')).toHaveAttribute('data-loaded', 'true');
   await expect(landscapeCard.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(portraitDirect.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(landscapeDirect.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await ultrawideCard.scrollIntoViewIfNeeded();
+  await expect(ultrawideCard.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await expect(ultrawideDirect.locator('img')).toHaveAttribute('data-loaded', 'true');
 
   await expect
     .poll(() => portraitCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
@@ -1984,10 +2007,23 @@ test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing',
   await expect
     .poll(() => landscapeDirect.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
     .toEqual([356, 200]);
+  await expect
+    .poll(() => ultrawideCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+  await expect
+    .poll(() => ultrawideDirect.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]))
+    .toEqual([356, 200]);
+  await expect(ultrawideCard).toHaveAttribute('data-fit', 'contain');
+  await expect(ultrawideCard.locator('img')).toHaveCSS('object-fit', 'contain');
+  await expect(ultrawideDirect).toHaveAttribute('data-fit', 'contain');
+  await expect(ultrawideDirect.locator('img')).toHaveCSS('object-fit', 'contain');
+  await expect(landscapeDirect).not.toHaveAttribute('data-fit', 'contain');
+  await expect(landscapeDirect.locator('img')).toHaveCSS('object-fit', 'cover');
 
   await portraitDirect.click();
   const directPlayer = page.locator('[data-mid="3"] video.message-video');
   await expect(directPlayer).toBeVisible();
+  await expect(directPlayer).toHaveAttribute('playsinline', '');
   expect(
     await directPlayer.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
   ).toEqual([356, 200]);
@@ -1996,6 +2032,57 @@ test('chat_video_frames_keep_fixed_height_and_adapt_width_without_letterboxing',
   expect(
     await portraitCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
   ).toEqual([356, 200]);
+  await ultrawideDirect.click();
+  const ultrawideDirectPlayer = page.locator('[data-mid="6"] video.message-video');
+  await expect(ultrawideDirectPlayer).toBeVisible();
+  expect(
+    await ultrawideDirectPlayer.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+  await ultrawideCard.locator('button.video-preview').click();
+  await expect(ultrawideCard.locator('video')).toBeVisible();
+  expect(
+    await ultrawideCard.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]),
+  ).toEqual([356, 200]);
+});
+
+test('chat_direct_video_falls_back_to_cover_and_status_on_playback_error', async ({ page }) => {
+  let failVideo = true;
+  const items = makeMessages(1, 1, '分享视频');
+  items[0].mediaType = 10;
+  items[0].previewUrl = '/chat/media?gid=1&mid=1&variant=preview';
+  items[0].videoUrl = '/chat/media?gid=1&mid=1&variant=video';
+  messagesByGid.set(1, items);
+
+  await page.route('**/chat/media?*', async (route) => {
+    const url = new URL(route.request().url());
+    const variant = url.searchParams.get('variant');
+    if (variant === 'video') {
+      if (failVideo) {
+        await route.fulfill({ status: 502, contentType: 'text/plain', body: 'upstream error' });
+        return;
+      }
+      await route.fulfill({ path: 'tests/fixtures/history-video.mp4', contentType: 'video/mp4' });
+      return;
+    }
+    await route.fulfill({
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>',
+    });
+  });
+
+  await openChat(page);
+
+  const preview = page.locator('[data-mid="1"] button.video-preview');
+  await expect(preview.locator('img')).toHaveAttribute('data-loaded', 'true');
+  await preview.click();
+  await expect(page.locator('[data-mid="1"] [role="status"]')).toHaveText('视频播放失败。');
+  await expect(preview).toBeVisible();
+  await expect(page.locator('[data-mid="1"] video.message-video')).toHaveCount(0);
+
+  failVideo = false;
+  await preview.click();
+  await expect(page.locator('[data-mid="1"] [role="status"]')).toHaveCount(0);
+  await expect(page.locator('[data-mid="1"] video.message-video')).toBeVisible();
 });
 
 test('chat_weibo_card_renders_mixed_videos_and_images_with_unified_player', async ({ page }) => {

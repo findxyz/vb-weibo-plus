@@ -5,6 +5,7 @@ import Avatar from './Avatar';
 import { fetchMessageWeiboCover, fetchMessageWeiboText, messageWeiboVideoUrl } from './api';
 import type { ImageSelection } from './ImageViewer';
 import MessageText from './MessageText';
+import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 
 export type WeiboStatus = {
   idstr?: string | null;
@@ -38,19 +39,6 @@ export type WeiboUrlObject = {
 
 type WeiboReference = { gid: number; mid: number; retweeted: boolean };
 
-const VIDEO_FRAME_HEIGHT = 200;
-const VIDEO_MIN_WIDTH = 100;
-const VIDEO_MAX_WIDTH = 420;
-export const VIDEO_PLAYER_WIDTH = 356;
-
-export function fittedVideoWidth(width: number, height: number) {
-  if (!width || !height) return undefined;
-  return Math.min(
-    VIDEO_MAX_WIDTH,
-    Math.max(VIDEO_MIN_WIDTH, Math.round((VIDEO_FRAME_HEIGHT * width) / height)),
-  );
-}
-
 function formatVideoDuration(seconds: number) {
   if (!seconds || seconds <= 0) return '';
   const mins = Math.floor(seconds / 60);
@@ -69,7 +57,7 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
   const [visible, setVisible] = useState(false);
   const [src, setSrc] = useState('');
   const [loadedSrc, setLoadedSrc] = useState('');
-  const [frameWidth, setFrameWidth] = useState<number>();
+  const [frameFit, setFrameFit] = useState<VideoFrameFit>();
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
   useEffect(() => {
@@ -100,7 +88,7 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
   }, [cover]);
 
   const href = resolveVideoHref(id, cover?.pageUrl);
-  const displayWidth = playing ? VIDEO_PLAYER_WIDTH : frameWidth;
+  const displayWidth = playing ? VIDEO_PLAYER_WIDTH : frameFit?.width;
   const durationLabel = formatVideoDuration(cover?.duration ?? 0);
 
   return (
@@ -108,6 +96,7 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
       <div
         ref={frame}
         className="weibo-card-video-cover"
+        data-fit={!playing && frameFit?.contained ? 'contain' : undefined}
         style={displayWidth ? { width: `${displayWidth}px` } : undefined}
       >
         {playing ? (
@@ -137,11 +126,11 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
                 alt="视频封面"
                 data-loaded={loadedSrc === src}
                 onLoad={(event) => {
-                  const next = fittedVideoWidth(
+                  const next = fitVideoFrame(
                     event.currentTarget.naturalWidth,
                     event.currentTarget.naturalHeight,
                   );
-                  if (next) setFrameWidth(next);
+                  if (next) setFrameFit(next);
                   setLoadedSrc(src);
                 }}
                 onError={() => setSrc('')}

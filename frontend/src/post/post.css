@@ -1036,36 +1036,44 @@ select:focus-visible,
 
 .post-video {
   position: relative;
-  display: inline-block;
+  display: block;
   justify-self: start;
+  width: 267px;
   max-width: 100%;
+  height: 200px;
   margin-top: 2px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--surface-muted);
   overflow: hidden;
   cursor: pointer;
 }
 
-.post-video.cover-failed {
-  width: 320px;
-  max-width: 100%;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  border: 1px solid var(--border);
-  background: var(--surface-muted);
-}
-
 .post-video img {
   display: block;
-  width: 320px;
-  max-width: 100%;
-  max-height: 240px;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
+  opacity: 0;
+}
+
+.post-video[data-fit="contain"] {
+  background: #000000;
+}
+
+.post-video[data-fit="contain"] img {
+  object-fit: contain;
+}
+
+.post-video img[data-loaded="true"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .post-video img {
+    transition: opacity 160ms ease-out;
+  }
 }
 
 .post-video-play {
