@@ -76,9 +76,10 @@ export function useLoopingGif(
   src: string,
   enabled: boolean,
   lazyTarget?: RefObject<HTMLElement | null>,
+  retryKey = 0,
 ): string | undefined {
   const requestUrl = enabled ? gifRequestUrl(src) : undefined;
-  const [resolved, setResolved] = useState<{ url: string; src: string }>();
+  const [resolved, setResolved] = useState<{ url: string; retryKey: number; src: string }>();
 
   useEffect(() => {
     if (!requestUrl) return;
@@ -93,9 +94,9 @@ export function useLoopingGif(
         objectUrl = URL.createObjectURL(
           loopGif(buffer, response.headers.get('Content-Type') ?? 'image/gif'),
         );
-        setResolved({ url, src: objectUrl });
+        setResolved({ url, retryKey, src: objectUrl });
       } catch {
-        if (!controller.signal.aborted) setResolved({ url, src });
+        if (!controller.signal.aborted) setResolved({ url, retryKey, src });
       }
     }
 
@@ -118,8 +119,8 @@ export function useLoopingGif(
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [lazyTarget, requestUrl, src]);
+  }, [lazyTarget, requestUrl, retryKey, src]);
 
   if (!requestUrl) return src;
-  return resolved?.url === requestUrl ? resolved.src : undefined;
+  return resolved?.url === requestUrl && resolved.retryKey === retryKey ? resolved.src : undefined;
 }

@@ -52,7 +52,13 @@ function resolveVideoHref(id: string, pageUrl?: string | null) {
     : `https://weibo.com/detail/${encodeURIComponent(id)}`;
 }
 
-function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: string }) {
+function WeiboVideoCover({
+  id,
+  gid,
+  mid,
+  retweeted,
+  authRecoveryToken = 0,
+}: WeiboReference & { id: string; authRecoveryToken?: number }) {
   const frame = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [src, setSrc] = useState('');
@@ -60,6 +66,12 @@ function WeiboVideoCover({ id, gid, mid, retweeted }: WeiboReference & { id: str
   const [frameFit, setFrameFit] = useState<VideoFrameFit>();
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
+  const handledRecoveryTokenRef = useRef(authRecoveryToken);
+  useEffect(() => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (playFailed) setPlayFailed(false);
+  }, [authRecoveryToken, playFailed]);
   useEffect(() => {
     const target = frame.current;
     if (!target) return;
@@ -221,13 +233,25 @@ function WeiboPictureButton({
   className,
   index,
   onOpen,
+  authRecoveryToken = 0,
 }: {
   src: string;
   className: string;
   index: number;
   onOpen: () => void;
+  authRecoveryToken?: number;
 }) {
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [retryKey, setRetryKey] = useState(0);
+  const handledRecoveryTokenRef = useRef(authRecoveryToken);
+  useEffect(() => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (failedSrc) {
+      setFailedSrc(undefined);
+      setRetryKey((key) => key + 1);
+    }
+  }, [authRecoveryToken, failedSrc]);
   return (
     <button
       type="button"
@@ -236,7 +260,14 @@ function WeiboPictureButton({
       aria-label={`查看微博图片 ${index + 1}`}
       onClick={onOpen}
     >
-      <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailedSrc(src)} />
+      <img
+        key={retryKey}
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailedSrc(src)}
+      />
     </button>
   );
 }
@@ -249,17 +280,25 @@ function WeiboMixedMedia({
   videoCount,
   images,
   onOpenImage,
+  authRecoveryToken = 0,
 }: WeiboReference & {
   id: string;
   videoCount: number;
   images: { url: string; previewUrl: string }[];
   onOpenImage: (selection: ImageSelection) => void;
+  authRecoveryToken?: number;
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [activeVideo, setActiveVideo] = useState<number | null>(null);
   const [playFailed, setPlayFailed] = useState(false);
   const [pageUrls, setPageUrls] = useState<Record<number, string | null>>({});
+  const handledRecoveryTokenRef = useRef(authRecoveryToken);
+  useEffect(() => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (playFailed) setPlayFailed(false);
+  }, [authRecoveryToken, playFailed]);
 
   useEffect(() => {
     const target = gridRef.current;
@@ -349,6 +388,7 @@ function WeiboMixedMedia({
             className="weibo-card-media-tile weibo-card-picture"
             index={index}
             onOpen={() => onOpenImage({ images, index })}
+            authRecoveryToken={authRecoveryToken}
           />
         ))}
       </div>
@@ -362,9 +402,11 @@ function WeiboContent({
   mid,
   retweeted,
   onOpenImage,
+  authRecoveryToken = 0,
 }: WeiboReference & {
   status: WeiboStatus;
   onOpenImage: (selection: ImageSelection) => void;
+  authRecoveryToken?: number;
 }) {
   const id = status.idstr || '';
   const needsLongText = Boolean(status.isLongText);
@@ -440,10 +482,18 @@ function WeiboContent({
           videoCount={videoCount}
           images={images}
           onOpenImage={onOpenImage}
+          authRecoveryToken={authRecoveryToken}
         />
       )}
       {!isMixedMedia && videoCount === 1 && (
-        <WeiboVideoCover key={id} id={id} gid={gid} mid={mid} retweeted={retweeted} />
+        <WeiboVideoCover
+          key={id}
+          id={id}
+          gid={gid}
+          mid={mid}
+          retweeted={retweeted}
+          authRecoveryToken={authRecoveryToken}
+        />
       )}
       {!isMixedMedia && images.length > 0 && (
         <div className="weibo-card-pictures">
@@ -454,6 +504,7 @@ function WeiboContent({
               className="weibo-card-picture"
               index={index}
               onOpen={() => onOpenImage({ images, index })}
+              authRecoveryToken={authRecoveryToken}
             />
           ))}
         </div>
@@ -467,11 +518,13 @@ export default function WeiboCard({
   gid,
   mid,
   onOpenImage,
+  authRecoveryToken = 0,
 }: {
   urlObject: WeiboUrlObject;
   gid: number;
   mid: number;
   onOpenImage: (selection: ImageSelection) => void;
+  authRecoveryToken?: number;
 }) {
   const status = urlObject.status ?? {};
   const link = urlObject.url_ori || urlObject.info?.url_long || '';
@@ -485,6 +538,7 @@ export default function WeiboCard({
         mid={mid}
         retweeted={false}
         onOpenImage={onOpenImage}
+        authRecoveryToken={authRecoveryToken}
       />
       {status.retweeted_status && (
         <div className="weibo-card-retweet">
@@ -494,6 +548,7 @@ export default function WeiboCard({
             mid={mid}
             retweeted
             onOpenImage={onOpenImage}
+            authRecoveryToken={authRecoveryToken}
           />
         </div>
       )}

@@ -72,6 +72,7 @@ export default function ChatPage() {
     return Number.isSafeInteger(saved) && saved > 0 ? saved : null;
   });
   const [reloadToken, setReloadToken] = useState(0);
+  const [authRecoveryToken, setAuthRecoveryToken] = useState(0);
   const selectedGidRef = useRef(selectedGid);
   useLayoutEffect(() => {
     selectedGidRef.current = selectedGid;
@@ -292,7 +293,13 @@ export default function ChatPage() {
       loginVersionRef.current += 1;
       setLoginExpired(false);
       await refetch();
-      setReloadToken((token) => token + 1);
+      setAuthRecoveryToken((token) => token + 1);
+      void queryClient.refetchQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'chat' &&
+          (query.queryKey[1] === 'weibo-cover' || query.queryKey[1] === 'weibo-text') &&
+          query.state.status === 'error',
+      });
       checkStatusRef.current();
     } catch {
       if (!controller.signal.aborted) setQrError('扫码登录失败，请重新扫码。');
@@ -435,6 +442,7 @@ export default function ChatPage() {
                 gid={selectedGroup.gid}
                 admins={selectedGroup.admins ?? []}
                 refreshToken={refreshToken}
+                authRecoveryToken={authRecoveryToken}
                 pollingEnabled={!loginExpired}
                 onAuthExpired={markLoginExpired}
                 askEnabled={askEnabled}

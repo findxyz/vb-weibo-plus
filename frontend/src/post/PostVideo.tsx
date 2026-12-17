@@ -30,7 +30,7 @@ export default function PostVideo({
   const [playFailed, setPlayFailed] = useState(false);
   const failed = failedSrc === video.coverUrl;
   const loaded = loadedSrc === video.coverUrl;
-  const frameFit = frame?.src === video.coverUrl ? frame.fit : undefined;
+  const frameFit = frame && frame.src === video.coverUrl ? frame.fit : undefined;
   if (playing) {
     const query = new URLSearchParams({ mblogId });
     if (retweeted) query.set('retweeted', 'true');

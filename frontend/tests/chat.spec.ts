@@ -4982,3 +4982,202 @@ test('chat_disables_browser_autocomplete_on_all_inputs_and_forms', async ({ page
   await expect(qaDialog.locator('#phoenix-qa-command-field')).toBeVisible();
   expect(await missingAutocomplete()).toEqual([]);
 });
+
+test('chat_qr_login_recovery_preserves_reading_position_and_shows_new_messages', async ({
+  page,
+}) => {
+  messagesByGid.set(1, makeMessages(1, 80, '历史消息'));
+  await openChat(page);
+  await expect(page.locator('.message')).toHaveCount(50);
+
+  await page.locator('.messages').evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(page.locator('[data-mid="25"]')).toBeVisible();
+  await page.locator('[data-mid="25"]').scrollIntoViewIfNeeded();
+  const anchorBefore = await page
+    .locator('[data-mid="25"]')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  const scrollBefore = await page.locator('.messages').evaluate((element) => element.scrollTop);
+
+  loginValid = false;
+  messagesStatus.set(1, 401);
+  await expect(page.getByRole('button', { name: '📱 扫码登录' })).toBeVisible({ timeout: 5000 });
+
+  messagesStatus.delete(1);
+  loginValid = true;
+  const fresh = makeMessages(1, 5, '失效期间新消息').map((item, index) => ({
+    ...item,
+    mid: 81 + index,
+    createdAt: messageTime(81 + index),
+    savedAt: messageTime(81 + index),
+    text: `失效期间新消息 ${81 + index}`,
+  }));
+  messagesByGid.set(1, [...(messagesByGid.get(1) ?? []), ...fresh]);
+
+  await page.getByRole('button', { name: '📱 扫码登录' }).click();
+  await expect(page.locator('.login-expired')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '有新消息' })).toBeVisible();
+
+  await expect(page.locator('[data-mid="25"]')).toBeVisible();
+  const anchorAfter = await page
+    .locator('[data-mid="25"]')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  const scrollAfter = await page.locator('.messages').evaluate((element) => element.scrollTop);
+  expect(Math.abs(anchorAfter - anchorBefore)).toBeLessThanOrEqual(2);
+  expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(2);
+  expect(await atBottom(page)).toBe(false);
+});
+
+test('chat_qr_login_recovery_auto_follows_new_messages_when_following_at_bottom', async ({
+  page,
+}) => {
+  messagesByGid.set(1, makeMessages(1, 60, '群聊消息'));
+  await openChat(page);
+  await expect(page.locator('[data-mid="60"]')).toBeVisible();
+
+  const followButton = page.getByRole('button', { name: '滚到最新消息' });
+  await followButton.click();
+  await expect(followButton).toHaveAttribute('data-following', 'true');
+  expect(await atBottom(page)).toBe(true);
+
+  loginValid = false;
+  messagesStatus.set(1, 401);
+  await expect(page.getByRole('button', { name: '📱 扫码登录' })).toBeVisible({ timeout: 5000 });
+
+  messagesStatus.delete(1);
+  loginValid = true;
+  const fresh = makeMessages(1, 3, '恢复后新消息').map((item, index) => ({
+    ...item,
+    mid: 61 + index,
+    createdAt: messageTime(61 + index),
+    savedAt: messageTime(61 + index),
+    text: `恢复后新消息 ${61 + index}`,
+  }));
+  messagesByGid.set(1, [...(messagesByGid.get(1) ?? []), ...fresh]);
+
+  await page.getByRole('button', { name: '📱 扫码登录' }).click();
+  await expect(page.locator('.login-expired')).toHaveCount(0);
+  await expect(page.locator('[data-mid="63"]')).toBeVisible();
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await expect(followButton).toHaveAttribute('data-following', 'true');
+});
+
+test('chat_qr_login_recovery_retries_failed_media_weibo_card_and_attitudes_in_place', async ({
+  page,
+}) => {
+  await page.addInitScript((key: string) => {
+    localStorage.setItem(key, '1');
+  }, STORAGE_KEYS.CHAT_ATTITUDES);
+
+  let expired = true;
+  const items = makeMessages(1, 3, '媒体恢复');
+  items[0].mediaType = 1;
+  items[0].text = '分享图片';
+  items[0].previewUrl = '/chat/media?gid=1&mid=1&variant=preview';
+  items[0].originalUrl = '/chat/media?gid=1&mid=1&variant=original';
+  items[1].mediaType = 10;
+  items[1].text = '分享视频';
+  items[1].previewUrl = '/chat/media?gid=1&mid=2&variant=preview';
+  items[1].videoUrl = '/chat/media?gid=1&mid=2&variant=video';
+  items[2].mediaType = 14;
+  items[2].urlObjects = [
+    {
+      status: {
+        idstr: '9001',
+        isLongText: true,
+        text: '长微博预览',
+        biz_ids: [230444],
+      },
+    },
+  ];
+  messagesByGid.set(1, items);
+  attitudesStatus = 401;
+  attitudesPayload = {
+    '1': [{ name: '赞', count: 2, selected: false }],
+  };
+  loginValid = false;
+
+  await page.route('**/chat/media?*', async (route) => {
+    if (expired) {
+      await route.fulfill({ status: 401, contentType: 'text/plain', body: 'expired' });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'image/svg+xml' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#086ce0"/></svg>',
+    });
+  });
+  await page.route('**/chat/messages/weiboText?*', async (route) => {
+    if (expired) {
+      await route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ msg: '登录已失效' }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ text: LONG_WEIBO_TEXT }),
+    });
+  });
+
+  await openChat(page);
+  await expect(page.getByRole('button', { name: '📱 扫码登录' })).toBeVisible();
+  await expect(page.locator('[data-mid="1"] button.media-preview')).toBeHidden();
+  await expect(page.locator('[data-mid="2"] button.video-preview img')).toBeHidden();
+  await expect(page.locator('[data-mid="3"] .weibo-card [role="alert"]')).toContainText(
+    '微博全文加载失败',
+  );
+  await expect(page.locator('[data-mid="1"] .attitude-chip')).toHaveCount(0);
+
+  expired = false;
+  loginValid = true;
+  attitudesStatus = 200;
+
+  await page.getByRole('button', { name: '📱 扫码登录' }).click();
+  await expect(page.locator('.login-expired')).toHaveCount(0);
+
+  await expect(page.locator('[data-mid="1"] button.media-preview')).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-mid="1"] button.media-preview img')
+        .evaluate((el) => (el as HTMLImageElement).naturalWidth),
+    )
+    .toBe(320);
+  await expect(page.locator('[data-mid="2"] button.video-preview img')).toHaveAttribute(
+    'data-loaded',
+    'true',
+  );
+  await expect(page.locator('[data-mid="3"] .weibo-card-summary')).toContainText(
+    '评论区可看论文全文。',
+  );
+  await expect(page.locator('[data-mid="3"] .weibo-card-video-cover img')).toHaveAttribute(
+    'data-loaded',
+    'true',
+  );
+  await expect(page.locator('[data-mid="1"] .attitude-chip')).toHaveCount(1);
+});
+
+test('chat_qr_login_recovery_reloads_initial_messages_when_initial_load_errored', async ({
+  page,
+}) => {
+  messagesByGid.set(1, makeMessages(1, 3, '首屏消息'));
+  messagesStatus.set(1, 401);
+  loginValid = false;
+
+  await openChat(page);
+  await expect(page.locator('.messages-state')).toContainText('本地消息暂时不可用');
+  await expect(page.getByRole('button', { name: '📱 扫码登录' })).toBeVisible();
+
+  messagesStatus.delete(1);
+  loginValid = true;
+  await page.getByRole('button', { name: '📱 扫码登录' }).click();
+  await expect(page.locator('.login-expired')).toHaveCount(0);
+  await expect(page.locator('.message')).toHaveCount(3);
+  await expect(page.locator('[data-mid="3"]')).toContainText('首屏消息 3');
+});

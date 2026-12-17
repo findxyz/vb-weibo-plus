@@ -53,6 +53,7 @@ type Props = {
   gid: number;
   admins: number[];
   refreshToken?: number;
+  authRecoveryToken?: number;
   pollingEnabled?: boolean;
   onAuthExpired: () => void;
   askEnabled?: boolean;
@@ -68,6 +69,7 @@ export default function MessageList({
   gid,
   admins,
   refreshToken = 0,
+  authRecoveryToken = 0,
   pollingEnabled = true,
   onAuthExpired,
   askEnabled = false,
@@ -81,6 +83,7 @@ export default function MessageList({
   const [ordered, setOrdered] = useState<ChatMessage[]>([]);
   const [windowMids, setWindowMids] = useState<{ start: number; end: number } | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [initAttempt, setInitAttempt] = useState(0);
   const [errorText, setErrorText] = useState('');
   const [viewerImage, setViewerImage] = useState<ImageSelection | null>(null);
   const [newMessagesVisible, setNewMessagesVisible] = useState(false);
@@ -124,6 +127,8 @@ export default function MessageList({
   const attitudesEnabledRef = useRef(attitudesEnabled);
   const pendingAttitudesRef = useRef(new Set<string>());
   const attitudeErrorTimerRef = useRef<number | null>(null);
+  const statusRef = useRef(status);
+  const handledRecoveryTokenRef = useRef(authRecoveryToken);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -169,11 +174,15 @@ export default function MessageList({
         attitudeErrorTimerRef.current = null;
       }
     };
-  }, [gid]);
+  }, [gid, initAttempt]);
 
   useLayoutEffect(() => {
     attitudesEnabledRef.current = attitudesEnabled;
   }, [attitudesEnabled]);
+
+  useLayoutEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
   const indexByMid = useMemo(() => {
     const index = new Map<number, number>();
@@ -304,8 +313,14 @@ export default function MessageList({
 
   const workRef = useRef<() => void>(() => {});
   const refreshRef = useRef<() => Promise<boolean>>(async () => true);
+  const recoverAttitudesRef = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     refreshRef.current = refreshOnce;
+    recoverAttitudesRef.current = () => {
+      if (attitudesEnabledRef.current) {
+        void loadAttitudes(ordered.slice(startIndex, endIndex + 1));
+      }
+    };
     workRef.current = () => {
       const container = containerRef.current;
       if (
@@ -388,6 +403,19 @@ export default function MessageList({
     if (!refreshToken) return;
     void refreshOnce();
   }, [refreshToken]);
+
+  useEffect(() => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (statusRef.current === 'error') {
+      setInitAttempt((attempt) => attempt + 1);
+      return;
+    }
+    if (statusRef.current !== 'ready') return;
+    pendingCatchUpRef.current = true;
+    void refreshRef.current();
+    recoverAttitudesRef.current();
+  }, [authRecoveryToken]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -865,6 +893,7 @@ export default function MessageList({
               replyEnabled={replyEnabled}
               onReply={onReply}
               onAuthExpired={onAuthExpired}
+              authRecoveryToken={authRecoveryToken}
             />
           ))}
         <div className="list-spacer" ref={bottomSpacerRef} aria-hidden="true" />

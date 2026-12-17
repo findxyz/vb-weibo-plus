@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { XIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
 import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
@@ -37,6 +37,7 @@ function messageBody(
   text: string,
   hideText: boolean,
   onOpenImage: (selection: ImageSelection) => void,
+  authRecoveryToken: number,
 ) {
   if (message.fileUrl) {
     return (
@@ -59,7 +60,13 @@ function messageBody(
       : undefined;
   if (card?.status)
     return (
-      <WeiboCard urlObject={card} gid={message.gid} mid={message.mid} onOpenImage={onOpenImage} />
+      <WeiboCard
+        urlObject={card}
+        gid={message.gid}
+        mid={message.mid}
+        onOpenImage={onOpenImage}
+        authRecoveryToken={authRecoveryToken}
+      />
     );
   if (hideText) return null;
   return (
@@ -85,6 +92,7 @@ type Props = {
   replyEnabled?: boolean;
   onReply?: (message: ChatMessage) => void;
   onAuthExpired?: () => void;
+  authRecoveryToken?: number;
 };
 
 function AttitudeIcon({
@@ -175,6 +183,7 @@ export default function MessageItem({
   replyEnabled = false,
   onReply,
   onAuthExpired,
+  authRecoveryToken = 0,
 }: Props) {
   const [playing, setPlaying] = useState(false);
   const [playFailed, setPlayFailed] = useState(false);
@@ -184,6 +193,9 @@ export default function MessageItem({
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
   const [failedImageSrc, setFailedImageSrc] = useState<string>();
   const [failedVideoCoverSrc, setFailedVideoCoverSrc] = useState<string>();
+  const [imageRetryKey, setImageRetryKey] = useState(0);
+  const [videoCoverRetryKey, setVideoCoverRetryKey] = useState(0);
+  const handledRecoveryTokenRef = useRef(authRecoveryToken);
   const previewRef = useRef<HTMLButtonElement>(null);
   const isSystem = message.senderName?.trim() === SYSTEM_SENDER;
   const hasVideo = Boolean(message.videoUrl) && Boolean(message.previewUrl);
@@ -193,11 +205,30 @@ export default function MessageItem({
     message.previewUrl,
     hasImage && !isSystem && isSticker,
     previewRef,
+    imageRetryKey,
   );
   const imageFailed = Boolean(imageSource) && failedImageSrc === imageSource;
-  const videoCoverFailed = failedVideoCoverSrc === message.previewUrl;
-  const videoCoverLoaded = loadedVideoCoverSrc === message.previewUrl;
-  const videoFit = videoFrame?.src === message.previewUrl ? videoFrame.fit : undefined;
+  const videoCoverFailed =
+    Boolean(message.previewUrl) && failedVideoCoverSrc === message.previewUrl;
+  const videoCoverLoaded =
+    Boolean(message.previewUrl) && loadedVideoCoverSrc === message.previewUrl;
+  const videoFit = videoFrame && videoFrame.src === message.previewUrl ? videoFrame.fit : undefined;
+
+  useEffect(() => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (failedImageSrc) {
+      setFailedImageSrc(undefined);
+      setImageRetryKey((key) => key + 1);
+    }
+    if (failedVideoCoverSrc) {
+      setFailedVideoCoverSrc(undefined);
+      setVideoCoverRetryKey((key) => key + 1);
+    }
+    if (playFailed) {
+      setPlayFailed(false);
+    }
+  }, [authRecoveryToken, failedImageSrc, failedVideoCoverSrc, playFailed]);
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
@@ -250,7 +281,7 @@ export default function MessageItem({
           onFocus={canAsk ? onPrepareAsk : undefined}
         >
           <div className="message-body">
-            {messageBody(message, text, hideText, onOpenImage)}
+            {messageBody(message, text, hideText, onOpenImage, authRecoveryToken)}
             {hasImage && (
               <button
                 ref={previewRef}
@@ -272,6 +303,7 @@ export default function MessageItem({
                 }
               >
                 <img
+                  key={imageRetryKey}
                   src={imageSource}
                   alt=""
                   loading="lazy"
@@ -300,6 +332,7 @@ export default function MessageItem({
                 }}
               >
                 <img
+                  key={videoCoverRetryKey}
                   src={message.previewUrl}
                   alt=""
                   loading="lazy"
