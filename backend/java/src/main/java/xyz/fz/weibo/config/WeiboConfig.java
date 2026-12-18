@@ -22,6 +22,7 @@ public class WeiboConfig {
         return HttpClientBuilder.create()
                 .disableRedirectHandling()
                 .disableAutomaticRetries()
+                .disableCookieManagement()
                 .build();
     }
 

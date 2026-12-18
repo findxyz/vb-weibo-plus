@@ -3,12 +3,14 @@ package xyz.fz.weibo.task;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import xyz.fz.weibo.api.GroupPushEvent;
+import xyz.fz.weibo.client.WeiboCookieRefresher;
 import xyz.fz.weibo.service.chat.ChatService;
 import xyz.fz.weibo.service.post.PostService;
 
@@ -19,10 +21,20 @@ public class SyncTask implements CommandLineRunner {
 
     private final ChatService chatService;
     private final PostService postService;
+    private final WeiboCookieRefresher cookieRefresher;
 
     public SyncTask(ChatService chatService, PostService postService) {
+        this(chatService, postService, null);
+    }
+
+    @Autowired
+    public SyncTask(
+            ChatService chatService,
+            PostService postService,
+            WeiboCookieRefresher cookieRefresher) {
         this.chatService = chatService;
         this.postService = postService;
+        this.cookieRefresher = cookieRefresher;
     }
 
     @Override
@@ -75,6 +87,14 @@ public class SyncTask implements CommandLineRunner {
                         postService.saveIncremental(blogger.uid());
                     }
                 });
+    }
+
+    @Scheduled(fixedDelayString = "${weibo.cookie.refresh-fixed-delay:30m}", initialDelay = 120_000)
+    public void refreshCookie() {
+        if (cookieRefresher == null) {
+            return;
+        }
+        runSafely("微博 Cookie 定时刷新", cookieRefresher::refreshPeriodic);
     }
 
     private void runSafely(String taskName, Runnable task) {

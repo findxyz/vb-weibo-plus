@@ -1056,17 +1056,14 @@ fn init_params(upload: &Upload, md5: &str, kind: &str) -> Vec<(&'static str, Str
 }
 
 async fn post_form(state: &AppState, url: &str, params: &[(&str, String)]) -> ApiResult<Value> {
-    weibo::json(
-        weibo::request(
-            state,
-            Method::POST,
-            url,
-            HeaderProfile::WebImSend,
-            true,
-            Retry::RateLimit,
-            |request| request.form(params),
-        )
-        .await?,
+    weibo::request_json(
+        state,
+        Method::POST,
+        url,
+        HeaderProfile::WebImSend,
+        true,
+        Retry::RateLimit,
+        |request| request.form(params),
     )
     .await
 }

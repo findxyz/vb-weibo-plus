@@ -8,9 +8,11 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.Cookie;
 import com.microsoft.playwright.options.WaitForSelectorState;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import xyz.fz.weibo.client.StoredCookie;
 import xyz.fz.weibo.client.WeiboCookieHolder;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.model.response.LoginResponse;
@@ -75,16 +77,8 @@ public class LoginApi {
                         throw new WeiboException("扫码登录不完整，缺少 SSOLoginState");
                     }
                     currentPage = null;
-                    String cookie =
-                            "SUBP="
-                                    + subp
-                                    + "; ALF="
-                                    + alf
-                                    + "; SSOLoginState="
-                                    + ssoLoginState
-                                    + "; SUB="
-                                    + sub;
-                    holder.set(cookie);
+                    List<Cookie> allCookies = collectLoginCookies(ctx, page, cookies);
+                    holder.setCookies(toStoredCookies(allCookies));
                     return new LoginResponse(sub, subp, ssoLoginState, alf);
                 }
             }
@@ -101,6 +95,51 @@ public class LoginApi {
             currentContext = null;
             currentPage = null;
         }
+    }
+
+    private List<Cookie> collectLoginCookies(
+            BrowserContext ctx, Page page, List<Cookie> currentCookies) {
+        if (!hasSsoCookie(currentCookies)) {
+            try {
+                page.navigate("https://weibo.com/", new Page.NavigateOptions().setTimeout(4_000));
+                return ctx.cookies();
+            } catch (Exception ignored) {
+                return currentCookies;
+            }
+        }
+        return currentCookies;
+    }
+
+    private static boolean hasSsoCookie(List<Cookie> cookies) {
+        for (Cookie cookie : cookies) {
+            if (cookie == null || cookie.value == null || cookie.value.isEmpty()) {
+                continue;
+            }
+            String bare = StoredCookie.bareDomain(cookie.domain);
+            if (("ALC".equals(cookie.name) && "login.sina.com.cn".equals(bare))
+                    || ("SUB".equals(cookie.name) && "sina.com.cn".equals(bare))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<StoredCookie> toStoredCookies(List<Cookie> cookies) {
+        List<StoredCookie> result = new ArrayList<>();
+        for (Cookie cookie : cookies) {
+            if (cookie == null
+                    || cookie.name == null
+                    || cookie.name.isEmpty()
+                    || !StoredCookie.isAllowedDomain(cookie.domain)) {
+                continue;
+            }
+            long expires =
+                    cookie.expires != null && cookie.expires > 0 ? Math.round(cookie.expires) : 0L;
+            result.add(
+                    new StoredCookie(
+                            cookie.name, cookie.value, cookie.domain, cookie.path, expires));
+        }
+        return result;
     }
 
     public byte[] captureQrImage() {

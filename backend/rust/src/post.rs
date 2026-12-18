@@ -344,17 +344,14 @@ async fn blog(state: &AppState, uid: i64, page: i32, since: Option<&str>) -> Api
         query.push(("since_id", since.to_owned()));
     }
     let url = weibo::with_query(&format!("{STATUSES_URL}/mymblog"), &query);
-    weibo::json(
-        weibo::request(
-            state,
-            Method::GET,
-            &url,
-            HeaderProfile::Ajax,
-            true,
-            Retry::RateLimit,
-            |request| request,
-        )
-        .await?,
+    weibo::request_json(
+        state,
+        Method::GET,
+        &url,
+        HeaderProfile::Ajax,
+        true,
+        Retry::RateLimit,
+        |request| request,
     )
     .await
 }

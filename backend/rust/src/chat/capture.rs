@@ -249,7 +249,7 @@ pub(super) async fn set_attitude(
         ),
         ("source", SOURCE.into()),
     ];
-    let response = weibo::request(
+    let body: Value = weibo::request_json(
         &state,
         Method::POST,
         ATTITUDE_URL,
@@ -259,7 +259,6 @@ pub(super) async fn set_attitude(
         |req| req.form(&form),
     )
     .await?;
-    let body: Value = weibo::json(response).await?;
     if body["result"].as_bool() != Some(true) {
         let error = body["error"].as_str().map(str::trim).unwrap_or("");
         let fallback = if params.selected {
@@ -456,7 +455,7 @@ async fn group_messages(
         ("source", SOURCE.into()),
         ("t", now().to_string()),
     ]);
-    let response = weibo::request(
+    weibo::request_json(
         state,
         Method::GET,
         MESSAGES_URL,
@@ -465,8 +464,7 @@ async fn group_messages(
         Retry::RateLimit,
         |request| request.query(&query),
     )
-    .await?;
-    weibo::json(response).await
+    .await
 }
 
 async fn send_upstream(state: &AppState, gid: i64, content: &str) -> Result<Value, WeiboError> {
@@ -474,7 +472,7 @@ async fn send_upstream(state: &AppState, gid: i64, content: &str) -> Result<Valu
     if !content.is_empty() {
         form.insert(1, ("content", content.to_owned()));
     }
-    let response = weibo::request(
+    weibo::request_json(
         state,
         Method::POST,
         SEND_URL,
@@ -483,8 +481,7 @@ async fn send_upstream(state: &AppState, gid: i64, content: &str) -> Result<Valu
         Retry::RateLimit,
         |request| request.form(&form),
     )
-    .await?;
-    weibo::json(response).await
+    .await
 }
 
 fn checked_messages(response: &Value) -> Result<&[Value], WeiboError> {

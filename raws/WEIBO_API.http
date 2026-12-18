@@ -1,10 +1,13 @@
 ### 变量
 @host = http://localhost:8080
 
-### 扫码登录（会打开浏览器，需手机微博 App 扫码确认）
+### 扫码登录（无头浏览器打开登录页，需手机微博 App 扫码确认；成功后落盘多域名 Cookie 供自动续期）
 POST {{host}}/weibo/login/qr
 
-### 登录状态（调用群列表验证当前 Credential）
+### 获取当前扫码登录二维码 PNG（扫码进行中返回 image/png，尚未渲染或已登录返回 204）
+GET {{host}}/weibo/login/qr/image
+
+### 登录状态（调用群列表验证当前 Credential；若失效且本地存有新浪 SSO 凭证会自动尝试纯 HTTP 续期）
 GET {{host}}/weibo/login/status
 
 ### 博主微博增量翻页 - 第 1 页（不传 sinceId）

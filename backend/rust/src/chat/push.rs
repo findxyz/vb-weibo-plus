@@ -173,7 +173,7 @@ async fn connect_and_receive(
 async fn push_uid(state: &AppState) -> Result<Option<i64>, WeiboError> {
     let timestamp = jiff::Timestamp::now().as_millisecond().to_string();
     let url = weibo::with_query(PROFILE_URL, &[("source", SOURCE), ("t", &timestamp)]);
-    let response = weibo::request(
+    let profile: Value = weibo::request_json(
         state,
         Method::GET,
         &url,
@@ -183,7 +183,6 @@ async fn push_uid(state: &AppState) -> Result<Option<i64>, WeiboError> {
         |builder| builder,
     )
     .await?;
-    let profile: Value = weibo::json(response).await?;
     if !is_true(&profile["websocket_gray"]) {
         return Ok(None);
     }

@@ -4,7 +4,8 @@
 
 | 分类 | 微博接口 | 用途 |
 |------|----------|------|
-| 登录 | `https://api.weibo.com/chat`（浏览器打开） | 扫码获取 Credential |
+| 登录 | `https://api.weibo.com/chat`（无头浏览器打开） | 扫码获取多域名 Credential |
+| 续期 | `https://login.sina.com.cn/sso/login.php`、`https://passport.weibo.com/sso/crossdomain`、`https://weibo.com/` | 纯 HTTP 沙箱自动刷新与静默 SSO 重签 |
 | 微博 | `weibo.com/ajax/statuses/mymblog` | 博主微博增量翻页 |
 | 微博 | `weibo.com/ajax/statuses/longtext` | 长文补全 |
 | 微博 | `weibo.com/ajax/statuses/searchProfile` | 博主微博按时间范围拉取 |
@@ -25,28 +26,34 @@
 | 请求头 | 值 | 说明 |
 |--------|-----|------|
 | User-Agent | `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36` | 桌面 UA，规避自动化检测 |
-| Cookie | `SUBP=...; ALF=...; SSOLoginState=...; SUB=...` | 扫码登录获得的四个字段，详见“扫码登录” |
+| Cookie | `SUBP=...; ALF=...; SSOLoginState=...; SUB=...`（及主站 `WBPSESS`） | 扫码或自动续期获得的 `.weibo.com` 域字段，不向主站发送 `login.sina.com.cn` 的 `ALC` |
 
 ## 错误处理
 
 | 情况 | 判定 | 应对 |
 |------|------|------|
 | 限流 | HTTP 429 | 指数退避重试：等待 4^n 秒（n 为重试次数），最多 3 次，仍失败则放弃 |
-| Cookie 失效 | 响应 JSON 中 `error_code` 为 `21301`、`error` 为 `relogin!`；或 HTTP 302 跳转到 `login.sina.com.cn`／`passport.weibo.com`／`weibo.com/login` | 重新扫码登录，详见“扫码登录” |
+| Cookie 失效 | 响应 JSON 中 `error_code` 为 `21301`、`error` 为 `relogin!`；或 HTTP 302 跳转到 `login.sina.com.cn`／`passport.weibo.com`／`weibo.com/login` | 若本地存有未过期新浪 SSO 凭证（`ALC`／`sina.com.cn SUB`），先执行一次纯 HTTP 沙箱 SSO 续期并重试；续期失败再重新扫码登录 |
 | URI 过长 | GET 参数过多时返回 HTTP 414 | - |
 
 # 登录
 
-扫码获取凭证，Cookie 失效后重新扫码：
+扫码获取多域名凭证，后台定时保活并在临近过期或失效时优先通过纯 HTTP 沙箱静默续期，续期失败再重新扫码：
 
 ```mermaid
 flowchart TD
-    QR["Playwright 无头 Chromium 打开 api.weibo.com/chat<br/>二维码截图内嵌到本地页面"] --> Scan["用户用微博 App 扫码确认"]
-    Scan --> SSO["微博网页自动完成 SSO 登录"]
-    SSO --> Ready[["提取 .weibo.com 域 Cookie<br/>SUB · SUBP · SSOLoginState · ALF"]]
+    QR["无头 Chromium 打开 api.weibo.com/chat<br/>二维码截图内嵌到本地页面"] --> Scan["用户用微博 App 扫码确认"]
+    Scan --> SSO["微博网页完成 SSO 登录<br/>（缺新浪 SSO 凭证时补访 weibo.com）"]
+    SSO --> Ready[["保存多域名 Cookie 到 .weibo_cookie.txt<br/>.weibo.com · .sina.com.cn · login.sina.com.cn"]]
+    Ready -. 定时 30m / 临近过期 .-> KeepAlive["纯 HTTP 沙箱保活<br/>常规访 weibo.com + chat；临近过期走 Sina SSO 网关"]
+    KeepAlive -->|contacts.json 验真通过| Ready
     Ready -. 业务请求 .-> Check{"Cookie 失效？"}
     Check -->|有效| Ready
-    Check -->|"error_code=21301 / relogin!<br/>或 302 跳转登录页"| QR
+    Check -->|"error_code=21301 / relogin!<br/>或 302 跳转登录页"| HasSSO{"本地有未过期<br/>ALC / sina.com.cn SUB？"}
+    HasSSO -->|否| QR
+    HasSSO -->|是| Recover["纯 HTTP 沙箱 SSO 重签<br/>login.sina.com.cn -> passport.weibo.com -> contacts.json 验真"]
+    Recover -->|成功并原子落盘| Ready
+    Recover -->|失败 / 风控| QR
 ```
 
 ## 扫码登录
@@ -56,30 +63,36 @@ flowchart TD
 | 参数 | 值 | 说明 |
 |------|-----|------|
 | URL | https://api.weibo.com/chat | 扫码登录页 |
-| 方式 | 浏览器打开 | Playwright headless Chromium |
+| 方式 | 浏览器打开 | Java：Playwright headless Chromium；Rust：CDP headless Chromium |
 
-**响应**
+**核心字段**
 
-| 字段 | 说明 | 示例值 |
-|------|------|--------|
-| SUB | 微博唯一登录凭证 | _2A25HVz7MDeRhGedJ4lcS8CbOyjiIHXVk... |
-| SUBP | 微博唯一登录凭证 | 0033WrSXqPxfM725Ws9jqgMF55529P... |
-| SSOLoginState | 登录时间戳（秒级） | 1783846688 |
-| ALF | 有效期截止时间（秒级） | 1786438688 |
+| 字段 | 域 | 说明 | 示例值 |
+|------|-----|------|--------|
+| SUB | `.weibo.com` | 微博主域登录凭证 | _2A25HVz7MDeRhGedJ4lcS8CbOyjiIHXVk... |
+| SUBP | `.weibo.com` | 微博主域登录凭证 | 0033WrSXqPxfM725Ws9jqgMF55529P... |
+| SSOLoginState | `.weibo.com` | 登录时间戳（秒级） | 1783846688 |
+| ALF | `.weibo.com` | 有效期截止时间（秒级） | 1786438688 |
+| WBPSESS | `.weibo.com` | 主站短周期滑动会话 | ... |
+| ALC | `login.sina.com.cn` | 新浪 SSO 长期自动登录令牌（单次使用后轮换） | ... |
+| SUB / SUBP | `.sina.com.cn` | 新浪域 SSO 凭证 | ... |
 
-**原始响应**
+**持久化格式**
+
+新版 `.weibo_cookie.txt` 以 JSON 数组保存白名单域（`weibo.com`、`sina.com.cn`、`weibo.cn` 及其子域）的 `name`、`value`、`domain`、`path`、`expires` 字段，同时向下兼容旧版 4 字段纯文本格式：
 
 ```
 SUB=_2A25HVz7MDeRhGedJ4lcS8CbOyjiIHXVkLT4ErDV8PUNbmtAbLVrmkW9NUYY1E2drJMYiuMg6Vmao4__m9l6mmwRj; SUBP=0033WrSXqPxfM725Ws9jqgMF55529P9D9WhoV6gS9zS-oP7pQWJkquhW5JpX5KzhUgL.Fo2N1K-0ehnEeKB2dJLoI7DeIg4uKJvNeKMp; SSOLoginState=1783846688; ALF=1786438688
 ```
 
-**说明**
+## 纯 HTTP 沙箱自动续期
 
-1. Playwright 启动 headless Chromium 打开登录页，把二维码截图内嵌到本地页面展示。
-2. 用户用微博 App 扫码确认后，微博网页自动完成 SSO 登录，浏览器写入 .weibo.com 域 Cookie。
-3. 提取 SUB、SUBP、SSOLoginState、ALF 四个字段，后续所有微博接口都依赖它们。
-
-SUB／SUBP 在扫码登录时获得，之后不刷新。
+1. **定时保活**：每 30 分钟克隆当前 CookieJar 到内存沙箱执行刷新。未临近过期时访问 `https://weibo.com/` 与 `https://api.weibo.com/chat` 续滑 `WBPSESS`／`XSRF-TOKEN`；当 `SUBP@.sina.com.cn` 剩余不足 24 小时或 `ALF@.weibo.com` 距过期不足 24 天时，主动触发新浪 SSO 网关静默续签。
+2. **SSO 静默重签链**：
+   - 请求 `GET https://login.sina.com.cn/sso/login.php?url=https%3A%2F%2Fweibo.com%2F&_rand=<秒.毫秒>&gateway=1&service=miniblog&entry=miniblog&useticket=1&returntype=META&sudaref=&_client_version=0.6.33`（携带 `login.sina.com.cn` 与 `.sina.com.cn` Cookie）；
+   - 自动跟随 HTTP 3xx `Location` 以及 SSO 域名 200 HTML 内的 `location.replace(...)` 与 `<meta http-equiv="refresh" content="...;url=...">`，经 `passport.weibo.com/sso/crossdomain?ticket=...` 获取新的 `.weibo.com` `SUB`／`SUBP` 与轮换后的 `ALC`；
+   - 限制最多 10 跳且仅允许 HTTPS 微博／新浪白名单域，遇到 `retcode=6102`、`captcha`、`visitor` 或 `/sso/signin` 立即终止。
+3. **验真与原子落盘**：使用沙箱内的新 Cookie 请求 `GET https://api.weibo.com/webim/2/direct_messages/contacts.json?source=209678993&count=1` 校验有效（HTTP 200 且无 `21301`／`relogin!`）后，才把增量变更原子合并回线上并写入 `.weibo_cookie.txt`；若检测到 `ALC`／`SUB` 发生轮换则立即验真落盘。失败时丢弃沙箱，不破坏现有登录态。
 
 # 微博
 

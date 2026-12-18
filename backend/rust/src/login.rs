@@ -30,6 +30,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 
 use crate::{
     AppState,
+    credential::{StoredCookie, bare_domain, is_allowed_domain},
     weibo::{self, WeiboError},
 };
 
@@ -132,15 +133,12 @@ impl LoginSession {
         let mut browser = Browser::launch(state).await?;
         browser.navigate(url.as_str()).await?;
         *self.active.lock().await = Some(browser);
-        let response = timeout(state.config.qr_timeout, self.poll_login()).await;
+        let response = timeout(state.config.qr_timeout, self.poll_login(state)).await;
         self.active.lock().await.take();
-        let response = response.map_err(|_| WeiboError::internal("扫码登录超时"))??;
-        let credential = format!(
-            "SUBP={}; ALF={}; SSOLoginState={}; SUB={}",
-            response.subp, response.alf, response.sso_login_state, response.sub
-        );
+        let (response, stored_cookies) =
+            response.map_err(|_| WeiboError::internal("扫码登录超时"))??;
         let holder = state.credential.clone();
-        let written = tokio::task::spawn_blocking(move || holder.set(Some(credential))).await;
+        let written = tokio::task::spawn_blocking(move || holder.set_cookies(stored_cookies)).await;
         if !matches!(written, Ok(Ok(()))) {
             eprintln!("写入登录凭据失败，仍在本次会话中使用。");
         }
@@ -148,7 +146,10 @@ impl LoginSession {
         Ok(response)
     }
 
-    async fn poll_login(&self) -> Result<LoginResponse, WeiboError> {
+    async fn poll_login(
+        &self,
+        state: &AppState,
+    ) -> Result<(LoginResponse, Vec<StoredCookie>), WeiboError> {
         loop {
             sleep(Duration::from_millis(500)).await;
             let mut active = self.active.lock().await;
@@ -157,20 +158,32 @@ impl LoginSession {
                 .ok_or_else(|| WeiboError::internal("扫码登录会话已关闭。"))?;
             let cookies = browser.cookies().await?;
             let mut values = LoginCookies::default();
-            for cookie in cookies {
+            for cookie in &cookies {
                 if cookie.domain != ".weibo.com" {
                     continue;
                 }
                 match cookie.name.as_str() {
-                    "SUB" => values.sub = Some(cookie.value),
-                    "SUBP" => values.subp = Some(cookie.value),
-                    "SSOLoginState" => values.sso_login_state = Some(cookie.value),
-                    "ALF" => values.alf = Some(cookie.value),
+                    "SUB" => values.sub = Some(cookie.value.clone()),
+                    "SUBP" => values.subp = Some(cookie.value.clone()),
+                    "SSOLoginState" => values.sso_login_state = Some(cookie.value.clone()),
+                    "ALF" => values.alf = Some(cookie.value.clone()),
                     _ => {}
                 }
             }
             if let Some(response) = values.confirm()? {
-                return Ok(response);
+                let final_cookies = if state.config.weibo_origin.is_none()
+                    && !has_sso_cookie(&cookies)
+                {
+                    if browser.navigate("https://weibo.com/").await.is_ok() {
+                        sleep(Duration::from_millis(1500)).await;
+                        browser.cookies().await.unwrap_or(cookies)
+                    } else {
+                        cookies
+                    }
+                } else {
+                    cookies
+                };
+                return Ok((response, to_stored_cookies(final_cookies)));
             }
         }
     }
@@ -231,6 +244,36 @@ struct BrowserCookie {
     domain: String,
     name: String,
     value: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    expires: f64,
+}
+
+fn has_sso_cookie(cookies: &[BrowserCookie]) -> bool {
+    cookies.iter().any(|cookie| {
+        if cookie.value.is_empty() {
+            return false;
+        }
+        let bare = bare_domain(&cookie.domain);
+        (cookie.name == "ALC" && bare == "login.sina.com.cn")
+            || (cookie.name == "SUB" && bare == "sina.com.cn")
+    })
+}
+
+fn to_stored_cookies(cookies: Vec<BrowserCookie>) -> Vec<StoredCookie> {
+    cookies
+        .into_iter()
+        .filter(|cookie| !cookie.name.is_empty() && is_allowed_domain(&cookie.domain))
+        .map(|cookie| {
+            let expires = if cookie.expires.is_finite() && cookie.expires > 0.0 {
+                cookie.expires.round() as i64
+            } else {
+                0
+            };
+            StoredCookie::new(cookie.name, cookie.value, cookie.domain, cookie.path, expires)
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
