@@ -12,17 +12,52 @@ import {
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { SearchIcon, XIcon } from 'lucide-react';
-import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
+import { type FormEvent, memo, type RefObject, useCallback, useRef, useState } from 'react';
 import { formatDate, isDateRangeValid, shanghaiToday } from '../shared/date';
-import { isUnauthorized, type Post, type SearchRequest, usePostSearch } from './queries';
+import { type Post, type SearchRequest, usePostSearch } from './queries';
 
-function SearchSnippet({ post, keyword }: { post: Post; keyword: string }) {
-  const text = (
-    post.contentRaw ||
-    new DOMParser().parseFromString(post.content || '', 'text/html').body.textContent ||
-    ''
-  ).trim();
-  const index = text.toLowerCase().indexOf(keyword.toLowerCase());
+const HTML_TAG_RE = /<[^>]*>/g;
+const ENTITY_RE = /&(?:#(\d+)|#x([0-9a-fA-F]+)|amp|lt|gt|quot|apos|nbsp);/g;
+const NAMED_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&apos;': "'",
+  '&nbsp;': ' ',
+};
+const plainTextCache = new WeakMap<Post, string>();
+
+function extractPlainText(post: Post): string {
+  const cached = plainTextCache.get(post);
+  if (cached !== undefined) return cached;
+  let text = post.contentRaw || '';
+  if (!text && post.content) {
+    const stripped = post.content.replace(HTML_TAG_RE, '');
+    text = stripped.includes('&')
+      ? stripped.replace(ENTITY_RE, (full, dec, hex) => {
+          if (dec) return String.fromCodePoint(Number(dec));
+          if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+          return NAMED_ENTITIES[full] ?? full;
+        })
+      : stripped;
+  }
+  const trimmed = text.trim();
+  plainTextCache.set(post, trimmed);
+  return trimmed;
+}
+
+const SearchSnippet = memo(function SearchSnippet({
+  post,
+  keyword,
+  lowerKeyword,
+}: {
+  post: Post;
+  keyword: string;
+  lowerKeyword: string;
+}) {
+  const text = extractPlainText(post);
+  const index = lowerKeyword ? text.toLowerCase().indexOf(lowerKeyword) : -1;
   if (index < 0) return <>{text.slice(0, 80)}</>;
   const start = Math.max(0, index - 30);
   const end = Math.min(text.length, index + keyword.length + 30);
@@ -35,7 +70,64 @@ function SearchSnippet({ post, keyword }: { post: Post; keyword: string }) {
       {end < text.length && '…'}
     </>
   );
-}
+});
+
+const VIRTUALIZE_THRESHOLD = 60;
+const ESTIMATED_RESULT_HEIGHT = 70;
+const RESULT_OVERSCAN = 10;
+
+const SearchResultsList = memo(function SearchResultsList({
+  items,
+  keyword,
+  scrollTop,
+  viewportHeight,
+  onPick,
+}: {
+  items: Post[];
+  keyword: string;
+  scrollTop: number;
+  viewportHeight: number;
+  onPick: (post: Post) => void;
+}) {
+  const lowerKeyword = keyword.toLowerCase();
+  if (items.length === 0) {
+    return <p className="search-empty">未找到匹配微博</p>;
+  }
+  const virtualized = items.length > VIRTUALIZE_THRESHOLD;
+  const startIndex = virtualized
+    ? Math.max(0, Math.floor(scrollTop / ESTIMATED_RESULT_HEIGHT) - RESULT_OVERSCAN)
+    : 0;
+  const visibleCount = virtualized
+    ? Math.ceil(Math.max(viewportHeight, 480) / ESTIMATED_RESULT_HEIGHT) + RESULT_OVERSCAN * 2
+    : items.length;
+  const endIndex = virtualized ? Math.min(items.length, startIndex + visibleCount) : items.length;
+  const slice = virtualized ? items.slice(startIndex, endIndex) : items;
+  const topHeight = virtualized ? startIndex * ESTIMATED_RESULT_HEIGHT : 0;
+  const bottomHeight = virtualized ? (items.length - endIndex) * ESTIMATED_RESULT_HEIGHT : 0;
+  return (
+    <>
+      {topHeight > 0 && <div style={{ height: topHeight, flexShrink: 0 }} aria-hidden="true" />}
+      {slice.map((post) => (
+        <button
+          type="button"
+          className="search-result"
+          key={post.mblogId}
+          onClick={() => onPick(post)}
+        >
+          <div className="search-result-meta">
+            {formatDate(post.createdAt)} · {post.blogger?.screenName || '未知博主'}
+          </div>
+          <div className="search-result-snippet">
+            <SearchSnippet post={post} keyword={keyword} lowerKeyword={lowerKeyword} />
+          </div>
+        </button>
+      ))}
+      {bottomHeight > 0 && (
+        <div style={{ height: bottomHeight, flexShrink: 0 }} aria-hidden="true" />
+      )}
+    </>
+  );
+});
 
 function SearchBody({
   uid,
@@ -57,14 +149,20 @@ function SearchBody({
   const [end, setEnd] = useState(shanghaiToday);
   const [validation, setValidation] = useState('');
   const [request, setRequest] = useState<SearchRequest | null>(null);
-  const search = usePostSearch(uid, request);
+  const [scrollState, setScrollState] = useState({ top: 0, height: 600 });
+  const handleUnauthorized = useCallback(() => {
+    onUnauthorized();
+    onClose();
+  }, [onUnauthorized, onClose]);
+  const search = usePostSearch(uid, request, handleUnauthorized);
 
-  useEffect(() => {
-    if (isUnauthorized(search.error)) {
-      onUnauthorized();
+  const handlePick = useCallback(
+    (post: Post) => {
       onClose();
-    }
-  }, [search.error, onUnauthorized, onClose]);
+      onSelectPost(post);
+    },
+    [onClose, onSelectPost],
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -79,6 +177,7 @@ function SearchBody({
       return;
     }
     setValidation('');
+    setScrollState((current) => (current.top === 0 ? current : { ...current, top: 0 }));
     setRequest((previous) => ({
       keyword: trimmed,
       start,
@@ -107,7 +206,20 @@ function SearchBody({
           <XIcon aria-hidden="true" />
         </DialogClose>
       </header>
-      <form className="search-overlay-body" autoComplete="off" onSubmit={submit}>
+      <form
+        className="search-overlay-body"
+        autoComplete="off"
+        onSubmit={submit}
+        onScroll={(event) => {
+          const target = event.currentTarget;
+          const bucket = Math.floor(target.scrollTop / (ESTIMATED_RESULT_HEIGHT * 2));
+          setScrollState((current) => {
+            const currentBucket = Math.floor(current.top / (ESTIMATED_RESULT_HEIGHT * 2));
+            if (currentBucket === bucket && current.height === target.clientHeight) return current;
+            return { top: target.scrollTop, height: target.clientHeight };
+          });
+        }}
+      >
         <DialogDescription className="search-overlay-tip">
           在「{scopeLabel}」范围内搜索。
         </DialogDescription>
@@ -153,35 +265,22 @@ function SearchBody({
           </Button>
         </div>
         <div className="search-results" aria-live="polite">
-          {search.isSuccess && search.data.items.length === 0 && (
-            <p className="search-empty">未找到匹配微博</p>
+          {search.isSuccess && request && (
+            <SearchResultsList
+              items={search.data.items}
+              keyword={request.keyword}
+              scrollTop={scrollState.top}
+              viewportHeight={scrollState.height}
+              onPick={handlePick}
+            />
           )}
-          {search.isSuccess &&
-            search.data.items.map((post) => (
-              <Button
-                type="button"
-                className="search-result"
-                key={post.mblogId}
-                onClick={() => {
-                  onClose();
-                  onSelectPost(post);
-                }}
-              >
-                <div className="search-result-meta">
-                  {formatDate(post.createdAt)} · {post.blogger?.screenName || '未知博主'}
-                </div>
-                <div className="search-result-snippet">
-                  <SearchSnippet post={post} keyword={request!.keyword} />
-                </div>
-              </Button>
-            ))}
         </div>
       </form>
     </div>
   );
 }
 
-export default function PostSearch({
+function PostSearch({
   open,
   onOpenChange,
   uid,
@@ -200,10 +299,10 @@ export default function PostSearch({
   const keywordRef = useRef<HTMLInputElement>(null);
   const [session, setSession] = useState(0);
 
-  function closeDialog() {
+  const closeDialog = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: ['post', 'search'] });
     onOpenChange(false);
-  }
+  }, [queryClient, onOpenChange]);
 
   return (
     <Dialog
@@ -225,16 +324,20 @@ export default function PostSearch({
       </DialogTrigger>
       <DialogBackdrop className="search-overlay-backdrop" />
       <DialogContent className="search-overlay" initialFocus={() => keywordRef.current}>
-        <SearchBody
-          key={session}
-          uid={uid}
-          scopeLabel={scopeLabel}
-          keywordRef={keywordRef}
-          onClose={closeDialog}
-          onSelectPost={onSelectPost}
-          onUnauthorized={onUnauthorized}
-        />
+        {open && (
+          <SearchBody
+            key={session}
+            uid={uid}
+            scopeLabel={scopeLabel}
+            keywordRef={keywordRef}
+            onClose={closeDialog}
+            onSelectPost={onSelectPost}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
+
+export default memo(PostSearch);

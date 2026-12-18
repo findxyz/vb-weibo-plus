@@ -1,18 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import weiboLogo from '../shared/assets/weibo-logo.svg';
+import { useAbortController, useQrImagePoll, useWindowEvent } from '../shared/runtime';
 import { STORAGE_KEYS } from '../shared/storage-keys';
-import Avatar from './Avatar';
 import AnalysisDialog from './AnalysisDialog';
-import ChatReleaseButton from './ChatReleaseButton';
-import Composer from './Composer';
-import DreamLauncher from './DreamLauncher';
-import GroupList from './GroupList';
-import HistoryDialog from './HistoryDialog';
-import MessageList from './MessageList';
-import PhoenixCompanion, {
-  type PhoenixCompanionHandle,
-  type PhoenixQaAvailability,
-} from './PhoenixCompanion';
+import Avatar from './Avatar';
 import {
   type ChatGroup,
   type ChatMessage,
@@ -22,21 +14,55 @@ import {
   setGroupAutoCapture,
   startQrLogin as requestQrLogin,
 } from './api';
-import { buildReplyTarget, type ReplyTarget } from './message-reply';
+import ChatReleaseButton from './ChatReleaseButton';
+import Composer from './Composer';
 import { groupMemberCount, groupName } from './display';
-import weiboLogo from '../shared/assets/weibo-logo.svg';
+import DreamLauncher from './DreamLauncher';
+import GroupList from './GroupList';
+import HistoryDialog from './HistoryDialog';
+import MessageList from './MessageList';
+import { buildReplyTarget, type ReplyTarget } from './message-reply';
+import PhoenixCompanion, {
+  type PhoenixCompanionHandle,
+  type PhoenixQaAvailability,
+} from './PhoenixCompanion';
 
-const EMPTY_ADMINS: number[] = [];
+const EMPTY_ADMIN_SET: ReadonlySet<number> = new Set();
 
 export default function ChatPage() {
   const queryClient = useQueryClient();
   const [loginExpired, setLoginExpired] = useState(false);
+  const [qrPending, setQrPending] = useState(false);
+  const [qrStarted, setQrStarted] = useState(false);
+  const [qrError, setQrError] = useState('');
   const loginVersionRef = useRef(0);
   const groupFailuresRef = useRef(0);
+  const qrPendingRef = useRef(false);
+  const qrTask = useAbortController();
+
   const markLoginExpired = useCallback(() => {
     loginVersionRef.current += 1;
     setLoginExpired(true);
   }, []);
+
+  const loginStatusQuery = useQuery({
+    queryKey: ['chat', 'login-status'],
+    queryFn: async ({ signal }) => {
+      const version = loginVersionRef.current;
+      const result = await fetchLoginStatus(signal);
+      if (signal.aborted || qrPendingRef.current || version !== loginVersionRef.current) {
+        return { valid: true, stale: true };
+      }
+      setLoginExpired(result.valid !== true);
+      return { valid: result.valid === true, stale: false };
+    },
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: qrPending ? false : 180_000,
+    refetchIntervalInBackground: false,
+  });
+
   const groupsQuery = useQuery({
     queryKey: ['chat', 'groups'],
     queryFn: async ({ signal }) => {
@@ -61,24 +87,33 @@ export default function ChatPage() {
   const { refetch } = groupsQuery;
   const groups = groupsQuery.data ?? [];
 
-  useEffect(() => {
-    const onFocus = () => {
+  useWindowEvent(
+    'focus',
+    () => {
       if (!loginExpired) void refetch();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refetch, loginExpired]);
+    },
+    !loginExpired,
+  );
 
-  const [selectedGid, setSelectedGid] = useState<number | null>(() => {
+  const [savedGid, setSavedGid] = useState<number | null>(() => {
     const saved = Number(localStorage.getItem(STORAGE_KEYS.CHAT_LAST_GROUP));
     return Number.isSafeInteger(saved) && saved > 0 ? saved : null;
   });
+  const selectedGroup = useMemo(() => {
+    if (!groups.length) return null;
+    if (savedGid != null) {
+      const matched = groups.find((group) => group.gid === savedGid);
+      if (matched) return matched;
+    }
+    return groups[0];
+  }, [groups, savedGid]);
+  const selectedGid = selectedGroup?.gid ?? savedGid;
+
   const [reloadToken, setReloadToken] = useState(0);
   const [authRecoveryToken, setAuthRecoveryToken] = useState(0);
   const selectedGidRef = useRef(selectedGid);
-  useLayoutEffect(() => {
-    selectedGidRef.current = selectedGid;
-  }, [selectedGid]);
+  selectedGidRef.current = selectedGid;
+
   const [refreshToken, setRefreshToken] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
@@ -89,6 +124,7 @@ export default function ChatPage() {
   const handleMessageSent = useCallback((gid: number) => {
     if (gid === selectedGidRef.current) setRefreshToken((value) => value + 1);
   }, []);
+
   const [qaAvailability, setQaAvailability] = useState<PhoenixQaAvailability>({
     busy: false,
     hasAgent: false,
@@ -105,98 +141,49 @@ export default function ChatPage() {
   const handleSubmitAsk = useCallback((question: string) => {
     phoenixRef.current?.askInNewSession(question);
   }, []);
-  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+
+  const [replyState, setReplyState] = useState<{ gid: number | null; target: ReplyTarget } | null>(
+    null,
+  );
+  const replyTarget = replyState && replyState.gid === selectedGid ? replyState.target : null;
   const handleReplyMessage = useCallback((message: ChatMessage) => {
     const target = buildReplyTarget(message);
-    if (target) setReplyTarget(target);
+    if (target) setReplyState({ gid: selectedGidRef.current, target });
   }, []);
   const handleCancelReply = useCallback(() => {
-    setReplyTarget(null);
+    setReplyState(null);
   }, []);
+
   const [immersive, setImmersive] = useState(
     () => localStorage.getItem(STORAGE_KEYS.CHAT_IMMERSIVE) === '1',
   );
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CHAT_IMMERSIVE, immersive ? '1' : '0');
-  }, [immersive]);
-  const [qrPending, setQrPending] = useState(false);
-  const [qrImage, setQrImage] = useState<string | null>(null);
-  const [qrLoading, setQrLoading] = useState('');
-  const [qrError, setQrError] = useState('');
-  const qrPendingRef = useRef(false);
-  const qrImageRef = useRef<string | null>(null);
-  const qrTimerRef = useRef(0);
-  const qrControllerRef = useRef<AbortController | null>(null);
-  const statusControllerRef = useRef<AbortController | null>(null);
-  const checkStatusRef = useRef<() => void>(() => {});
 
-  useEffect(() => {
-    const controller = new AbortController();
-    statusControllerRef.current = controller;
-    const check = async () => {
-      const version = loginVersionRef.current;
-      try {
-        const result = await fetchLoginStatus(controller.signal);
-        if (
-          controller.signal.aborted ||
-          qrPendingRef.current ||
-          version !== loginVersionRef.current
-        )
-          return;
-        setLoginExpired(result.valid !== true);
-      } catch {}
-    };
-    checkStatusRef.current = () => {
-      void check();
-    };
-    void check();
-    const timer = window.setInterval(() => {
-      if (!document.hidden && !qrPendingRef.current) void check();
-    }, 180_000);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
-  }, []);
-
-  useEffect(
-    () => () => {
-      qrPendingRef.current = false;
-      qrControllerRef.current?.abort();
-      clearTimeout(qrTimerRef.current);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (!groups.length) return;
-    if (selectedGid == null || !groups.some((group) => group.gid === selectedGid)) {
-      setSelectedGid(groups[0].gid);
-    }
-  }, [groups, selectedGid]);
-
-  useEffect(() => {
-    setReplyTarget(null);
-    if (selectedGid != null)
-      localStorage.setItem(STORAGE_KEYS.CHAT_LAST_GROUP, String(selectedGid));
-  }, [selectedGid]);
-
-  const selectedGroup = groups.find((group) => group.gid === selectedGid) ?? null;
   const title = selectedGroup ? `微博群聊 - ${groupName(selectedGroup)}` : '微博群聊';
 
-  const lastSizeRef = useRef<{ gid: number; count: number } | null>(null);
-  const [flashNonce, setFlashNonce] = useState(0);
-  useEffect(() => {
-    if (!selectedGroup || typeof selectedGroup.messageCount !== 'number') return;
-    const previous = lastSizeRef.current;
-    lastSizeRef.current = { gid: selectedGroup.gid, count: selectedGroup.messageCount };
-    if (!previous || previous.gid !== selectedGroup.gid) return;
-    if (previous.count !== selectedGroup.messageCount) setFlashNonce((value) => value + 1);
-  }, [selectedGroup]);
-
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
+  const [sizeTracker, setSizeTracker] = useState<{
+    gid: number;
+    count: number;
+    flashNonce: number;
+  } | null>(null);
+  if (selectedGroup && typeof selectedGroup.messageCount === 'number') {
+    if (!sizeTracker || sizeTracker.gid !== selectedGroup.gid) {
+      setSizeTracker({
+        gid: selectedGroup.gid,
+        count: selectedGroup.messageCount,
+        flashNonce: 0,
+      });
+    } else if (sizeTracker.count !== selectedGroup.messageCount) {
+      setSizeTracker({
+        gid: selectedGroup.gid,
+        count: selectedGroup.messageCount,
+        flashNonce: sizeTracker.flashNonce + 1,
+      });
+    }
+  }
+  const flashNonce =
+    sizeTracker && selectedGroup && sizeTracker.gid === selectedGroup.gid
+      ? sizeTracker.flashNonce
+      : 0;
 
   const [pendingAutoCaptureGids, setPendingAutoCaptureGids] = useState<Set<number>>(
     () => new Set(),
@@ -207,11 +194,12 @@ export default function ChatPage() {
   const pendingAutoCaptureRef = useRef<Set<number>>(new Set());
 
   const selectGroup = useCallback((gid: number) => {
+    localStorage.setItem(STORAGE_KEYS.CHAT_LAST_GROUP, String(gid));
     setHistoryOpen(false);
     setAnalysisOpen(false);
     setAutoCaptureError(null);
-    setReplyTarget(null);
-    setSelectedGid(gid);
+    setReplyState(null);
+    setSavedGid(gid);
     setReloadToken((token) => token + 1);
   }, []);
   const handleRetryGroups = useCallback(() => {
@@ -245,6 +233,12 @@ export default function ChatPage() {
     }
   }
 
+  const adminsKey = selectedGroup?.admins?.length ? selectedGroup.admins.join(',') : '';
+  const adminIds = useMemo<ReadonlySet<number>>(
+    () => (adminsKey ? new Set(adminsKey.split(',').map(Number)) : EMPTY_ADMIN_SET),
+    [adminsKey],
+  );
+
   const memberMeta = selectedGroup ? groupMemberCount(selectedGroup) : '';
   const askEnabled = Boolean(selectedGroup && !immersive);
   const askDisabled = qaAvailability.busy || !qaAvailability.hasAgent;
@@ -258,52 +252,20 @@ export default function ChatPage() {
       ? selectedGroup.messageCount
       : null;
 
-  function stopQrTimers(clearImage: boolean) {
-    clearTimeout(qrTimerRef.current);
-    qrTimerRef.current = 0;
-    if (clearImage) {
-      qrImageRef.current = null;
-      setQrImage(null);
-      setQrLoading('');
-    } else if (!qrImageRef.current) {
-      setQrLoading('暂无二维码');
-    }
-  }
+  const qrPoll = useQrImagePoll(qrPending);
 
-  function refreshQrImage() {
-    const controller = qrControllerRef.current;
-    const preload = new Image();
-    preload.onload = () => {
-      if (!qrPendingRef.current || controller !== qrControllerRef.current) return;
-      qrImageRef.current = preload.src;
-      setQrImage(preload.src);
-      setQrLoading('');
-      qrTimerRef.current = window.setTimeout(refreshQrImage, 10_000);
-    };
-    preload.onerror = () => {
-      if (!qrPendingRef.current || controller !== qrControllerRef.current) return;
-      qrTimerRef.current = window.setTimeout(refreshQrImage, qrImageRef.current ? 10_000 : 1000);
-    };
-    preload.src = `/weibo/login/qr/image?t=${Date.now()}`;
-  }
-
-  async function startQrLogin() {
+  const startQrLogin = useCallback(async () => {
     if (qrPendingRef.current) return;
     qrPendingRef.current = true;
     setQrPending(true);
+    setQrStarted(true);
     setQrError('');
-    setQrLoading('正在获取二维码…');
-    qrImageRef.current = null;
-    setQrImage(null);
-    qrTimerRef.current = window.setTimeout(refreshQrImage, 3000);
-    const controller = new AbortController();
-    qrControllerRef.current = controller;
-    let succeeded = false;
+    const controller = qrTask.start();
     try {
       await requestQrLogin(controller.signal);
-      succeeded = true;
       loginVersionRef.current += 1;
       setLoginExpired(false);
+      setQrStarted(false);
       await refetch();
       setAuthRecoveryToken((token) => token + 1);
       void queryClient.refetchQueries({
@@ -312,39 +274,54 @@ export default function ChatPage() {
           (query.queryKey[1] === 'weibo-cover' || query.queryKey[1] === 'weibo-text') &&
           query.state.status === 'error',
       });
-      checkStatusRef.current();
+      void loginStatusQuery.refetch();
     } catch {
       if (!controller.signal.aborted) setQrError('扫码登录失败，请重新扫码。');
     } finally {
       qrPendingRef.current = false;
       setQrPending(false);
-      stopQrTimers(succeeded);
     }
-  }
+  }, [loginStatusQuery, qrTask, queryClient, refetch]);
 
-  const loginPanel = loginExpired ? (
-    <div className="login-expired" role="status">
-      {qrImage ? (
-        <img src={qrImage} alt="扫码登录二维码" />
-      ) : (
-        qrLoading && <div className="qr-loading">{qrLoading}</div>
-      )}
-      <span className="panel-state">登录已失效</span>
-      {qrError && <span className="panel-state">{qrError}</span>}
-      <button
-        type="button"
-        disabled={qrPending}
-        onClick={() => {
-          void startQrLogin();
-        }}
-      >
-        {qrPending ? '📱 扫码中…' : '📱 扫码登录'}
-      </button>
-    </div>
-  ) : null;
+  const qrImage = qrPending ? qrPoll.src : '';
+  const qrLoading = qrPending
+    ? qrPoll.loading || '正在获取二维码…'
+    : qrStarted && !qrImage
+      ? '暂无二维码'
+      : '';
+
+  const groupListFooter = useMemo(
+    () => (
+      <div className="groups-footer">
+        {loginExpired ? (
+          <div className="login-expired" role="status">
+            {qrImage ? (
+              <img src={qrImage} alt="扫码登录二维码" />
+            ) : (
+              qrLoading && <div className="qr-loading">{qrLoading}</div>
+            )}
+            <span className="panel-state">登录已失效</span>
+            {qrError && <span className="panel-state">{qrError}</span>}
+            <button
+              type="button"
+              disabled={qrPending}
+              onClick={() => {
+                void startQrLogin();
+              }}
+            >
+              {qrPending ? '📱 扫码中…' : '📱 扫码登录'}
+            </button>
+          </div>
+        ) : null}
+        <ChatReleaseButton />
+      </div>
+    ),
+    [loginExpired, qrError, qrImage, qrLoading, qrPending, startQrLogin],
+  );
 
   return (
     <div className="app">
+      <title>{title}</title>
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       <header className="titlebar">
         <span className="title-logo" aria-hidden="true">
@@ -358,7 +335,13 @@ export default function ChatPage() {
             aria-pressed={immersive}
             aria-label={immersive ? '退出沉浸阅读' : '进入沉浸阅读'}
             title={immersive ? '退出沉浸阅读' : '进入沉浸阅读'}
-            onClick={() => setImmersive((value) => !value)}
+            onClick={() => {
+              setImmersive((value) => {
+                const next = !value;
+                localStorage.setItem(STORAGE_KEYS.CHAT_IMMERSIVE, next ? '1' : '0');
+                return next;
+              });
+            }}
           />
           <a
             className="window-control toggle"
@@ -376,12 +359,7 @@ export default function ChatPage() {
           failed={groupsQuery.isError && !groupsQuery.data}
           onSelect={selectGroup}
           onRetry={handleRetryGroups}
-          footer={
-            <div className="groups-footer">
-              {loginPanel}
-              <ChatReleaseButton />
-            </div>
-          }
+          footer={groupListFooter}
         />
         <section className={`conversation${immersive ? ' immersive' : ''}`}>
           {selectedGroup ? (
@@ -450,7 +428,7 @@ export default function ChatPage() {
               <MessageList
                 key={`${selectedGroup.gid}-${reloadToken}`}
                 gid={selectedGroup.gid}
-                admins={selectedGroup.admins ?? EMPTY_ADMINS}
+                adminIds={adminIds}
                 refreshToken={refreshToken}
                 authRecoveryToken={authRecoveryToken}
                 pollingEnabled={!loginExpired}
@@ -489,15 +467,16 @@ export default function ChatPage() {
         </section>
       </div>
       <HistoryDialog
-        gid={selectedGroup?.gid ?? null}
-        group={selectedGroup}
+        gid={historyOpen ? (selectedGroup?.gid ?? null) : null}
+        group={historyOpen ? selectedGroup : null}
+        admins={adminIds}
         open={historyOpen}
         onClose={handleCloseHistory}
         onAuthExpired={markLoginExpired}
       />
       <AnalysisDialog
-        gid={selectedGroup?.gid ?? null}
-        group={selectedGroup}
+        gid={analysisOpen ? (selectedGroup?.gid ?? null) : null}
+        group={analysisOpen ? selectedGroup : null}
         open={analysisOpen}
         onClose={handleCloseAnalysis}
         onAuthExpired={markLoginExpired}

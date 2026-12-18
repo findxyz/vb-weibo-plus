@@ -1,40 +1,55 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
+import {
+  useAbortController,
+  useAfterLayout,
+  useDocumentEvent,
+  useLifecycleCleanup,
+} from '../shared/runtime';
 
 const HOVER_OPEN_MS = 3000;
 
 type Entry = { url: string; anchor: HTMLElement };
 
-export default function DreamLauncher({ gid }: { gid: number | null }) {
+function hoverableAvatar(target: EventTarget | null): HTMLElement | null {
+  const element =
+    target instanceof Element ? target.closest<HTMLElement>('[data-sender-id]') : null;
+  if (!element || element.closest('dialog[open]')) return null;
+  const uid = Number(element.dataset.senderId);
+  return Number.isSafeInteger(uid) && uid > 0 ? element : null;
+}
+
+function DreamLauncherInner() {
   const popoverRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
+  const [hoverActive, setHoverActive] = useState(false);
   const [position, setPosition] = useState({ left: 8, top: 8 });
   const openRef = useRef(false);
-  const confirmed = useRef(new Set<string>());
-  const timer = useRef(0);
+  const confirmedRef = useRef(new Set<string>());
+  const timerRef = useRef(0);
   const anchorRef = useRef<HTMLElement | null>(null);
-  const probeRef = useRef<AbortController | null>(null);
+  const probe = useAbortController();
 
-  function cancelProbe() {
-    if (timer.current) {
-      window.clearTimeout(timer.current);
-      timer.current = 0;
+  const cancelProbe = useCallback(() => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = 0;
     }
     anchorRef.current = null;
-    probeRef.current?.abort();
-    probeRef.current = null;
-  }
+    probe.abort();
+    setHoverActive(false);
+  }, [probe]);
 
-  function hidePopover() {
+  const hidePopover = useCallback(() => {
     cancelProbe();
     openRef.current = false;
     setEntry(null);
-  }
+  }, [cancelProbe]);
 
-  useEffect(hidePopover, [gid]);
+  useLifecycleCleanup(cancelProbe);
 
-  useLayoutEffect(() => {
+  useAfterLayout(entry, () => {
     if (!entry || !popoverRef.current) return;
     const avatar = entry.anchor.getBoundingClientRect();
     const popover = popoverRef.current.getBoundingClientRect();
@@ -48,66 +63,51 @@ export default function DreamLauncher({ gid }: { gid: number | null }) {
       ),
       top: Math.max(8, avatar.top - popover.height - 8),
     });
-  }, [entry]);
+  });
 
-  useEffect(() => {
-    const hoverable = (target: EventTarget | null) => {
-      const element =
-        target instanceof Element ? target.closest<HTMLElement>('[data-sender-id]') : null;
-      if (!element || element.closest('dialog[open]')) return null;
-      const uid = Number(element.dataset.senderId);
-      return Number.isSafeInteger(uid) && uid > 0 ? element : null;
-    };
-    const show = (avatar: HTMLElement, url: string) => {
+  useDocumentEvent('pointerover', (event) => {
+    if (popoverRef.current?.contains(event.target as Node)) return;
+    const avatar = hoverableAvatar(event.target);
+    if (!avatar || avatar === anchorRef.current) return;
+    cancelProbe();
+    anchorRef.current = avatar;
+    setHoverActive(true);
+    timerRef.current = window.setTimeout(async () => {
+      timerRef.current = 0;
+      const uid = avatar.dataset.senderId ?? '';
+      const url = `/chat/dream/${uid}.html`;
+      if (!confirmedRef.current.has(uid)) {
+        const controller = probe.start();
+        const page = await fetch(url, { method: 'HEAD', signal: controller.signal }).catch(
+          () => null,
+        );
+        if (controller.signal.aborted || anchorRef.current !== avatar || !avatar.isConnected) {
+          return;
+        }
+        if (!page?.ok) {
+          openRef.current = false;
+          setHoverActive(false);
+          setEntry(null);
+          return;
+        }
+        confirmedRef.current.add(uid);
+      }
       anchorRef.current = avatar;
       openRef.current = true;
       setEntry({ url, anchor: avatar });
-    };
-    const onPointerOver = (event: PointerEvent) => {
-      if (popoverRef.current?.contains(event.target as Node)) return;
-      const avatar = hoverable(event.target);
-      if (!avatar || avatar === anchorRef.current) return;
-      cancelProbe();
-      anchorRef.current = avatar;
-      timer.current = window.setTimeout(async () => {
-        timer.current = 0;
-        const uid = avatar.dataset.senderId ?? '';
-        const url = `/chat/dream/${uid}.html`;
-        if (!confirmed.current.has(uid)) {
-          const controller = new AbortController();
-          probeRef.current = controller;
-          const page = await fetch(url, { signal: controller.signal }).catch(() => null);
-          if (controller.signal.aborted || anchorRef.current !== avatar || !avatar.isConnected)
-            return;
-          if (!page?.ok) {
-            openRef.current = false;
-            setEntry(null);
-            return;
-          }
-          confirmed.current.add(uid);
-        }
-        show(avatar, url);
-      }, HOVER_OPEN_MS);
-    };
-    const onPointerOut = (event: PointerEvent) => {
-      if (openRef.current) return;
-      const avatar = hoverable(event.target);
-      if (!avatar) return;
-      const to = event.relatedTarget instanceof Node ? event.relatedTarget : null;
-      if (to && avatar.contains(to)) return;
-      hidePopover();
-    };
-    const onScroll = () => hidePopover();
-    document.addEventListener('pointerover', onPointerOver);
-    document.addEventListener('pointerout', onPointerOut);
-    document.addEventListener('scroll', onScroll, true);
-    return () => {
-      cancelProbe();
-      document.removeEventListener('pointerover', onPointerOver);
-      document.removeEventListener('pointerout', onPointerOut);
-      document.removeEventListener('scroll', onScroll, true);
-    };
-  }, []);
+    }, HOVER_OPEN_MS);
+  });
+
+  useDocumentEvent('pointerout', (event) => {
+    if (openRef.current) return;
+    const avatar = hoverableAvatar(event.target);
+    if (!avatar) return;
+    const to = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (to && avatar.contains(to)) return;
+    hidePopover();
+  });
+
+  useDocumentEvent('scroll', hidePopover, hoverActive || Boolean(entry), true, true);
 
   function openGame() {
     if (!entry) return;
@@ -115,7 +115,6 @@ export default function DreamLauncher({ gid }: { gid: number | null }) {
     hidePopover();
     if (frameRef.current) frameRef.current.src = `${url}?v=${Date.now()}`;
     if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
-    window.setTimeout(() => frameRef.current?.focus(), 0);
   }
 
   return (
@@ -164,10 +163,23 @@ export default function DreamLauncher({ gid }: { gid: number | null }) {
             />
           </header>
           <div className="dream-stage">
-            <iframe ref={frameRef} title="迷你米奇游戏" allow="autoplay" />
+            <iframe
+              ref={frameRef}
+              title="迷你米奇游戏"
+              allow="autoplay"
+              onLoad={() => {
+                if (dialogRef.current?.open) frameRef.current?.focus();
+              }}
+            />
           </div>
         </div>
       </dialog>
     </>
   );
 }
+
+function DreamLauncher({ gid }: { gid: number | null }) {
+  return <DreamLauncherInner key={gid ?? 'none'} />;
+}
+
+export default memo(DreamLauncher);

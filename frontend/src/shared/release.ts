@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 import { STORAGE_KEYS } from './storage-keys';
 
 export type ReleaseStatus = {
@@ -52,51 +53,62 @@ function writeDismissed(version: string) {
   } catch {}
 }
 
+async function fetchCurrentVersion(signal: AbortSignal): Promise<string> {
+  try {
+    const response = await fetch('/weibo/release/current', { cache: 'no-store', signal });
+    if (!response.ok) return '';
+    const body = (await response.json()) as { currentVersion?: unknown };
+    return typeof body?.currentVersion === 'string' ? body.currentVersion : '';
+  } catch {
+    return '';
+  }
+}
+
+async function fetchLatestRelease(
+  refresh: boolean,
+  signal?: AbortSignal,
+): Promise<ReleaseStatus | null> {
+  try {
+    const url = refresh ? '/weibo/release/latest?refresh=true' : '/weibo/release/latest';
+    const response = await fetch(url, { cache: 'no-store', signal });
+    if (!response.ok) return null;
+    const body = (await response.json()) as ReleaseStatus;
+    return typeof body?.currentVersion === 'string' ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 export function useReleaseStatus() {
-  const [currentVersion, setCurrentVersion] = useState('');
-  const [status, setStatus] = useState<ReleaseStatus | null>(null);
-  const [checking, setChecking] = useState(false);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
   const [dismissed, setDismissed] = useState(readDismissed);
 
-  const loadLatest = useCallback(async (refresh: boolean, signal?: AbortSignal) => {
-    setChecking(true);
-    try {
-      const url = refresh ? '/weibo/release/latest?refresh=true' : '/weibo/release/latest';
-      const response = await fetch(url, { cache: 'no-store', signal });
-      if (!response.ok) return;
-      const body = (await response.json()) as ReleaseStatus;
-      if (typeof body?.currentVersion === 'string') {
-        setCurrentVersion(body.currentVersion);
-        setStatus(body);
-      }
-    } catch {
-    } finally {
-      setChecking(false);
-    }
-  }, []);
+  const currentQuery = useQuery({
+    queryKey: ['app', 'release', 'current'],
+    queryFn: ({ signal }) => fetchCurrentVersion(signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch('/weibo/release/current', {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const body = (await response.json()) as { currentVersion?: unknown };
-        if (typeof body?.currentVersion === 'string') {
-          setCurrentVersion(body.currentVersion);
-        }
-      } catch {}
-    })();
-    void loadLatest(false, controller.signal);
-    return () => controller.abort();
-  }, [loadLatest]);
+  const latestQuery = useQuery({
+    queryKey: ['app', 'release', 'latest'],
+    queryFn: ({ signal }) => fetchLatestRelease(false, signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+
+  const status = latestQuery.data ?? null;
+  const currentVersion = status?.currentVersion || currentQuery.data || '';
 
   const refresh = useCallback(() => {
-    void loadLatest(true);
-  }, [loadLatest]);
+    setRefreshing(true);
+    void fetchLatestRelease(true)
+      .then((next) => {
+        if (next) queryClient.setQueryData(['app', 'release', 'latest'], next);
+      })
+      .finally(() => setRefreshing(false));
+  }, [queryClient]);
 
   const dismiss = useCallback(() => {
     const target = status?.latestVersion;
@@ -110,9 +122,9 @@ export function useReleaseStatus() {
   );
 
   return {
-    currentVersion: status?.currentVersion || currentVersion,
+    currentVersion,
     status,
-    checking,
+    checking: latestQuery.isFetching || refreshing,
     showDot,
     refresh,
     dismiss,

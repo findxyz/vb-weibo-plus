@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
+import { useAfterCommit, useRevokeObjectUrl } from '../shared/runtime';
 import EmojiPanel from './EmojiPanel';
 import { HttpError, sendImage, sendText, sendVideo } from './api';
 import { composeQuotedContent, type ReplyTarget } from './message-reply';
@@ -37,6 +38,7 @@ function Composer({
   const [sending, setSending] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [prevReplyTarget, setPrevReplyTarget] = useState<ReplyTarget | null>(replyTarget);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -44,36 +46,36 @@ function Composer({
   const attachmentRef = useRef<HTMLDivElement>(null);
   const caretRef = useRef<number | null>(null);
   const disabled = gid == null || sending;
+  const isEmojiOpen = emojiOpen && gid != null;
 
-  useEffect(() => {
-    if (gid == null) setEmojiOpen(false);
-  }, [gid]);
+  if (replyTarget !== prevReplyTarget) {
+    setPrevReplyTarget(replyTarget);
+    if (replyTarget) {
+      setAttachment(null);
+      if (hint.level !== 'sending') {
+        setHint({ text: HINT_DEFAULT, level: 'default' });
+      }
+    }
+  }
 
-  useEffect(() => {
+  useRevokeObjectUrl(attachment?.url);
+
+  useAfterCommit(replyTarget, () => {
     if (!replyTarget) return;
-    setAttachment(null);
     if (imageInputRef.current) imageInputRef.current.value = '';
     if (videoInputRef.current) videoInputRef.current.value = '';
-    setHint((current) =>
-      current.level === 'sending' ? current : { text: HINT_DEFAULT, level: 'default' },
-    );
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, [replyTarget]);
+    inputRef.current?.focus();
+  });
 
-  useEffect(
-    () => () => {
-      if (attachment) URL.revokeObjectURL(attachment.url);
-    },
-    [attachment],
-  );
-
-  useEffect(() => {
+  useAfterCommit(text, () => {
     const caret = caretRef.current;
     if (caret == null || !inputRef.current) return;
     caretRef.current = null;
     inputRef.current.focus();
     inputRef.current.setSelectionRange(caret, caret);
-  }, [text]);
+  });
+
+  const handleCloseEmoji = useCallback(() => setEmojiOpen(false), []);
 
   function defaultHint() {
     setHint({ text: HINT_DEFAULT, level: 'default' });
@@ -106,15 +108,18 @@ function Composer({
     if (replyTarget) onCancelReply?.();
     setAttachment({ kind, file, url: URL.createObjectURL(file) });
     setHint({ text: isImage ? '按下 Enter 发送图片' : '按下 Enter 发送视频', level: 'default' });
-    requestAnimationFrame(() => attachmentRef.current?.focus());
   }
 
   function clearAttachment() {
     setAttachment(null);
     resetInputs();
     defaultHint();
-    requestAnimationFrame(() => inputRef.current?.focus());
   }
+
+  const focusAttachment = useCallback((node: HTMLDivElement | null) => {
+    attachmentRef.current = node;
+    node?.focus();
+  }, []);
 
   async function sendAttachment() {
     if (gid == null || sending || !attachment) return;
@@ -128,17 +133,65 @@ function Composer({
       defaultHint();
       onSent(gid);
     } catch (error) {
-      if (error instanceof HttpError && error.status === 401) onAuthExpired();
-      const message = error instanceof Error ? error.message : '';
-      setHint({
-        text: message || (kind === 'image' ? HINT_IMAGE_FAILED : HINT_VIDEO_FAILED),
-        level: 'error',
-      });
+      if (error instanceof HttpError && error.status === 401) {
+        onAuthExpired();
+        setHint({ text: '登录已失效，请重新扫码登录。', level: 'error' });
+      } else if (error instanceof HttpError && error.status === 409) {
+        setAttachment(null);
+        resetInputs();
+        setHint({ text: HINT_CONFLICT, level: 'error' });
+        onSent(gid);
+      } else {
+        setHint({
+          text:
+            error instanceof Error && error.message
+              ? error.message
+              : kind === 'image'
+                ? HINT_IMAGE_FAILED
+                : HINT_VIDEO_FAILED,
+          level: 'error',
+        });
+      }
     } finally {
       setSending(false);
-      attachmentRef.current?.focus();
     }
   }
+
+  function handlePaste(event: React.ClipboardEvent) {
+    if (disabled) return;
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind !== 'file') continue;
+      if (item.type.startsWith('image/')) {
+        event.preventDefault();
+        accept('image', item.getAsFile());
+        return;
+      }
+      if (item.type === 'video/mp4') {
+        event.preventDefault();
+        accept('video', item.getAsFile());
+        return;
+      }
+    }
+  }
+
+  const insert = useCallback(
+    (phrase: string) => {
+      if (disabled) return;
+      const input = inputRef.current;
+      setText((current) => {
+        const start = input?.selectionStart ?? current.length;
+        const end = input?.selectionEnd ?? start;
+        caretRef.current = start + phrase.length;
+        return current.slice(0, start) + phrase + current.slice(end);
+      });
+      setHint((current) =>
+        current.level !== 'default' ? { text: HINT_DEFAULT, level: 'default' } : current,
+      );
+    },
+    [disabled],
+  );
 
   async function send() {
     if (gid == null || sending) return;
@@ -154,7 +207,7 @@ function Composer({
     try {
       await sendText(gid, payload);
       setText('');
-      if (replyTarget) onCancelReply?.();
+      onCancelReply?.();
       defaultHint();
       onSent(gid);
     } catch (error) {
@@ -170,42 +223,6 @@ function Composer({
     }
   }
 
-  function handlePaste(event: React.ClipboardEvent<HTMLElement>) {
-    if (gid == null) return;
-    for (const item of event.clipboardData.items) {
-      if (item.kind !== 'file') continue;
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          event.preventDefault();
-          accept('image', file);
-        }
-        return;
-      }
-      if (item.type.startsWith('video/')) {
-        const file = item.getAsFile();
-        if (file) {
-          event.preventDefault();
-          accept('video', file);
-        }
-        return;
-      }
-    }
-  }
-
-  function insert(phrase: string) {
-    const input = inputRef.current;
-    if (!input) {
-      setText((value) => value + phrase);
-      return;
-    }
-    const start = input.selectionStart ?? input.value.length;
-    const end = input.selectionEnd ?? input.value.length;
-    setText(`${input.value.slice(0, start)}${phrase}${input.value.slice(end)}`);
-    defaultHint();
-    caretRef.current = start + phrase.length;
-  }
-
   const hintClass =
     hint.level === 'sending' ? ' is-sending' : hint.level === 'error' ? ' is-error' : '';
 
@@ -215,8 +232,9 @@ function Composer({
         <button
           ref={triggerRef}
           type="button"
-          disabled={disabled || attachment != null}
-          aria-expanded={emojiOpen}
+          className={isEmojiOpen ? 'active' : undefined}
+          aria-expanded={isEmojiOpen}
+          disabled={disabled || Boolean(attachment)}
           onClick={() => setEmojiOpen((open) => !open)}
         >
           😊 表情
@@ -261,10 +279,10 @@ function Composer({
         </button>
       </div>
       <EmojiPanel
-        open={emojiOpen}
+        open={isEmojiOpen}
         triggerRef={triggerRef}
         onInsert={insert}
-        onClose={() => setEmojiOpen(false)}
+        onClose={handleCloseEmoji}
       />
       {replyTarget && !attachment && (
         <div className="composer-reply" role="region" aria-label="引用回复目标">
@@ -279,7 +297,7 @@ function Composer({
             disabled={sending}
             onClick={() => {
               onCancelReply?.();
-              requestAnimationFrame(() => inputRef.current?.focus());
+              inputRef.current?.focus();
             }}
           >
             ✕
@@ -288,7 +306,7 @@ function Composer({
       )}
       {attachment && (
         <div
-          ref={attachmentRef}
+          ref={focusAttachment}
           className="composer-attachment"
           tabIndex={0}
           onPaste={handlePaste}

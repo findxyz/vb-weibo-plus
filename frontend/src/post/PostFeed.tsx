@@ -1,15 +1,16 @@
 import { ExternalLinkIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sanitizedContent } from './content';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { formatDate } from '../shared/date';
-import type { Post, PostList } from './queries';
+import { useScrollTargetCentering } from '../shared/runtime';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
-import PostImages from './PostImages';
+import { sanitizedContent } from './content';
 import ImageViewer, { type GalleryImage } from './ImageViewer';
-import PostVideo, { PostMixedMedia } from './PostVideo';
-import { playableVideo } from './video';
-import PostLikeButton from './PostLikeButton';
 import PostComments, { PostCommentsToggleButton } from './PostComments';
+import PostImages from './PostImages';
+import PostLikeButton from './PostLikeButton';
+import PostVideo, { PostMixedMedia } from './PostVideo';
+import type { Post, PostList } from './queries';
+import { playableVideo } from './video';
 
 const PostContent = memo(function PostContent({
   content,
@@ -70,13 +71,19 @@ const PostCard = memo(function PostCard({
   onOpenInlineImage: (src: string) => void;
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [latestCommentsCount, setLatestCommentsCount] = useState<number>();
-  useEffect(() => {
-    setLatestCommentsCount(undefined);
-  }, [likeSession, post.mblogId]);
-  const handleCommentsCount = useCallback((count: number) => {
-    setLatestCommentsCount(count);
-  }, []);
+  const commentsSessionKey = `${likeSession}:${post.mblogId}`;
+  const [commentsCountState, setCommentsCountState] = useState<{
+    key: string;
+    count: number;
+  }>();
+  const latestCommentsCount =
+    commentsCountState?.key === commentsSessionKey ? commentsCountState.count : undefined;
+  const handleCommentsCount = useCallback(
+    (count: number) => {
+      setCommentsCountState({ key: commentsSessionKey, count });
+    },
+    [commentsSessionKey],
+  );
   const handleCloseComments = useCallback(() => {
     setCommentsOpen(false);
   }, []);
@@ -189,6 +196,7 @@ const PostCard = memo(function PostCard({
         </div>
         {commentsOpen && (
           <PostComments
+            key={commentsSessionKey}
             mblogId={post.mblogId}
             enabled={likeEnabled}
             session={likeSession}
@@ -220,55 +228,13 @@ function PostFeed({
   const [viewer, setViewer] = useState<{ images: GalleryImage[]; index: number } | null>(null);
   const [highlighted, setHighlighted] = useState(targetPostId);
   const targetRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const target = targetRef.current;
-    const day = target?.parentElement;
-    const pane = target?.closest('.posts');
-    if (!target || !day || !pane) return;
-    const pendingImages = new Set(
-      Array.from(day.querySelectorAll('img')).filter(
-        (image) =>
-          !image.complete &&
-          (target.contains(image) ||
-            image.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING),
-      ),
-    );
-    let frame = requestAnimationFrame(() => {
-      target.scrollIntoView({
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-        block: 'center',
-      });
-    });
-    const timer = setTimeout(() => setHighlighted(undefined), 1600);
-    function mediaSettled(event: Event) {
-      if (!pendingImages.delete(event.target as HTMLImageElement)) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() =>
-        target!.scrollIntoView({ behavior: 'instant', block: 'center' }),
-      );
-      if (!pendingImages.size) {
-        day!.removeEventListener('load', mediaSettled, true);
-        day!.removeEventListener('error', mediaSettled, true);
-      }
-    }
-    function stopCentering() {
-      cancelAnimationFrame(frame);
-      day!.removeEventListener('load', mediaSettled, true);
-      day!.removeEventListener('error', mediaSettled, true);
-      pane!.removeEventListener('wheel', stopCentering);
-      pane!.removeEventListener('pointerdown', stopCentering);
-      pane!.removeEventListener('keydown', stopCentering);
-    }
-    day.addEventListener('load', mediaSettled, true);
-    day.addEventListener('error', mediaSettled, true);
-    pane.addEventListener('wheel', stopCentering, { passive: true });
-    pane.addEventListener('pointerdown', stopCentering);
-    pane.addEventListener('keydown', stopCentering);
-    return () => {
-      stopCentering();
-      clearTimeout(timer);
-    };
-  }, [targetPostId]);
+  const emptyContainerRef = useRef<HTMLElement>(null);
+  useScrollTargetCentering(emptyContainerRef, targetRef, targetPostId, {
+    paneSelector: '.posts',
+    smooth: true,
+    fallbackDelayMs: 1600,
+    onSettled: () => setHighlighted(undefined),
+  });
   const openImages = useCallback((images: GalleryImage[], index: number) => {
     setViewer({ images, index });
   }, []);

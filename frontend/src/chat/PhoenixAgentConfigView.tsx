@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useWindowEvent } from '../shared/runtime';
 import {
   createQaAgent,
   deleteQaAgent,
@@ -45,17 +46,17 @@ export default function PhoenixAgentConfigView({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const optionsRequestSeqRef = useRef(0);
 
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
+  useWindowEvent(
+    'keydown',
+    (event) => {
       if (event.key === 'Escape') {
         event.stopImmediatePropagation();
         setDrawerOpen(false);
       }
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [drawerOpen]);
+    },
+    drawerOpen,
+    true,
+  );
 
   const editingAgent = editingAgentId
     ? (agents.find((item) => item.id === editingAgentId) ?? null)

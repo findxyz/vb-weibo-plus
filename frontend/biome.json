@@ -42,9 +42,34 @@
       "correctness": {
         "noInvalidDirectionInLinearGradient": "off",
         "useExhaustiveDependencies": "warn"
+      },
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "react": {
+                "importNames": ["useEffect", "useLayoutEffect"],
+                "message": "Product code must not import useEffect/useLayoutEffect directly; use derived state, event handlers, TanStack Query, or src/shared/runtime/ primitives."
+              }
+            }
+          }
+        }
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["src/shared/runtime/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "enabled": false
   }

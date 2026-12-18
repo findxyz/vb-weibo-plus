@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import { useModalDialog, useTimeout } from '../shared/runtime';
 import { useImageZoom } from '../shared/useImageZoom';
 import { useLoopingGif } from './useLoopingGif';
 
@@ -10,11 +11,9 @@ function ViewerImage({ url, previewUrl, loopGif = false }: GalleryImage) {
   const [showLoading, setShowLoading] = useState(false);
   const imageSource = useLoopingGif(url, loopGif);
   const zoom = useImageZoom();
-  useEffect(() => {
-    if (state !== 'loading') return;
-    const timer = window.setTimeout(() => setShowLoading(true), 100);
-    return () => window.clearTimeout(timer);
-  }, [state]);
+
+  useTimeout(state === 'loading' ? 100 : null, () => setShowLoading(true), url);
+
   return (
     <>
       {state === 'loading' && showLoading && previewUrl && previewUrl !== url && (
@@ -62,12 +61,7 @@ function ImageViewer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const image = selection?.images[selection.index];
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (selection && !dialog.open) dialog.showModal();
-    if (!selection && dialog.open) dialog.close();
-  }, [selection]);
+  useModalDialog(dialogRef, Boolean(selection));
 
   function requestClose() {
     const dialog = dialogRef.current;
@@ -77,14 +71,6 @@ function ImageViewer({
       onClose();
     }
   }
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const handleClose = () => onClose();
-    dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
-  }, [onClose]);
 
   function move(offset: number) {
     if (!selection) return;
@@ -99,6 +85,10 @@ function ImageViewer({
       ref={dialogRef}
       className="image-viewer"
       aria-label="查看原图"
+      onClose={(event) => {
+        event.stopPropagation();
+        if (event.target === event.currentTarget) onClose();
+      }}
       onKeyDown={(event) => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault();

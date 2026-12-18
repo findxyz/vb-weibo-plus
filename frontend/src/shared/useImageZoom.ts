@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useRef, useState, type PointerEvent } from 'react';
 
 export function useImageZoom() {
-  const ref = useRef<HTMLImageElement>(null);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const drag = useRef<{
     pointerId: number;
@@ -11,12 +10,13 @@ export function useImageZoom() {
     offsetY: number;
   } | null>(null);
 
-  useEffect(() => {
-    const image = ref.current!;
-    const dialog = image.closest('dialog')!;
+  const ref = useCallback((image: HTMLImageElement | null) => {
+    if (!image) return;
+    const dialog = image.closest('dialog');
+    if (!dialog) return;
     function zoom(event: WheelEvent) {
       event.preventDefault();
-      if (image.hidden || !image.naturalWidth || !event.deltaY) return;
+      if (!image || !dialog || image.hidden || !image.naturalWidth || !event.deltaY) return;
       const rect = image.getBoundingClientRect();
       const delta =
         event.deltaY *

@@ -2,6 +2,7 @@ import { WEIBO_EMOJI_MAP } from './emoji-map';
 
 const IMAGE_PHRASE_RE = /^\[(\/[0-9a-z]+\.png)\]$/i;
 const IMAGE_BASE = 'https://img.t.sinajs.cn/t4/appstyle/expression/emimage';
+const CACHED_ENTRIES: ReadonlyArray<[string, string]> = Object.entries(WEIBO_EMOJI_MAP);
 
 export function emojiSource(phrase: string) {
   const image = phrase.match(IMAGE_PHRASE_RE);
@@ -10,5 +11,5 @@ export function emojiSource(phrase: string) {
 }
 
 export function emojiEntries() {
-  return Object.entries(WEIBO_EMOJI_MAP);
+  return CACHED_ENTRIES;
 }

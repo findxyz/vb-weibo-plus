@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { epochToShanghaiDate, toQueryDateTime, toQueryEndTime } from '../shared/date';
 
 export type Blogger = {
@@ -143,12 +143,16 @@ function validMonths(calendar: Calendar | undefined) {
 
 export type SearchRequest = { keyword: string; start: string; end: string; attempt: number };
 
-export function usePostSearch(uid: number | null, request: SearchRequest | null) {
+export function usePostSearch(
+  uid: number | null,
+  request: SearchRequest | null,
+  onUnauthorized?: () => void,
+) {
   return useQuery({
     queryKey: ['post', 'search', uid, request],
     gcTime: 0,
     enabled: request !== null,
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       const submitted = request!;
       const params = new URLSearchParams({ keyword: submitted.keyword, page: '1', size: '1000' });
       if (uid !== null) params.set('uids', String(uid));
@@ -156,13 +160,20 @@ export function usePostSearch(uid: number | null, request: SearchRequest | null)
       const end = toQueryEndTime(submitted.end);
       if (start) params.set('start', start);
       if (end) params.set('end', end);
-      return getJson<PostList>(`/post/list?${params}`, signal, 30000);
+      try {
+        return await getJson<PostList>(`/post/list?${params}`, signal, 30000);
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorized?.();
+        throw error;
+      }
     },
   });
 }
 
-export function useDefaultReading() {
+export function useDefaultReading(onUnauthorized?: () => void) {
   const readingVersion = useRef(0);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
   const [selection, setSelection] = useState<{ uid: number | null; visit: number }>({
     uid: null,
     visit: 0,
@@ -174,19 +185,33 @@ export function useDefaultReading() {
   }>();
   const bloggers = useQuery({
     queryKey: ['post', 'bloggers'],
-    queryFn: ({ signal }) => getJson<Blogger[]>('/post/bloggers', signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getJson<Blogger[]>('/post/bloggers', signal);
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorizedRef.current?.();
+        throw error;
+      }
+    },
   });
   const calendar = useQuery({
     queryKey: ['post', 'calendar', selection.uid, selection.visit],
     gcTime: 0,
     enabled: bloggers.isSuccess && bloggers.data.length > 0,
-    queryFn: ({ signal }) =>
-      getJson<Calendar>(
-        selection.uid === null ? '/post/calendar' : `/post/calendar?uid=${selection.uid}`,
-        signal,
-      ),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getJson<Calendar>(
+          selection.uid === null ? '/post/calendar' : `/post/calendar?uid=${selection.uid}`,
+          signal,
+        );
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorizedRef.current?.();
+        throw error;
+      }
+    },
   });
-  const months = validMonths(calendar.data);
+  const months = useMemo(() => validMonths(calendar.data), [calendar.data]);
+  const orderedDays = useMemo(() => months.flatMap((month) => month.days), [months]);
   const date =
     selectedDate?.visit === selection.visit ? selectedDate.value : months[0]?.days[0]?.date;
   const jump = selectedDate?.visit === selection.visit ? selectedDate.jump : undefined;
@@ -202,8 +227,8 @@ export function useDefaultReading() {
     enabled: Boolean(date),
     initialPageParam: date ?? '',
     getNextPageParam: (_lastPage, _pages, lastDate) =>
-      months.flatMap((month) => month.days).find((day) => day.date < lastDate)?.date,
-    queryFn: ({ signal, pageParam }) => {
+      orderedDays.find((day) => day.date < lastDate)?.date,
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({
         page: '1',
         size: '9999',
@@ -211,26 +236,36 @@ export function useDefaultReading() {
         end: `${pageParam} 23:59:59`,
       });
       if (selection.uid !== null) params.set('uids', String(selection.uid));
-      return getJson<PostList>(`/post/list?${params}`, signal, 30000);
+      try {
+        return await getJson<PostList>(`/post/list?${params}`, signal, 30000);
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorizedRef.current?.();
+        throw error;
+      }
     },
   });
-  function selectDate(nextDate: string) {
-    if (posts.isFetching && !posts.isFetchingNextPage) return;
+  const postsFetchingInitialRef = useRef(false);
+  postsFetchingInitialRef.current = posts.isFetching && !posts.isFetchingNextPage;
+  const visitRef = useRef(selection.visit);
+  visitRef.current = selection.visit;
+
+  const selectDate = useCallback((nextDate: string) => {
+    if (postsFetchingInitialRef.current) return;
     readingVersion.current++;
-    setSelectedDate({ visit: selection.visit, value: nextDate });
-  }
-  function jumpToPost(post: Post) {
+    setSelectedDate({ visit: visitRef.current, value: nextDate });
+  }, []);
+  const jumpToPost = useCallback((post: Post) => {
     readingVersion.current++;
     setSelectedDate((previous) => ({
-      visit: selection.visit,
+      visit: visitRef.current,
       value: epochToShanghaiDate(post.createdAt),
       jump: { mblogId: post.mblogId, version: (previous?.jump?.version ?? 0) + 1 },
     }));
-  }
-  function selectBlogger(uid: number | null) {
+  }, []);
+  const selectBlogger = useCallback((uid: number | null) => {
     readingVersion.current++;
     setSelection((previous) => ({ uid, visit: previous.visit + 1 }));
-  }
+  }, []);
   return {
     bloggers,
     calendar,

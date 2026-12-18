@@ -7,7 +7,8 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { XIcon } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import { useAbortController } from '../shared/runtime';
 import type { ChatMessage } from './api';
 import { buildMessageAskQuestion, DEFAULT_ASK_PROMPT, getMessageWeiboCard } from './message-ask';
 
@@ -19,50 +20,26 @@ type Props = {
   onAuthExpired: () => void;
 };
 
-function MessageAskPopover({
+function ActiveMessageAskPopover({
   message,
-  disabled = false,
-  disabledReason = '',
+  disabled,
+  disabledReason,
   onSubmit,
   onAuthExpired,
-}: Props) {
+  onClose,
+}: Props & { disabled: boolean; disabledReason: string; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState(DEFAULT_ASK_PROMPT);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const controllerRef = useRef<AbortController | null>(null);
-
-  useEffect(() => () => controllerRef.current?.abort(), []);
-
-  useEffect(() => {
-    if (!disabled || !open) return;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setSubmitting(false);
-    setOpen(false);
-  }, [disabled, open]);
-
-  function handleOpenChange(nextOpen: boolean) {
-    if (nextOpen && disabled) return;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setSubmitting(false);
-    setErrorText('');
-    if (nextOpen) {
-      setPrompt(DEFAULT_ASK_PROMPT);
-    }
-    setOpen(nextOpen);
-  }
+  const task = useAbortController();
 
   async function handleSubmit() {
     if (disabled || submitting) return;
     const trimmed = prompt.trim();
     if (!trimmed) return;
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
+    const controller = task.start();
     setSubmitting(true);
     setErrorText('');
     try {
@@ -75,14 +52,12 @@ function MessageAskPopover({
       );
       if (controller.signal.aborted) return;
       onSubmit(question);
-      setOpen(false);
+      onClose();
     } catch (error) {
       if (controller.signal.aborted) return;
       setErrorText(error instanceof Error && error.message ? error.message : '准备提问内容失败。');
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null;
-      }
+      task.clearIf(controller);
       if (!controller.signal.aborted) {
         setSubmitting(false);
       }
@@ -98,7 +73,15 @@ function MessageAskPopover({
   const canSubmit = Boolean(prompt.trim() && !disabled && !submitting);
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          task.abort();
+          onClose();
+        }
+      }}
+    >
       <PopoverTrigger
         className="message-ask-trigger"
         aria-label={
@@ -176,6 +159,50 @@ function MessageAskPopover({
         </form>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function MessageAskPopover({
+  message,
+  disabled = false,
+  disabledReason = '',
+  onSubmit,
+  onAuthExpired,
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const effectiveOpen = open && !disabled;
+
+  if (!effectiveOpen) {
+    return (
+      <button
+        type="button"
+        className="message-ask-trigger"
+        aria-label={
+          disabled && disabledReason ? `向成步堂提问（${disabledReason}）` : '向成步堂提问'
+        }
+        title={disabled && disabledReason ? disabledReason : '向成步堂提问'}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen(true);
+        }}
+      >
+        <span className="attitude-add-emoji" aria-hidden="true">
+          ❓
+        </span>
+        提问
+      </button>
+    );
+  }
+
+  return (
+    <ActiveMessageAskPopover
+      message={message}
+      disabled={disabled}
+      disabledReason={disabledReason}
+      onSubmit={onSubmit}
+      onAuthExpired={onAuthExpired}
+      onClose={() => setOpen(false)}
+    />
   );
 }
 

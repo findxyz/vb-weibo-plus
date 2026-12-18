@@ -8,7 +8,7 @@ import {
   SunIcon,
   XIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
 import AddBlogger from './AddBlogger';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
@@ -22,45 +22,101 @@ import SyncHistory from './SyncHistory';
 import { usePostLogin } from './usePostLogin';
 import { usePostTheme } from './usePostTheme';
 
-function BloggerList({
+const BloggerDirectory = memo(function BloggerDirectory({
   bloggers,
-  keyword,
+  isPending,
+  isError,
+  error,
+  isSuccess,
   selectedUid,
   onSelect,
+  tools,
 }: {
   bloggers: Blogger[];
-  keyword: string;
+  isPending: boolean;
+  isError: boolean;
+  error: Error | null;
+  isSuccess: boolean;
   selectedUid: number | null;
-  onSelect: (uid: number) => void;
+  onSelect: (uid: number | null) => void;
+  tools: React.ReactNode;
 }) {
-  const filter = keyword.trim().toLowerCase();
+  const [bloggerSearch, setBloggerSearch] = useState('');
+  const filter = bloggerSearch.trim().toLowerCase();
   return (
-    <ul className="blogger-list" aria-label="博主">
-      {bloggers.map((blogger) => (
-        <li key={blogger.uid} hidden={!blogger.screenName.toLowerCase().includes(filter)}>
-          <Button
-            type="button"
-            className="blogger-row"
-            aria-label={blogger.screenName}
-            aria-pressed={selectedUid === blogger.uid}
-            onClick={() => onSelect(blogger.uid)}
-          >
-            <BloggerAvatar blogger={blogger} className="blogger-avatar" />
-            <span className="blogger-name">
-              {blogger.screenName}
-              {blogger.verified && <VerifiedBadge />}
-            </span>
-          </Button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <div className="search-box">
+        <InputGroup className="search-box-group">
+          <SearchIcon aria-hidden="true" />
+          <Input
+            type="search"
+            autoComplete="off"
+            aria-label="搜索博主"
+            placeholder="搜索博主"
+            value={bloggerSearch}
+            onValueChange={setBloggerSearch}
+          />
+          <InputClear tabIndex={-1} aria-label="清空搜索">
+            <XIcon aria-hidden="true" />
+          </InputClear>
+        </InputGroup>
+      </div>
+      {tools}
+      <div className="bloggers-list">
+        <button
+          type="button"
+          className="blogger-row all-bloggers"
+          aria-pressed={selectedUid === null}
+          onClick={() => onSelect(null)}
+        >
+          <span className="blogger-avatar all-avatar" aria-hidden="true">
+            <img src={weiboLogo} alt="" />
+          </span>
+          <span className="blogger-name">全部博主</span>
+        </button>
+        {isPending && (
+          <p className="panel-feedback" role="status">
+            正在加载博主……
+          </p>
+        )}
+        {isError && error && !isUnauthorized(error) && (
+          <p className="panel-feedback" role="alert">
+            博主加载失败，请刷新页面重试。（{error.message}）
+          </p>
+        )}
+        {isSuccess && bloggers.length === 0 && (
+          <p className="panel-feedback" role="status">
+            暂无博主。
+          </p>
+        )}
+        <ul className="blogger-list" aria-label="博主">
+          {bloggers.map((blogger) => (
+            <li key={blogger.uid} hidden={!blogger.screenName.toLowerCase().includes(filter)}>
+              <button
+                type="button"
+                className="blogger-row"
+                aria-label={blogger.screenName}
+                aria-pressed={selectedUid === blogger.uid}
+                onClick={() => onSelect(blogger.uid)}
+              >
+                <BloggerAvatar blogger={blogger} className="blogger-avatar" />
+                <span className="blogger-name">
+                  {blogger.screenName}
+                  {blogger.verified && <VerifiedBadge />}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
   );
-}
+});
 
 export default function PostPage() {
   const { theme, toggleTheme } = usePostTheme();
-  const [bloggerSearch, setBloggerSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const login = usePostLogin();
   const {
     bloggers,
     calendar,
@@ -73,12 +129,12 @@ export default function PostPage() {
     jump,
     jumpToPost,
     readingVersion,
-  } = useDefaultReading();
+  } = useDefaultReading(login.expire);
   const scrollIntent = useRef(false);
   const readingKey = `${selection.visit}:${date}:${readingVersion.current}`;
-  useEffect(() => {
-    scrollIntent.current = false;
-  }, [readingKey]);
+  const resetScrollIntentRef = useCallback((node: HTMLDivElement | null) => {
+    if (node) scrollIntent.current = false;
+  }, []);
   function loadEarlier(element: HTMLDivElement) {
     if (
       !scrollIntent.current ||
@@ -95,7 +151,6 @@ export default function PostPage() {
   }
   const loadedCount = posts.data?.pages.reduce((count, page) => count + page.items.length, 0) ?? 0;
   const totalCount = posts.data?.pages.reduce((count, page) => count + page.total, 0) ?? 0;
-  const login = usePostLogin();
   async function bloggerAdded(uid: string, select: boolean) {
     const version = readingVersion.current;
     const refreshed = await bloggers.refetch();
@@ -107,9 +162,6 @@ export default function PostPage() {
     )
       selectBlogger(Number(uid));
   }
-  useEffect(() => {
-    if ([bloggers.error, calendar.error, posts.error].some(isUnauthorized)) login.expire();
-  }, [bloggers.error, calendar.error, posts.error, login.expire]);
   const selectedBlogger = bloggers.data?.find((blogger) => blogger.uid === selection.uid);
 
   return (
@@ -122,64 +174,25 @@ export default function PostPage() {
               <h2>博主管理</h2>
               {bloggers.isSuccess && <span>{bloggers.data.length} 位博主</span>}
             </header>
-            <div className="search-box">
-              <InputGroup className="search-box-group">
-                <SearchIcon aria-hidden="true" />
-                <Input
-                  type="search"
-                  autoComplete="off"
-                  aria-label="搜索博主"
-                  placeholder="搜索博主"
-                  value={bloggerSearch}
-                  onValueChange={setBloggerSearch}
-                />
-                <InputClear tabIndex={-1} aria-label="清空搜索">
-                  <XIcon aria-hidden="true" />
-                </InputClear>
-              </InputGroup>
-            </div>
-            <div className="blogger-tools">
-              <AddBlogger onAdded={bloggerAdded} onUnauthorized={login.expire} />
-              <SyncHistory
-                blogger={selectedBlogger}
-                bloggers={bloggers.data}
-                onUnauthorized={login.expire}
-              />
-            </div>
-            <div className="bloggers-list">
-              <Button
-                type="button"
-                className="blogger-row all-bloggers"
-                aria-pressed={selection.uid === null}
-                onClick={() => selectBlogger(null)}
-              >
-                <span className="blogger-avatar all-avatar" aria-hidden="true">
-                  <img src={weiboLogo} alt="" />
-                </span>
-                <span className="blogger-name">全部博主</span>
-              </Button>
-              {bloggers.isPending && (
-                <p className="panel-feedback" role="status">
-                  正在加载博主……
-                </p>
-              )}
-              {bloggers.isError && !isUnauthorized(bloggers.error) && (
-                <p className="panel-feedback" role="alert">
-                  博主加载失败，请刷新页面重试。（{bloggers.error.message}）
-                </p>
-              )}
-              {bloggers.isSuccess && bloggers.data.length === 0 && (
-                <p className="panel-feedback" role="status">
-                  暂无博主。
-                </p>
-              )}
-              <BloggerList
-                bloggers={bloggers.data ?? []}
-                keyword={bloggerSearch}
-                selectedUid={selection.uid}
-                onSelect={selectBlogger}
-              />
-            </div>
+            <BloggerDirectory
+              bloggers={bloggers.data ?? []}
+              isPending={bloggers.isPending}
+              isError={bloggers.isError}
+              error={bloggers.error}
+              isSuccess={bloggers.isSuccess}
+              selectedUid={selection.uid}
+              onSelect={selectBlogger}
+              tools={
+                <div className="blogger-tools">
+                  <AddBlogger onAdded={bloggerAdded} onUnauthorized={login.expire} />
+                  <SyncHistory
+                    blogger={selectedBlogger}
+                    bloggers={bloggers.data}
+                    onUnauthorized={login.expire}
+                  />
+                </div>
+              }
+            />
             {login.expired && (
               <PostLogin
                 pending={login.pending}
@@ -233,6 +246,7 @@ export default function PostPage() {
           </header>
           <div
             className="posts"
+            ref={resetScrollIntentRef}
             key={readingKey}
             tabIndex={0}
             aria-label="微博列表"

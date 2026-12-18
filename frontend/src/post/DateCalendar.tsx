@@ -17,8 +17,13 @@ import {
   SelectValue,
 } from '@ui-sdk/react/select';
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { Calendar as CalendarData } from './queries';
+
+const MONTH_ITEMS = Array.from({ length: 12 }, (_, index) => {
+  const value = String(index + 1).padStart(2, '0');
+  return { value, label: `${index + 1} 月` };
+});
 
 function lastDayOfMonth(month: string) {
   const year = Number(month.slice(0, 4));
@@ -27,7 +32,7 @@ function lastDayOfMonth(month: string) {
   return `${month}-${String(days).padStart(2, '0')}`;
 }
 
-export default function DateCalendar({
+function DateCalendar({
   months,
   date,
   reveal,
@@ -38,10 +43,13 @@ export default function DateCalendar({
   reveal?: { mblogId: string; version: number };
   onSelectDate: (date: string) => void;
 }) {
-  const [month, setMonth] = useState(date.slice(0, 7));
-  useEffect(() => {
-    setMonth(date.slice(0, 7));
-  }, [date, reveal]);
+  const anchorKey = `${date}:${reveal?.mblogId ?? ''}:${reveal?.version ?? 0}`;
+  const [monthState, setMonthState] = useState<{ anchorKey: string; value: string }>(() => ({
+    anchorKey,
+    value: date.slice(0, 7),
+  }));
+  const month = monthState.anchorKey === anchorKey ? monthState.value : date.slice(0, 7);
+  const setMonth = (next: string) => setMonthState({ anchorKey, value: next });
 
   const year = Number(month.slice(0, 4));
   const monthPart = month.slice(5);
@@ -49,19 +57,25 @@ export default function DateCalendar({
   const lastMonth = months[0]?.month ?? date.slice(0, 7);
   const firstYear = Math.min(Number(firstMonth.slice(0, 4)), Number(date.slice(0, 4)));
   const lastYear = Math.max(Number(lastMonth.slice(0, 4)), Number(date.slice(0, 4)));
-  const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => lastYear - index);
-  const yearItems = years.map((value) => ({ value: String(value), label: `${value} 年` }));
-  const monthItems = Array.from({ length: 12 }, (_, index) => {
-    const value = String(index + 1).padStart(2, '0');
-    return { value, label: `${index + 1} 月` };
-  });
 
-  const availableMap = new Map<string, number>();
-  for (const item of months) {
-    for (const day of item.days) {
-      availableMap.set(day.date, day.count);
+  const yearItems = useMemo(
+    () =>
+      Array.from({ length: lastYear - firstYear + 1 }, (_, index) => {
+        const value = lastYear - index;
+        return { value: String(value), label: `${value} 年` };
+      }),
+    [firstYear, lastYear],
+  );
+
+  const availableMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of months) {
+      for (const day of item.days) {
+        map.set(day.date, day.count);
+      }
     }
-  }
+    return map;
+  }, [months]);
 
   return (
     <Calendar
@@ -108,7 +122,7 @@ export default function DateCalendar({
           </SelectContent>
         </Select>
         <Select
-          items={monthItems}
+          items={MONTH_ITEMS}
           value={monthPart}
           onValueChange={(next) => {
             if (next) setMonth(`${year}-${next}`);
@@ -119,7 +133,7 @@ export default function DateCalendar({
             <ChevronDownIcon aria-hidden="true" />
           </SelectTrigger>
           <SelectContent>
-            {monthItems.map((item) => (
+            {MONTH_ITEMS.map((item) => (
               <SelectItem key={item.value} value={item.value}>
                 {item.label}
                 <SelectItemIndicator>
@@ -172,3 +186,5 @@ export default function DateCalendar({
     </Calendar>
   );
 }
+
+export default memo(DateCalendar);

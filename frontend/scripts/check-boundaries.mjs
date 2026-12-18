@@ -272,6 +272,16 @@ for (const file of walk(srcDir)) {
     );
   }
 
+  const isRuntimePrimitive = rel.startsWith('src/shared/runtime/');
+  if (!isRuntimePrimitive) {
+    for (const match of cleaned.matchAll(/\b(useEffect|useLayoutEffect|setInterval)\b/g)) {
+      const lineNumber = cleaned.slice(0, match.index).split('\n').length;
+      violations.push(
+        `${rel}:${lineNumber}: direct "${match[1]}" is banned in product code; derive state, use event handlers/TanStack Query, or move external synchronization to src/shared/runtime/`,
+      );
+    }
+  }
+
   const area = moduleArea(file);
   const blocked = forbiddenTargets[area];
   if (!blocked) {

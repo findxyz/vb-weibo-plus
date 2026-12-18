@@ -1,6 +1,6 @@
 import { Button } from '@ui-sdk/react/button';
 import { QrCodeIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useQrImagePoll } from '../shared/runtime';
 
 export default function PostLogin({
   pending,
@@ -13,41 +13,7 @@ export default function PostLogin({
   message: string;
   onStart: () => void;
 }) {
-  const [image, setImage] = useState('');
-  useEffect(() => {
-    if (!pending) return;
-    let active = true;
-    let hasImage = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let preload: HTMLImageElement | undefined;
-    setImage('');
-    function refresh() {
-      if (preload) {
-        preload.onload = null;
-        preload.onerror = null;
-      }
-      preload = new Image();
-      preload.onload = () => {
-        if (!active) return;
-        hasImage = true;
-        setImage(preload!.src);
-        timer = setTimeout(refresh, 10000);
-      };
-      preload.onerror = () => {
-        if (active) timer = setTimeout(refresh, hasImage ? 10000 : 1000);
-      };
-      preload.src = `/weibo/login/qr/image?t=${Date.now()}`;
-    }
-    timer = setTimeout(refresh, 3000);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      if (preload) {
-        preload.onload = null;
-        preload.onerror = null;
-      }
-    };
-  }, [pending]);
+  const { src: image } = useQrImagePoll(pending);
   return (
     <div className="login-expired" role="status">
       {!image && started && (

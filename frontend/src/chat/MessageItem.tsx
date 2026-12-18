@@ -6,21 +6,21 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { XIcon } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 import Avatar from './Avatar';
-import MessageText from './MessageText';
-import QuoteBlock from './QuoteBlock';
-import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
 import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
 import type { ImageSelection } from './ImageViewer';
+import MessageAskPopover from './MessageAskPopover';
+import MessageText from './MessageText';
+import QuoteBlock from './QuoteBlock';
+import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
 import { canAskMessage } from './message-ask';
 import { resolveMessageQuote, type ResolvedMessageQuote } from './message-quote';
 import { canReplyMessage } from './message-reply';
-import MessageAskPopover from './MessageAskPopover';
 import { useLoopingGif } from './useLoopingGif';
-import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -36,6 +36,7 @@ const WEIBO_CARD_TYPE = 14;
 const STICKER_FRAME_HEIGHT = 120;
 const STICKER_MIN_WIDTH = 72;
 const STICKER_MAX_WIDTH = 240;
+const NOOP = () => {};
 
 function fitStickerFrame(
   width: number,
@@ -115,7 +116,8 @@ type Props = {
   onOpenImage: (selection: ImageSelection) => void;
   highlighted?: boolean;
   attitudesEnabled?: boolean;
-  pendingAttitudes?: ReadonlySet<string>;
+  attitudes?: Attitude[];
+  pendingAttitudeNames?: ReadonlySet<string>;
   onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void;
   askEnabled?: boolean;
   askDisabled?: boolean;
@@ -146,6 +148,7 @@ function AttitudeIcon({
         src={sticker}
         alt={name}
         loading="lazy"
+        decoding="async"
         onError={() => setFailedSrc(sticker)}
       />
     );
@@ -157,7 +160,7 @@ function attitudeChips(
   mid: number,
   attitudes: Attitude[],
   interactive: boolean,
-  pendingAttitudes?: ReadonlySet<string>,
+  pendingAttitudeNames?: ReadonlySet<string>,
   onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void,
 ) {
   return attitudes
@@ -166,7 +169,7 @@ function attitudeChips(
       const name = attitude.name as string;
       const sticker = emojiSource(`[${name}]`);
       const selected = Boolean(attitude.selected);
-      const pending = Boolean(pendingAttitudes?.has(`${mid}:${name}`));
+      const pending = Boolean(pendingAttitudeNames?.has(name));
       const content = (
         <>
           <AttitudeIcon name={name} sticker={sticker} className="attitude-chip-icon" />
@@ -201,13 +204,94 @@ function attitudeChips(
     });
 }
 
+function AttitudePickerButton({
+  mid,
+  currentAttitudes,
+  pendingAttitudeNames,
+  onToggleAttitude,
+}: {
+  mid: number;
+  currentAttitudes: Attitude[];
+  pendingAttitudeNames?: ReadonlySet<string>;
+  onToggleAttitude?: (mid: number, name: string, nextSelected: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="attitude-add-trigger"
+        aria-label="添加表态"
+        title="添加表态"
+        onClick={() => setOpen(true)}
+      >
+        <span className="attitude-add-emoji" aria-hidden="true">
+          😊
+        </span>
+        表态
+      </button>
+    );
+  }
+
+  const selectedNames = new Set(
+    currentAttitudes
+      .filter((item) => item?.name && item.selected)
+      .map((item) => item.name as string),
+  );
+
+  return (
+    <Popover open onOpenChange={setOpen}>
+      <PopoverTrigger className="attitude-add-trigger" aria-label="添加表态" title="添加表态">
+        <span className="attitude-add-emoji" aria-hidden="true">
+          😊
+        </span>
+        表态
+      </PopoverTrigger>
+      <PopoverContent className="attitude-picker-popover" side="top" align="end" sideOffset={6}>
+        <div className="attitude-picker-header">
+          <PopoverTitle className="attitude-picker-title">选择表态</PopoverTitle>
+          <PopoverClose className="attitude-picker-close" aria-label="关闭表态选择">
+            <XIcon aria-hidden="true" />
+          </PopoverClose>
+        </div>
+        <div className="attitude-picker-grid">
+          {OFFICIAL_ATTITUDES.map((name) => {
+            const sticker = emojiSource(`[${name}]`);
+            const selected = selectedNames.has(name);
+            const pending = Boolean(pendingAttitudeNames?.has(name));
+            return (
+              <button
+                key={name}
+                type="button"
+                className={`attitude-picker-item${selected ? ' selected' : ''}`}
+                title={name}
+                aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
+                aria-pressed={selected}
+                disabled={pending}
+                onClick={() => {
+                  onToggleAttitude?.(mid, name, !selected);
+                  setOpen(false);
+                }}
+              >
+                <AttitudeIcon name={name} sticker={sticker} />
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function MessageItem({
   message,
   isAdmin,
   onOpenImage,
   highlighted = false,
   attitudesEnabled = false,
-  pendingAttitudes,
+  attitudes: attitudesProp,
+  pendingAttitudeNames,
   onToggleAttitude,
   askEnabled = false,
   askDisabled = false,
@@ -221,35 +305,45 @@ function MessageItem({
   authRecoveryToken = 0,
 }: Props) {
   const [playing, setPlaying] = useState(false);
-  const [playFailed, setPlayFailed] = useState(false);
+  const [playFailedToken, setPlayFailedToken] = useState<number | null>(null);
   const [videoFrame, setVideoFrame] = useState<{ src: string; fit: VideoFrameFit }>();
   const [loadedVideoCoverSrc, setLoadedVideoCoverSrc] = useState<string>();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
   const [stickerFrame, setStickerFrame] = useState<{
     src: string;
     width: number;
     contained: boolean;
   }>();
-  const [failedImageSrc, setFailedImageSrc] = useState<string>();
-  const [failedVideoCoverSrc, setFailedVideoCoverSrc] = useState<string>();
-  const [imageRetryKey, setImageRetryKey] = useState(0);
-  const [videoCoverRetryKey, setVideoCoverRetryKey] = useState(0);
-  const handledRecoveryTokenRef = useRef(authRecoveryToken);
+  const [failedImage, setFailedImage] = useState<{ src: string; token: number }>();
+  const [failedVideoCover, setFailedVideoCover] = useState<{ src: string; token: number }>();
   const previewRef = useRef<HTMLButtonElement>(null);
   const isSystem = message.senderName?.trim() === SYSTEM_SENDER;
   const hasVideo = Boolean(message.videoUrl) && Boolean(message.previewUrl);
   const hasImage = Boolean(message.previewUrl) && !hasVideo;
   const isSticker = message.mediaType === 15;
+  const imageRetryKey =
+    failedImage !== undefined && failedImage.token !== authRecoveryToken ? authRecoveryToken : 0;
+  const videoCoverRetryKey =
+    failedVideoCover !== undefined && failedVideoCover.token !== authRecoveryToken
+      ? authRecoveryToken
+      : 0;
   const imageSource = useLoopingGif(
     message.previewUrl,
     hasImage && !isSystem && isSticker,
     previewRef,
     imageRetryKey,
   );
-  const imageFailed = Boolean(imageSource) && failedImageSrc === imageSource;
+  const imageFailed =
+    Boolean(imageSource) &&
+    failedImage !== undefined &&
+    failedImage.src === imageSource &&
+    failedImage.token === authRecoveryToken;
   const videoCoverFailed =
-    Boolean(message.previewUrl) && failedVideoCoverSrc === message.previewUrl;
+    Boolean(message.previewUrl) &&
+    failedVideoCover !== undefined &&
+    failedVideoCover.src === message.previewUrl &&
+    failedVideoCover.token === authRecoveryToken;
+  const playFailed = playFailedToken === authRecoveryToken;
   const videoCoverLoaded =
     Boolean(message.previewUrl) && loadedVideoCoverSrc === message.previewUrl;
   const videoFit = videoFrame && videoFrame.src === message.previewUrl ? videoFrame.fit : undefined;
@@ -258,21 +352,6 @@ function MessageItem({
       ? stickerFrame
       : undefined;
 
-  useEffect(() => {
-    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
-    handledRecoveryTokenRef.current = authRecoveryToken;
-    if (failedImageSrc) {
-      setFailedImageSrc(undefined);
-      setImageRetryKey((key) => key + 1);
-    }
-    if (failedVideoCoverSrc) {
-      setFailedVideoCoverSrc(undefined);
-      setVideoCoverRetryKey((key) => key + 1);
-    }
-    if (playFailed) {
-      setPlayFailed(false);
-    }
-  }, [authRecoveryToken, failedImageSrc, failedVideoCoverSrc, playFailed]);
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
@@ -281,19 +360,10 @@ function MessageItem({
   const canReact = attitudesEnabled && Boolean(onToggleAttitude);
   const canAsk = askEnabled && Boolean(onSubmitAsk) && canAskMessage(message);
   const canReply = replyEnabled && Boolean(onReply) && canReplyMessage(message);
-  const currentAttitudes = message.attitudes ?? [];
-  const selectedNames = new Set(
-    currentAttitudes
-      .filter((item) => item?.name && item.selected)
-      .map((item) => item.name as string),
-  );
-  const attitudes = attitudeChips(
-    message.mid,
-    currentAttitudes,
-    canReact,
-    pendingAttitudes,
-    onToggleAttitude,
-  );
+  const currentAttitudes = attitudesProp ?? message.attitudes ?? [];
+  const attitudes = currentAttitudes.length
+    ? attitudeChips(message.mid, currentAttitudes, canReact, pendingAttitudeNames, onToggleAttitude)
+    : [];
 
   if (isSystem) {
     return (
@@ -355,6 +425,7 @@ function MessageItem({
                   src={imageSource}
                   alt=""
                   loading="lazy"
+                  decoding="async"
                   data-loaded={
                     isSticker
                       ? Boolean(imageSource && loadedStickerSource === imageSource)
@@ -375,7 +446,7 @@ function MessageItem({
                       : undefined
                   }
                   onError={() => {
-                    if (imageSource) setFailedImageSrc(imageSource);
+                    if (imageSource) setFailedImage({ src: imageSource, token: authRecoveryToken });
                   }}
                 />
               </button>
@@ -388,7 +459,7 @@ function MessageItem({
                 style={videoFit ? { width: `${videoFit.width}px` } : undefined}
                 aria-label="播放视频"
                 onClick={() => {
-                  setPlayFailed(false);
+                  setPlayFailedToken(null);
                   setPlaying(true);
                 }}
               >
@@ -397,6 +468,7 @@ function MessageItem({
                   src={message.previewUrl}
                   alt=""
                   loading="lazy"
+                  decoding="async"
                   hidden={videoCoverFailed}
                   data-loaded={videoCoverLoaded}
                   onLoad={(event) => {
@@ -407,7 +479,9 @@ function MessageItem({
                     if (next) setVideoFrame({ src: message.previewUrl, fit: next });
                     setLoadedVideoCoverSrc(message.previewUrl);
                   }}
-                  onError={() => setFailedVideoCoverSrc(message.previewUrl)}
+                  onError={() =>
+                    setFailedVideoCover({ src: message.previewUrl, token: authRecoveryToken })
+                  }
                 />
                 <span aria-hidden="true">▶</span>
               </button>
@@ -423,7 +497,7 @@ function MessageItem({
                 aria-label="群聊视频"
                 onError={() => {
                   setPlaying(false);
-                  setPlayFailed(true);
+                  setPlayFailedToken(authRecoveryToken);
                 }}
               />
             )}
@@ -451,60 +525,16 @@ function MessageItem({
                   disabled={askDisabled}
                   disabledReason={askDisabledReason}
                   onSubmit={onSubmitAsk}
-                  onAuthExpired={() => onAuthExpired?.()}
+                  onAuthExpired={onAuthExpired ?? NOOP}
                 />
               )}
               {canReact && (
-                <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-                  <PopoverTrigger
-                    className="attitude-add-trigger"
-                    aria-label="添加表态"
-                    title="添加表态"
-                  >
-                    <span className="attitude-add-emoji" aria-hidden="true">
-                      😊
-                    </span>
-                    表态
-                  </PopoverTrigger>
-                  <PopoverContent
-                    className="attitude-picker-popover"
-                    side="top"
-                    align="end"
-                    sideOffset={6}
-                  >
-                    <div className="attitude-picker-header">
-                      <PopoverTitle className="attitude-picker-title">选择表态</PopoverTitle>
-                      <PopoverClose className="attitude-picker-close" aria-label="关闭表态选择">
-                        <XIcon aria-hidden="true" />
-                      </PopoverClose>
-                    </div>
-                    <div className="attitude-picker-grid">
-                      {pickerOpen &&
-                        OFFICIAL_ATTITUDES.map((name) => {
-                          const sticker = emojiSource(`[${name}]`);
-                          const selected = selectedNames.has(name);
-                          const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
-                          return (
-                            <button
-                              key={name}
-                              type="button"
-                              className={`attitude-picker-item${selected ? ' selected' : ''}`}
-                              title={name}
-                              aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
-                              aria-pressed={selected}
-                              disabled={pending}
-                              onClick={() => {
-                                onToggleAttitude?.(message.mid, name, !selected);
-                                setPickerOpen(false);
-                              }}
-                            >
-                              <AttitudeIcon name={name} sticker={sticker} />
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </PopoverContent>
-                </Popover>
+                <AttitudePickerButton
+                  mid={message.mid}
+                  currentAttitudes={currentAttitudes}
+                  pendingAttitudeNames={pendingAttitudeNames}
+                  onToggleAttitude={onToggleAttitude}
+                />
               )}
             </div>
           )}

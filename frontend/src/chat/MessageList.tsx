@@ -1,4 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  useAfterLayout,
+  useAsyncEffect,
+  useFeedLayout,
+  useFeedResizeObserver,
+  useFeedScroll,
+  useFeedVisibilityPolling,
+  useTransientState,
+  useUserInteractionRelease,
+} from '../shared/runtime';
+import { STORAGE_KEYS } from '../shared/storage-keys';
 import {
   compareMessages,
   fetchAttitudes,
@@ -15,11 +26,10 @@ import {
   type MessageCursor,
 } from './api';
 import { applyOptimisticAttitude } from './attitudes';
-import { STORAGE_KEYS } from '../shared/storage-keys';
-import MessageItem from './MessageItem';
 import ImageViewer, { type ImageSelection } from './ImageViewer';
+import MessageItem from './MessageItem';
 import { trimMessageCache } from './message-cache';
-import { resolveMessageQuote } from './message-quote';
+import { resolveVisibleQuotes, type ResolvedMessageQuote } from './message-quote';
 
 const WINDOW_CHUNK = 60;
 const KEEP_ABOVE = 180;
@@ -38,9 +48,14 @@ function messageHeight(heights: Map<number, number>, mid: number) {
   return (heights.get(mid) ?? ESTIMATED_HEIGHT) + GAP_HEIGHT;
 }
 
-function sumHeights(heights: Map<number, number>, messages: ChatMessage[]) {
+function sumHeights(
+  heights: Map<number, number>,
+  messages: readonly ChatMessage[],
+  from: number,
+  to: number,
+) {
   let sum = 0;
-  for (const message of messages) sum += messageHeight(heights, message.mid);
+  for (let i = from; i < to; i += 1) sum += messageHeight(heights, messages[i].mid);
   return sum;
 }
 
@@ -50,9 +65,74 @@ function isAtBottom(container: HTMLElement) {
   );
 }
 
+const MessageRows = memo(function MessageRows({
+  messages,
+  adminIds,
+  onOpenImage,
+  attitudesEnabled,
+  attitudesByMid,
+  pendingAttitudesByMid,
+  onToggleAttitude,
+  askEnabled,
+  askDisabled,
+  askDisabledReason,
+  onPrepareAsk,
+  onSubmitAsk,
+  replyEnabled,
+  onReply,
+  resolvedQuotes,
+  onAuthExpired,
+  authRecoveryToken,
+}: {
+  messages: readonly ChatMessage[];
+  adminIds: ReadonlySet<number>;
+  onOpenImage: (selection: ImageSelection) => void;
+  attitudesEnabled: boolean;
+  attitudesByMid: ReadonlyMap<number, Attitude[]>;
+  pendingAttitudesByMid: ReadonlyMap<number, ReadonlySet<string>>;
+  onToggleAttitude: (mid: number, name: string, nextSelected: boolean) => void;
+  askEnabled: boolean;
+  askDisabled: boolean;
+  askDisabledReason: string;
+  onPrepareAsk?: () => void;
+  onSubmitAsk?: (question: string) => void;
+  replyEnabled: boolean;
+  onReply?: (message: ChatMessage) => void;
+  resolvedQuotes: ReadonlyMap<number, ResolvedMessageQuote | null>;
+  onAuthExpired: () => void;
+  authRecoveryToken: number;
+}) {
+  return (
+    <>
+      {messages.map((message) => (
+        <MessageItem
+          key={message.mid}
+          message={message}
+          isAdmin={adminIds.has(message.senderId)}
+          onOpenImage={onOpenImage}
+          attitudesEnabled={attitudesEnabled}
+          attitudes={attitudesByMid.get(message.mid)}
+          pendingAttitudeNames={pendingAttitudesByMid.get(message.mid)}
+          onToggleAttitude={onToggleAttitude}
+          askEnabled={askEnabled}
+          askDisabled={askDisabled}
+          askDisabledReason={askDisabledReason}
+          onPrepareAsk={onPrepareAsk}
+          onSubmitAsk={onSubmitAsk}
+          replyEnabled={replyEnabled}
+          onReply={onReply}
+          resolvedQuote={resolvedQuotes.get(message.mid) ?? null}
+          onAuthExpired={onAuthExpired}
+          authRecoveryToken={authRecoveryToken}
+        />
+      ))}
+    </>
+  );
+});
+
 type Props = {
   gid: number;
-  admins: number[];
+  adminIds: ReadonlySet<number>;
   refreshToken?: number;
   authRecoveryToken?: number;
   pollingEnabled?: boolean;
@@ -68,7 +148,7 @@ type Props = {
 
 function MessageList({
   gid,
-  admins,
+  adminIds,
   refreshToken = 0,
   authRecoveryToken = 0,
   pollingEnabled = true,
@@ -93,14 +173,21 @@ function MessageList({
   const [attitudesEnabled, setAttitudesEnabled] = useState(
     () => localStorage.getItem(STORAGE_KEYS.CHAT_ATTITUDES) === '1',
   );
-  const [pendingAttitudes, setPendingAttitudes] = useState<ReadonlySet<string>>(() => new Set());
-  const [attitudeError, setAttitudeError] = useState('');
+  const [attitudesByMid, setAttitudesByMid] = useState<ReadonlyMap<number, Attitude[]>>(
+    () => new Map(),
+  );
+  const [attitudeLayoutTick, setAttitudeLayoutTick] = useState(0);
+  const [pendingAttitudesByMid, setPendingAttitudesByMid] = useState<
+    ReadonlyMap<number, ReadonlySet<string>>
+  >(() => new Map());
+  const [attitudeError, showAttitudeError, clearAttitudeError] = useTransientState('', 3200);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const topSpacerRef = useRef<HTMLDivElement>(null);
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const heightsRef = useRef(new Map<number, number>());
   const messagesRef = useRef(new Map<number, ChatMessage>());
+  const orderedRef = useRef<ChatMessage[]>([]);
   const cacheGenerationRef = useRef(0);
   const beforeCursorRef = useRef<MessageCursor | null>(null);
   const hasMoreRef = useRef(false);
@@ -118,38 +205,45 @@ function MessageList({
     estimated: number;
   } | null>(null);
   const pendingJumpRef = useRef<number | null>(null);
-  const frameRef = useRef(0);
-  const pendingScrollRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const pendingCatchUpRef = useRef(false);
   const refreshingRef = useRef(false);
   const initializingRef = useRef(true);
-  const pollFailuresRef = useRef(0);
   const attitudesEnabledRef = useRef(attitudesEnabled);
-  const pendingAttitudesRef = useRef(new Set<string>());
-  const attitudeErrorTimerRef = useRef<number | null>(null);
+  const attitudesByMidRef = useRef(new Map<number, Attitude[]>());
+  const pendingAttitudesRef = useRef(new Map<number, Set<string>>());
   const statusRef = useRef(status);
+  const handledRefreshTokenRef = useRef(refreshToken);
   const handledRecoveryTokenRef = useRef(authRecoveryToken);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    abortRef.current = controller;
-    initializingRef.current = true;
-    setStatus('loading');
-    setErrorText('');
-    pendingAttitudesRef.current.clear();
-    pendingStickBottomRef.current = false;
-    pendingRevealMidRef.current = null;
-    setPendingAttitudes(new Set());
-    setAttitudeError('');
-    fetchLatestMessages(gid, MESSAGE_PAGE_SIZE, controller.signal)
-      .then((page) => {
+  attitudesEnabledRef.current = attitudesEnabled;
+  statusRef.current = status;
+
+  useAsyncEffect(
+    async (signal) => {
+      const controller = new AbortController();
+      const onOuterAbort = () => controller.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
+      abortRef.current = controller;
+      initializingRef.current = true;
+      setStatus('loading');
+      setErrorText('');
+      pendingAttitudesRef.current.clear();
+      attitudesByMidRef.current.clear();
+      pendingStickBottomRef.current = false;
+      pendingRevealMidRef.current = null;
+      setAttitudesByMid(new Map());
+      setPendingAttitudesByMid(new Map());
+      clearAttitudeError();
+      try {
+        const page = await fetchLatestMessages(gid, MESSAGE_PAGE_SIZE, controller.signal);
         if (controller.signal.aborted) return;
         const items = page.items.toSorted(compareMessages);
         beforeCursorRef.current = nextBeforeCursor(page);
         hasMoreRef.current = page.hasMore;
         heightsRef.current.clear();
         messagesRef.current = new Map(items.map((message) => [message.mid, message]));
+        orderedRef.current = items;
         setOrdered(items);
         if (items.length === 0) {
           setWindowMids(null);
@@ -158,38 +252,23 @@ function MessageList({
         }
         setStatus('ready');
         void loadAttitudes(items);
-      })
-      .catch((error) => {
+      } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof HttpError && error.status === 401) onAuthExpired();
         setStatus('error');
         setErrorText(error instanceof Error ? error.message : '消息加载失败');
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) initializingRef.current = false;
-      });
-    return () => {
-      controller.abort();
-      if (attitudeErrorTimerRef.current !== null) {
-        window.clearTimeout(attitudeErrorTimerRef.current);
-        attitudeErrorTimerRef.current = null;
       }
-    };
-  }, [gid, initAttempt]);
-
-  useLayoutEffect(() => {
-    attitudesEnabledRef.current = attitudesEnabled;
-  }, [attitudesEnabled]);
-
-  useLayoutEffect(() => {
-    statusRef.current = status;
-  }, [status]);
+    },
+    [gid, initAttempt],
+  );
 
   const indexByMid = useMemo(() => {
     const index = new Map<number, number>();
-    ordered.forEach((message, position) => {
-      index.set(message.mid, position);
-    });
+    for (let i = 0; i < ordered.length; i += 1) {
+      index.set(ordered[i].mid, i);
+    }
     return index;
   }, [ordered]);
 
@@ -199,29 +278,35 @@ function MessageList({
   const endIndex = windowMids
     ? (indexByMid.get(windowMids.end) ?? ordered.length - 1)
     : ordered.length - 1;
-  const adminIds = useMemo(() => new Set(admins), [admins]);
   const visibleMessages = useMemo(
     () => ordered.slice(startIndex, endIndex + 1),
     [ordered, startIndex, endIndex],
   );
-  const resolvedQuotes = useMemo(() => {
-    const map = new Map<number, ReturnType<typeof resolveMessageQuote>>();
-    for (const message of visibleMessages) {
-      if (!message.text?.startsWith('「')) continue;
-      map.set(message.mid, resolveMessageQuote(message, ordered, adminIds));
-    }
-    return map;
-  }, [adminIds, ordered, visibleMessages]);
+  const resolvedQuotes = useMemo(
+    () => resolveVisibleQuotes(visibleMessages, ordered, adminIds),
+    [adminIds, ordered, visibleMessages],
+  );
 
-  useLayoutEffect(() => {
+  function setScrollTop(container: HTMLElement, top: number) {
+    container.scrollTop = top;
+    scrollPositionRef.current = { top: container.scrollTop, height: container.scrollHeight };
+  }
+
+  useFeedLayout(() => {
     const container = containerRef.current;
     const topSpacer = topSpacerRef.current;
     const bottomSpacer = bottomSpacerRef.current;
     if (!container || !topSpacer || !bottomSpacer) return;
+
     const heights = heightsRef.current;
     const settle = settleRef.current;
     let resized = false;
     let settledResize = false;
+
+    const anchor = pendingAnchorRef.current;
+    const jumpIndex = pendingJumpRef.current;
+    const revealMid = pendingRevealMidRef.current;
+
     for (const element of container.querySelectorAll<HTMLElement>('[data-mid]')) {
       const mid = Number(element.dataset.mid);
       const height = element.offsetHeight;
@@ -234,18 +319,21 @@ function MessageList({
       }
       heights.set(mid, height);
     }
-    topSpacer.style.height = `${sumHeights(heights, ordered.slice(0, startIndex))}px`;
-    bottomSpacer.style.height = `${sumHeights(heights, ordered.slice(endIndex + 1))}px`;
 
-    const anchor = pendingAnchorRef.current;
+    const topHeight = `${sumHeights(heights, ordered, 0, startIndex)}px`;
+    const bottomHeight = `${sumHeights(heights, ordered, endIndex + 1, ordered.length)}px`;
+    if (topSpacer.style.height !== topHeight) topSpacer.style.height = topHeight;
+    if (bottomSpacer.style.height !== bottomHeight) bottomSpacer.style.height = bottomHeight;
+
     if (anchor) {
       pendingAnchorRef.current = null;
       const element = container.querySelector<HTMLElement>(`[data-mid="${anchor.mid}"]`);
-      if (element)
+      if (element) {
         setScrollTop(
           container,
           container.scrollTop + element.getBoundingClientRect().top - anchor.top,
         );
+      }
     }
     const compensation = pendingCompensationRef.current;
     if (compensation) {
@@ -256,7 +344,6 @@ function MessageList({
         setScrollTop(container, container.scrollTop + measured - compensation.estimated);
       }
     }
-    const jumpIndex = pendingJumpRef.current;
     if (jumpIndex != null) {
       pendingJumpRef.current = null;
       const target = ordered[jumpIndex];
@@ -274,8 +361,8 @@ function MessageList({
     pendingBottomRef.current = null;
     const stickBottom = pendingStickBottomRef.current;
     pendingStickBottomRef.current = false;
-    const revealMid = pendingRevealMidRef.current;
     pendingRevealMidRef.current = null;
+
     if (bottomRequest === 'once' || (bottomRequest === 'follow' && followingRef.current)) {
       setScrollTop(container, container.scrollHeight);
       settleRef.current = ordered.length ? { boundary: ordered[ordered.length - 1] } : null;
@@ -299,69 +386,107 @@ function MessageList({
     }
   }, [status, ordered, windowMids, startIndex, endIndex, attitudesEnabled]);
 
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
-  const observedElementsRef = useRef<Set<HTMLElement>>(new Set());
-
-  useLayoutEffect(() => {
+  useAfterLayout(attitudeLayoutTick, () => {
     const container = containerRef.current;
     if (!container) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const element = entry.target as HTMLElement;
-        const mid = Number(element.dataset.mid);
-        const height = element.offsetHeight;
-        if (heightsRef.current.get(mid) === height) continue;
-        heightsRef.current.set(mid, height);
-        const message = messagesRef.current.get(mid);
-        const settle = settleRef.current;
-        if (
-          followingRef.current ||
-          (message && settle && compareMessages(message, settle.boundary) <= 0)
-        ) {
-          setScrollTop(container, container.scrollHeight);
+    const stickBottom = pendingStickBottomRef.current;
+    pendingStickBottomRef.current = false;
+    const revealMid = pendingRevealMidRef.current;
+    pendingRevealMidRef.current = null;
+    if (stickBottom) {
+      setScrollTop(container, container.scrollHeight);
+      return;
+    }
+    if (revealMid !== null) {
+      const element = container.querySelector<HTMLElement>(`[data-mid="${revealMid}"]`);
+      if (element) {
+        const overflow =
+          element.getBoundingClientRect().bottom +
+          GAP_HEIGHT -
+          container.getBoundingClientRect().bottom;
+        if (overflow > 0) {
+          setScrollTop(container, container.scrollTop + overflow);
         }
       }
-    });
-    resizeObserverRef.current = observer;
-    const observed = observedElementsRef.current;
-    return () => {
-      observer.disconnect();
-      observed.clear();
-      resizeObserverRef.current = null;
-    };
-  }, []);
+    }
+  });
 
-  useLayoutEffect(() => {
+  const resizeSyncKey = status === 'ready' ? visibleMessages : status;
+  useFeedResizeObserver(containerRef, resizeSyncKey, (changes) => {
     const container = containerRef.current;
-    const observer = resizeObserverRef.current;
-    if (!container || !observer) return;
-    const observed = observedElementsRef.current;
-    const current = new Set(container.querySelectorAll<HTMLElement>('[data-mid]'));
-    for (const element of observed) {
-      if (!current.has(element)) {
-        observer.unobserve(element);
-        observed.delete(element);
+    if (!container) return;
+    let shouldScrollBottom = false;
+    const settle = settleRef.current;
+    for (const { mid, height } of changes) {
+      if (heightsRef.current.get(mid) === height) continue;
+      heightsRef.current.set(mid, height);
+      if (followingRef.current) {
+        shouldScrollBottom = true;
+      } else if (settle) {
+        const message = messagesRef.current.get(mid);
+        if (message && compareMessages(message, settle.boundary) <= 0) {
+          shouldScrollBottom = true;
+        }
       }
     }
-    for (const element of current) {
-      if (!observed.has(element)) {
-        observer.observe(element);
-        observed.add(element);
-      }
+    if (shouldScrollBottom) {
+      setScrollTop(container, container.scrollHeight);
     }
-  }, [status, visibleMessages]);
+  });
 
-  const workRef = useRef<() => void>(() => {});
-  const refreshRef = useRef<() => Promise<boolean>>(async () => true);
-  const recoverAttitudesRef = useRef<() => void>(() => {});
-  useLayoutEffect(() => {
-    refreshRef.current = refreshOnce;
-    recoverAttitudesRef.current = () => {
-      if (attitudesEnabledRef.current) {
-        void loadAttitudes(ordered.slice(startIndex, endIndex + 1));
+  useFeedVisibilityPolling({
+    enabled: pollingEnabled,
+    baseMs: POLL_BASE_MS,
+    maxMs: POLL_MAX_MS,
+    poll: () => refreshOnce(),
+    onBlur: () => {
+      settleRef.current = null;
+      pendingCatchUpRef.current = true;
+    },
+    onHidden: () => {
+      settleRef.current = null;
+      pendingCatchUpRef.current = true;
+      updateFollowing(false);
+    },
+  });
+
+  useAsyncEffect(async () => {
+    if (refreshToken === handledRefreshTokenRef.current) return;
+    handledRefreshTokenRef.current = refreshToken;
+    if (!refreshToken) return;
+    await refreshOnce();
+  }, [refreshToken]);
+
+  useAsyncEffect(async () => {
+    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
+    handledRecoveryTokenRef.current = authRecoveryToken;
+    if (statusRef.current === 'error') {
+      setInitAttempt((attempt) => attempt + 1);
+      return;
+    }
+    if (statusRef.current !== 'ready') return;
+    pendingCatchUpRef.current = true;
+    void refreshOnce();
+    if (attitudesEnabledRef.current) {
+      void loadAttitudes(ordered.slice(startIndex, endIndex + 1));
+    }
+  }, [authRecoveryToken]);
+
+  useFeedScroll(
+    containerRef,
+    (container) => {
+      const previous = scrollPositionRef.current;
+      const top = container.scrollTop;
+      const height = container.scrollHeight;
+      scrollPositionRef.current = { top, height };
+      const atBottom = isAtBottom(container);
+      const leftBottom = followingRef.current && top < previous.top && !atBottom;
+      if ((height === previous.height || leftBottom) && top !== previous.top && !document.hidden) {
+        updateFollowing(top > previous.top && atBottom);
+        if (!followingRef.current) settleRef.current = null;
       }
-    };
-    workRef.current = () => {
+    },
+    () => {
       const container = containerRef.current;
       if (
         container &&
@@ -373,145 +498,19 @@ function MessageList({
       }
       void loadEarlierIfNeeded();
       shiftWindow();
-    };
+    },
+  );
+
+  useUserInteractionRelease(() => {
+    settleRef.current = null;
   });
-
-  useEffect(() => {
-    let stopped = false;
-    let running = false;
-    let wakePending = false;
-    let timer = 0;
-    const loop = async () => {
-      if (stopped || !pollingEnabled) return;
-      if (running) {
-        wakePending = true;
-        return;
-      }
-      running = true;
-      const ok = await refreshRef.current();
-      running = false;
-      if (stopped) return;
-      pollFailuresRef.current = ok ? 0 : Math.min(pollFailuresRef.current + 1, 5);
-      if (wakePending) {
-        wakePending = false;
-        void loop();
-        return;
-      }
-      timer = window.setTimeout(
-        loop,
-        Math.min(POLL_BASE_MS * 2 ** pollFailuresRef.current, POLL_MAX_MS),
-      );
-    };
-    const wake = () => {
-      if (stopped) return;
-      window.clearTimeout(timer);
-      void loop();
-    };
-    if (pollingEnabled) timer = window.setTimeout(loop, POLL_BASE_MS);
-
-    const onBlur = () => {
-      settleRef.current = null;
-      pendingCatchUpRef.current = true;
-    };
-    const onHidden = () => {
-      onBlur();
-      updateFollowing(false);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        onHidden();
-      } else {
-        wake();
-      }
-    };
-    const onFocus = () => wake();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('blur', onBlur);
-    window.addEventListener('pagehide', onHidden);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('pagehide', onHidden);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [pollingEnabled]);
-
-  useEffect(() => {
-    if (!refreshToken) return;
-    void refreshOnce();
-  }, [refreshToken]);
-
-  useEffect(() => {
-    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
-    handledRecoveryTokenRef.current = authRecoveryToken;
-    if (statusRef.current === 'error') {
-      setInitAttempt((attempt) => attempt + 1);
-      return;
-    }
-    if (statusRef.current !== 'ready') return;
-    pendingCatchUpRef.current = true;
-    void refreshRef.current();
-    recoverAttitudesRef.current();
-  }, [authRecoveryToken]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const run = () => {
-      const previous = scrollPositionRef.current;
-      const top = container.scrollTop;
-      const height = container.scrollHeight;
-      scrollPositionRef.current = { top, height };
-      const atBottom = isAtBottom(container);
-      const leftBottom = followingRef.current && top < previous.top && !atBottom;
-      if ((height === previous.height || leftBottom) && top !== previous.top && !document.hidden) {
-        updateFollowing(top > previous.top && atBottom);
-        if (!followingRef.current) settleRef.current = null;
-      }
-      if (frameRef.current) {
-        pendingScrollRef.current = true;
-        return;
-      }
-      workRef.current();
-      frameRef.current = requestAnimationFrame(() => {
-        frameRef.current = 0;
-        if (pendingScrollRef.current) {
-          pendingScrollRef.current = false;
-          workRef.current();
-        }
-      });
-    };
-    container.addEventListener('scroll', run);
-    return () => {
-      container.removeEventListener('scroll', run);
-      if (frameRef.current) cancelAnimationFrame(frameRef.current);
-    };
-  }, []);
-
-  function setScrollTop(container: HTMLElement, top: number) {
-    container.scrollTop = top;
-    scrollPositionRef.current = { top: container.scrollTop, height: container.scrollHeight };
-  }
-
-  useEffect(() => {
-    const release = () => {
-      settleRef.current = null;
-    };
-    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    for (const name of events) window.addEventListener(name, release, { passive: true });
-    return () => {
-      for (const name of events) window.removeEventListener(name, release);
-    };
-  }, []);
 
   function captureAnchor(container: HTMLElement): Anchor | null {
     const containerTop = container.getBoundingClientRect().top;
     for (const element of renderedElements(container)) {
-      if (element.getBoundingClientRect().bottom > containerTop) {
-        return { mid: Number(element.dataset.mid), top: element.getBoundingClientRect().top };
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom > containerTop) {
+        return { mid: Number(element.dataset.mid), top: rect.top };
       }
     }
     return null;
@@ -531,12 +530,20 @@ function MessageList({
       beforeCursorRef.current = items.length ? nextBeforeCursor(page) : null;
       hasMoreRef.current = items.length ? page.hasMore : false;
       if (!items.length) return;
+      const freshItems = items.filter((message) => !messagesRef.current.has(message.mid));
       for (const message of items) messagesRef.current.set(message.mid, message);
       const anchor = captureAnchor(container);
       pendingAnchorRef.current = anchor;
-      const merged = [...messagesRef.current.values()].sort(compareMessages);
+      const currentOrdered = orderedRef.current;
+      const merged =
+        freshItems.length === items.length &&
+        currentOrdered.length > 0 &&
+        compareMessages(items[items.length - 1], currentOrdered[0]) < 0
+          ? [...items, ...currentOrdered]
+          : [...messagesRef.current.values()].sort(compareMessages);
       const anchorIndex = anchor ? merged.findIndex((message) => message.mid === anchor.mid) : 0;
-      const { start, end } = windowBounds(anchorIndex < 0 ? 0 : anchorIndex, merged.length);
+      const { start, end } = windowBounds(Math.max(anchorIndex, 0), merged.length);
+      orderedRef.current = merged;
       setOrdered(merged);
       setWindowMids({ start: merged[start].mid, end: merged[end].mid });
       void loadAttitudes(items);
@@ -560,18 +567,29 @@ function MessageList({
   }
 
   function renderedElements(container: HTMLElement) {
-    return [...container.children].filter(
-      (element): element is HTMLElement =>
-        element instanceof HTMLElement && Boolean(element.dataset.mid),
-    );
+    const result: HTMLElement[] = [];
+    for (const child of container.children) {
+      if (child instanceof HTMLElement && child.dataset.mid) result.push(child);
+    }
+    return result;
   }
 
   function appendFresh(items: ChatMessage[]) {
     if (!items.length) return;
-    const freshCount = items.filter((message) => !messagesRef.current.has(message.mid)).length;
+    const sortedItems = items.length > 1 ? items.toSorted(compareMessages) : items;
+    let freshCount = 0;
+    for (const message of sortedItems) {
+      if (!messagesRef.current.has(message.mid)) freshCount += 1;
+      messagesRef.current.set(message.mid, message);
+    }
     settleRef.current = null;
-    for (const message of items) messagesRef.current.set(message.mid, message);
-    const merged = [...messagesRef.current.values()].sort(compareMessages);
+    const currentOrdered = orderedRef.current;
+    const merged =
+      freshCount === sortedItems.length &&
+      currentOrdered.length > 0 &&
+      compareMessages(currentOrdered[currentOrdered.length - 1], sortedItems[0]) < 0
+        ? [...currentOrdered, ...sortedItems]
+        : [...messagesRef.current.values()].sort(compareMessages);
     const retained = trimMessageCache(merged, messagesRef.current, heightsRef.current);
     if (retained !== merged) {
       cacheGenerationRef.current += 1;
@@ -595,6 +613,7 @@ function MessageList({
         };
       });
     }
+    orderedRef.current = retained;
     setOrdered(retained);
     if (freshCount)
       setAnnouncement((previous) => ({
@@ -606,23 +625,36 @@ function MessageList({
     void loadAttitudes(items);
   }
 
+  function updateAttitudesForMid(mid: number, next: Attitude[]) {
+    attitudesByMidRef.current.set(mid, next);
+    setAttitudesByMid((current) => {
+      const copy = new Map(current);
+      copy.set(mid, next);
+      return copy;
+    });
+    setAttitudeLayoutTick((tick) => tick + 1);
+  }
+
   function applyAttitudes(result: Record<string, Attitude[]>) {
-    let changed = false;
-    for (const [mid, attitudes] of Object.entries(result)) {
-      const message = messagesRef.current.get(Number(mid));
-      if (!message) continue;
-      messagesRef.current.set(Number(mid), {
-        ...message,
-        attitudes: Array.isArray(attitudes) ? attitudes : [],
-      });
-      changed = true;
+    const updates = new Map<number, Attitude[]>();
+    for (const [midKey, attitudes] of Object.entries(result)) {
+      const mid = Number(midKey);
+      if (!messagesRef.current.has(mid)) continue;
+      const list = Array.isArray(attitudes) ? attitudes : [];
+      attitudesByMidRef.current.set(mid, list);
+      updates.set(mid, list);
     }
-    if (changed) {
+    if (updates.size > 0) {
       const container = containerRef.current;
       if (container && !document.hidden && isAtBottom(container)) {
         pendingStickBottomRef.current = true;
       }
-      setOrdered([...messagesRef.current.values()].sort(compareMessages));
+      setAttitudesByMid((current) => {
+        const copy = new Map(current);
+        for (const [mid, list] of updates) copy.set(mid, list);
+        return copy;
+      });
+      setAttitudeLayoutTick((tick) => tick + 1);
     }
   }
 
@@ -650,24 +682,21 @@ function MessageList({
     if (next) void loadAttitudes(ordered.slice(startIndex, endIndex + 1));
   }
 
-  function showAttitudeError(message: string) {
-    setAttitudeError(message);
-    if (attitudeErrorTimerRef.current !== null) {
-      window.clearTimeout(attitudeErrorTimerRef.current);
+  function snapshotPendingMap(): Map<number, ReadonlySet<string>> {
+    const next = new Map<number, ReadonlySet<string>>();
+    for (const [mid, set] of pendingAttitudesRef.current) {
+      if (set.size > 0) next.set(mid, new Set(set));
     }
-    attitudeErrorTimerRef.current = window.setTimeout(() => {
-      setAttitudeError('');
-      attitudeErrorTimerRef.current = null;
-    }, 3200);
+    return next;
   }
 
   async function handleToggleAttitude(mid: number, name: string, nextSelected: boolean) {
-    const key = `${mid}:${name}`;
-    if (pendingAttitudesRef.current.has(key)) return;
+    let midSet = pendingAttitudesRef.current.get(mid);
+    if (midSet?.has(name)) return;
     const current = messagesRef.current.get(mid);
     if (!current) return;
     const controller = abortRef.current;
-    const previous = current.attitudes ?? [];
+    const previous = attitudesByMidRef.current.get(mid) ?? current.attitudes ?? [];
     const optimistic = applyOptimisticAttitude(previous, name, nextSelected);
 
     const container = containerRef.current;
@@ -677,27 +706,27 @@ function MessageList({
     if (nextSelected) {
       pendingRevealMidRef.current = mid;
     }
-    pendingAttitudesRef.current.add(key);
-    setPendingAttitudes(new Set(pendingAttitudesRef.current));
-    messagesRef.current.set(mid, { ...current, attitudes: optimistic });
-    setOrdered([...messagesRef.current.values()].sort(compareMessages));
+    if (!midSet) {
+      midSet = new Set();
+      pendingAttitudesRef.current.set(mid, midSet);
+    }
+    midSet.add(name);
+    setPendingAttitudesByMid(snapshotPendingMap());
+    updateAttitudesForMid(mid, optimistic);
 
     try {
       await setAttitude(gid, mid, name, nextSelected);
       if (controller?.signal.aborted) return;
-      setAnnouncement((previous) => ({
-        serial: previous.serial + 1,
+      setAnnouncement((prev) => ({
+        serial: prev.serial + 1,
         text: nextSelected ? `已表态 ${name}` : `已取消表态 ${name}`,
       }));
     } catch (error) {
       if (!controller?.signal.aborted) {
-        const latest = messagesRef.current.get(mid);
+        const latest =
+          attitudesByMidRef.current.get(mid) ?? messagesRef.current.get(mid)?.attitudes;
         if (latest) {
-          messagesRef.current.set(mid, {
-            ...latest,
-            attitudes: applyOptimisticAttitude(latest.attitudes ?? [], name, !nextSelected),
-          });
-          setOrdered([...messagesRef.current.values()].sort(compareMessages));
+          updateAttitudesForMid(mid, applyOptimisticAttitude(latest, name, !nextSelected));
         }
         if (error instanceof HttpError && error.status === 401) {
           onAuthExpired();
@@ -707,9 +736,13 @@ function MessageList({
         }
       }
     } finally {
-      pendingAttitudesRef.current.delete(key);
+      const activeSet = pendingAttitudesRef.current.get(mid);
+      if (activeSet) {
+        activeSet.delete(name);
+        if (activeSet.size === 0) pendingAttitudesRef.current.delete(mid);
+      }
       if (!controller?.signal.aborted) {
-        setPendingAttitudes(new Set(pendingAttitudesRef.current));
+        setPendingAttitudesByMid(snapshotPendingMap());
       }
     }
   }
@@ -872,22 +905,20 @@ function MessageList({
       newEnd = Math.min(ordered.length - 1, oldEnd + WINDOW_CHUNK);
       if (newEnd - newStart + 1 > WINDOW_CAP) newStart = newEnd - WINDOW_CAP + 1;
     }
-    const added =
-      direction === 'up'
-        ? ordered.slice(newStart, oldStart)
-        : ordered.slice(oldEnd + 1, newEnd + 1);
+    const addedFrom = direction === 'up' ? newStart : oldEnd + 1;
+    const addedTo = direction === 'up' ? oldStart : newEnd + 1;
     const apply =
       direction === 'up' ||
-      bottomSpacerRef.current!.getBoundingClientRect().top <
+      (bottomSpacerRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY) <
         container.getBoundingClientRect().bottom;
     const anchor = captureAnchor(container);
     if (anchor) pendingAnchorRef.current = anchor;
     pendingCompensationRef.current = anchor
       ? null
       : {
-          mids: added.map((message) => message.mid),
+          mids: ordered.slice(addedFrom, addedTo).map((message) => message.mid),
           apply,
-          estimated: sumHeights(heightsRef.current, added),
+          estimated: sumHeights(heightsRef.current, ordered, addedFrom, addedTo),
         };
     setWindowMids({ start: ordered[newStart].mid, end: ordered[newEnd].mid });
   }
@@ -920,28 +951,27 @@ function MessageList({
             这个群还没有本地消息。
           </p>
         )}
-        {status === 'ready' &&
-          visibleMessages.map((message) => (
-            <MessageItem
-              key={message.mid}
-              message={message}
-              isAdmin={adminIds.has(message.senderId)}
-              onOpenImage={setViewerImage}
-              attitudesEnabled={attitudesEnabled}
-              pendingAttitudes={pendingAttitudes}
-              onToggleAttitude={onToggleAttitude}
-              askEnabled={askEnabled}
-              askDisabled={askDisabled}
-              askDisabledReason={askDisabledReason}
-              onPrepareAsk={onPrepareAsk}
-              onSubmitAsk={onSubmitAsk}
-              replyEnabled={replyEnabled}
-              onReply={onReply}
-              resolvedQuote={resolvedQuotes.get(message.mid) ?? null}
-              onAuthExpired={onAuthExpired}
-              authRecoveryToken={authRecoveryToken}
-            />
-          ))}
+        {status === 'ready' && (
+          <MessageRows
+            messages={visibleMessages}
+            adminIds={adminIds}
+            onOpenImage={setViewerImage}
+            attitudesEnabled={attitudesEnabled}
+            attitudesByMid={attitudesByMid}
+            pendingAttitudesByMid={pendingAttitudesByMid}
+            onToggleAttitude={onToggleAttitude}
+            askEnabled={askEnabled}
+            askDisabled={askDisabled}
+            askDisabledReason={askDisabledReason}
+            onPrepareAsk={onPrepareAsk}
+            onSubmitAsk={onSubmitAsk}
+            replyEnabled={replyEnabled}
+            onReply={onReply}
+            resolvedQuotes={resolvedQuotes}
+            onAuthExpired={onAuthExpired}
+            authRecoveryToken={authRecoveryToken}
+          />
+        )}
         <div className="list-spacer" ref={bottomSpacerRef} aria-hidden="true" />
       </div>
       <button
@@ -982,11 +1012,7 @@ function MessageList({
       >
         有新消息
       </button>
-      <ImageViewer
-        selection={viewerImage}
-        onChange={setViewerImage}
-        onClose={handleCloseViewer}
-      />
+      <ImageViewer selection={viewerImage} onChange={setViewerImage} onClose={handleCloseViewer} />
     </>
   );
 }

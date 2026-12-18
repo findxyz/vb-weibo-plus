@@ -7,7 +7,7 @@ import {
   RefreshCwIcon,
   ThumbsUpIcon,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { formatDate } from '../shared/date';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
@@ -347,26 +347,27 @@ function CommentReplies({
     gcTime: 0,
     initialPageParam: '',
     getNextPageParam: (lastPage, allPages) => resolveNextPageParam(lastPage, allPages, false),
-    queryFn: ({ signal, pageParam }) => {
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({
         mblogId,
         rootCommentId: comment.id,
         count: '20',
       });
       if (typeof pageParam === 'string' && pageParam) params.set('maxId', pageParam);
-      return getJson<PostCommentPage>(`/post/commentReplies?${params}`, signal, 15000, {
-        cache: 'no-store',
-      });
+      try {
+        return await getJson<PostCommentPage>(`/post/commentReplies?${params}`, signal, 15000, {
+          cache: 'no-store',
+        });
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorized();
+        throw error;
+      }
     },
   });
 
-  useEffect(() => {
-    if (isUnauthorized(query.error)) onUnauthorized();
-  }, [query.error, onUnauthorized]);
+  const loadedReplies = useMemo(() => dedupeComments(query.data?.pages), [query.data?.pages]);
 
   if (totalReplies === 0 && preview.length === 0) return null;
-
-  const loadedReplies = dedupeComments(query.data?.pages);
   const displayed = expanded && loadedReplies.length > 0 ? loadedReplies : preview;
   const needsExpand = totalReplies > preview.length || (totalReplies > 0 && preview.length === 0);
 
@@ -455,7 +456,7 @@ function CommentReplies({
   );
 }
 
-export function PostCommentsToggleButton({
+export const PostCommentsToggleButton = memo(function PostCommentsToggleButton({
   open,
   count,
   enabled,
@@ -468,7 +469,7 @@ export function PostCommentsToggleButton({
 }) {
   const hasCount = typeof count === 'number' && count >= 0;
   return (
-    <Button
+    <button
       type="button"
       className="post-comment-button"
       data-open={open ? '' : undefined}
@@ -484,9 +485,9 @@ export function PostCommentsToggleButton({
           {count}
         </span>
       )}
-    </Button>
+    </button>
   );
-}
+});
 
 export default function PostComments({
   mblogId,
@@ -508,9 +509,6 @@ export default function PostComments({
   onClose: () => void;
 }) {
   const [likeOverrides, setLikeOverrides] = useState<Record<string, CommentLikeOverride>>({});
-  useEffect(() => {
-    setLikeOverrides({});
-  }, [session, mblogId]);
 
   const query = useInfiniteQuery<PostCommentPage>({
     queryKey: ['post', 'comments', session, mblogId],
@@ -519,23 +517,25 @@ export default function PostComments({
     gcTime: 0,
     initialPageParam: '',
     getNextPageParam: (lastPage, allPages) => resolveNextPageParam(lastPage, allPages, true),
-    queryFn: ({ signal, pageParam }) => {
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({ mblogId, count: '20' });
       if (typeof pageParam === 'string' && pageParam) params.set('maxId', pageParam);
-      return getJson<PostCommentPage>(`/post/comments?${params}`, signal, 15000, {
-        cache: 'no-store',
-      });
+      try {
+        const result = await getJson<PostCommentPage>(`/post/comments?${params}`, signal, 15000, {
+          cache: 'no-store',
+        });
+        if (!pageParam && typeof result.total === 'number') {
+          onTotalChange?.(result.total);
+        }
+        return result;
+      } catch (error) {
+        if (isUnauthorized(error)) onUnauthorized();
+        throw error;
+      }
     },
   });
 
-  useEffect(() => {
-    if (isUnauthorized(query.error)) onUnauthorized();
-  }, [query.error, onUnauthorized]);
-
   const latestTotal = query.data?.pages[0]?.total;
-  useEffect(() => {
-    if (typeof latestTotal === 'number') onTotalChange?.(latestTotal);
-  }, [latestTotal, onTotalChange]);
 
   const items = useMemo(() => dedupeComments(query.data?.pages), [query.data?.pages]);
 

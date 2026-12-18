@@ -12,7 +12,8 @@ import {
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { PlusIcon, UserPlusIcon, XIcon } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
+import { useAbortController } from '../shared/runtime';
 import { getJson, isUnauthorized } from './queries';
 
 export default function AddBlogger({
@@ -26,30 +27,26 @@ export default function AddBlogger({
   const [value, setValue] = useState('');
   const [validation, setValidation] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const controller = useRef<AbortController>(null);
+  const addTask = useAbortController();
   const pending = useRef(false);
   const shown = useRef(open);
-  const alive = useRef(true);
   shown.current = open;
   const adding = useMutation({
     retry: false,
     mutationFn: (uid: string) => {
-      controller.current = new AbortController();
-      return getJson(
-        `/post/bloggers?${new URLSearchParams({ uid })}`,
-        controller.current.signal,
-        15000,
-        { method: 'POST' },
-      );
+      const controller = addTask.start();
+      return getJson(`/post/bloggers?${new URLSearchParams({ uid })}`, controller.signal, 15000, {
+        method: 'POST',
+      });
     },
     onSuccess: async (_, uid) => {
-      if (!alive.current) return;
+      if (!addTask.aliveRef.current) return;
       const select = shown.current;
       setOpen(false);
       await onAdded(uid, select);
     },
     onError: (error) => {
-      if (alive.current && isUnauthorized(error)) {
+      if (addTask.aliveRef.current && isUnauthorized(error)) {
         setOpen(false);
         onUnauthorized();
       }
@@ -58,13 +55,6 @@ export default function AddBlogger({
       pending.current = false;
     },
   });
-  useEffect(
-    () => () => {
-      alive.current = false;
-      controller.current?.abort();
-    },
-    [],
-  );
 
   function submit(event: FormEvent) {
     event.preventDefault();

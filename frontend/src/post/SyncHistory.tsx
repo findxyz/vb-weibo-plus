@@ -13,7 +13,7 @@ import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { Progress, ProgressIndicator, ProgressTrack } from '@ui-sdk/react/progress';
 import { RefreshCwIcon, XIcon } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   calendarMonthsAgo,
@@ -23,6 +23,7 @@ import {
   toQueryDateTime,
   toQueryEndTime,
 } from '../shared/date';
+import { useAbortController, useTransientState } from '../shared/runtime';
 import { type Blogger, getJson, isConflict, isUnauthorized } from './queries';
 
 const historyStatusKey = ['post', 'history-status'] as const;
@@ -81,10 +82,9 @@ export default function SyncHistory({
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [validation, setValidation] = useState('');
-  const [tip, setTip] = useState<string>();
-  const controller = useRef<AbortController>(null);
+  const [tip, showTip, clearTip] = useTransientState<string | undefined>(undefined, 6000);
+  const requestTask = useAbortController();
   const pending = useRef(false);
-  const alive = useRef(true);
   const queryClient = useQueryClient();
   const history = useQuery({
     queryKey: historyStatusKey,
@@ -100,45 +100,30 @@ export default function SyncHistory({
   const sync = useMutation({
     retry: false,
     mutationFn: (scope: { uid: number; start: string; end: string }) => {
-      controller.current = new AbortController();
+      const controller = requestTask.start();
       const params = new URLSearchParams({
         uid: String(scope.uid),
         start: toQueryDateTime(scope.start)!,
         end: toQueryEndTime(scope.end)!,
       });
-      return getJson<void>(`/post/range?${params}`, controller.current.signal, 15000, {
+      return getJson<void>(`/post/range?${params}`, controller.signal, 15000, {
         method: 'POST',
       });
     },
     onError: (error) => {
-      if (!alive.current) return;
+      if (!requestTask.aliveRef.current) return;
       if (isUnauthorized(error)) onUnauthorized();
-      else if (isConflict(error)) setTip('已有历史同步在运行。');
-      else setTip(`无法确认历史同步是否已提交：${error.message}`);
+      else if (isConflict(error)) showTip('已有历史同步在运行。');
+      else showTip(`无法确认历史同步是否已提交：${error.message}`);
     },
     onSettled: async (_data, error) => {
-      if (alive.current && !isUnauthorized(error)) {
+      if (requestTask.aliveRef.current && !isUnauthorized(error)) {
         await queryClient.cancelQueries({ queryKey: historyStatusKey });
-        if (alive.current) await history.refetch();
+        if (requestTask.aliveRef.current) await history.refetch();
       }
       pending.current = false;
     },
   });
-  useEffect(
-    () => () => {
-      alive.current = false;
-      controller.current?.abort();
-    },
-    [],
-  );
-  useEffect(() => {
-    if (!blogger) setOpen(false);
-  }, [blogger]);
-  useEffect(() => {
-    if (!tip) return;
-    const timer = setTimeout(() => setTip(undefined), 6000);
-    return () => clearTimeout(timer);
-  }, [tip]);
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!blogger || pending.current || running) return;
@@ -151,7 +136,7 @@ export default function SyncHistory({
       return;
     }
     pending.current = true;
-    setTip(undefined);
+    clearTip();
     setOpen(false);
     sync.mutate({ uid: blogger.uid, start, end });
   }

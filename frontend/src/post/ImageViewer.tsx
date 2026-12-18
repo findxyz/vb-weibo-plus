@@ -1,7 +1,8 @@
 import { Button } from '@ui-sdk/react/button';
 import { Dialog, DialogBackdrop, DialogClose, DialogContent } from '@ui-sdk/react/dialog';
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useLifecycleCleanup, useTimeout } from '../shared/runtime';
 import { useImageZoom } from '../shared/useImageZoom';
 
 export type GalleryImage = { src: string; previewSrc: string };
@@ -10,11 +11,7 @@ function ViewerImage({ src, previewSrc }: GalleryImage) {
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [showPreview, setShowPreview] = useState(false);
   const zoom = useImageZoom();
-  useEffect(() => {
-    if (status !== 'loading') return;
-    const timer = window.setTimeout(() => setShowPreview(true), 100);
-    return () => window.clearTimeout(timer);
-  }, [status]);
+  useTimeout(status === 'loading' ? 100 : null, () => setShowPreview(true), src);
   return (
     <>
       {status === 'loading' && showPreview && previewSrc !== src && (
@@ -64,19 +61,17 @@ export default function ImageViewer({
   );
   const [index, setIndex] = useState(initialIndex);
 
-  useEffect(() => {
+  useLifecycleCleanup(() => {
     const opener = openerRef.current;
-    return () => {
-      queueMicrotask(() => {
-        if (
-          opener?.isConnected &&
-          (document.activeElement === document.body || document.activeElement === null)
-        ) {
-          opener.focus();
-        }
-      });
-    };
-  }, []);
+    queueMicrotask(() => {
+      if (
+        opener?.isConnected &&
+        (document.activeElement === document.body || document.activeElement === null)
+      ) {
+        opener.focus();
+      }
+    });
+  });
 
   function move(offset: number) {
     setIndex((previous) => (previous + offset + images.length) % images.length);

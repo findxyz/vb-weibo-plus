@@ -1,14 +1,44 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
+import { useAsyncEffect, useOnceInView } from '../shared/runtime';
 
+const ASCII_DECODER = new TextDecoder();
 const LOOP_EXTENSION = new Uint8Array([
   0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30, 0x03, 0x01,
   0x00, 0x00, 0x00,
 ]);
 
+const MAX_GIF_CACHE = 120;
+const gifBlobCache = new Map<string, string>();
+const gifInflight = new Map<string, Promise<string>>();
+
+function readGifCache(url: string): string | undefined {
+  const hit = gifBlobCache.get(url);
+  if (!hit) return undefined;
+  gifBlobCache.delete(url);
+  gifBlobCache.set(url, hit);
+  return hit;
+}
+
+function writeGifCache(url: string, objectUrl: string) {
+  const prev = gifBlobCache.get(url);
+  if (prev && prev !== objectUrl) {
+    URL.revokeObjectURL(prev);
+    gifBlobCache.delete(url);
+  }
+  if (gifBlobCache.size >= MAX_GIF_CACHE) {
+    const oldest = gifBlobCache.entries().next().value;
+    if (oldest) {
+      URL.revokeObjectURL(oldest[1]);
+      gifBlobCache.delete(oldest[0]);
+    }
+  }
+  gifBlobCache.set(url, objectUrl);
+}
+
 function loopGif(buffer: ArrayBuffer, contentType: string): Blob {
   const bytes = new Uint8Array(buffer);
   const original = () => new Blob([buffer], { type: contentType });
-  const version = new TextDecoder().decode(bytes.subarray(0, 6));
+  const version = ASCII_DECODER.decode(bytes.subarray(0, 6));
   if (bytes.length < 14 || (version !== 'GIF87a' && version !== 'GIF89a')) return original();
 
   const colorTableSize = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
@@ -44,7 +74,7 @@ function loopGif(buffer: ArrayBuffer, contentType: string): Blob {
         bytes[offset + 12] === 3 &&
         bytes[offset + 13] === 1
       ) {
-        const application = new TextDecoder().decode(bytes.subarray(offset + 1, offset + 12));
+        const application = ASCII_DECODER.decode(bytes.subarray(offset + 1, offset + 12));
         if (application === 'NETSCAPE2.0' || application === 'ANIMEXTS1.0')
           loopCounts.push(offset + 14);
       }
@@ -72,6 +102,33 @@ function gifRequestUrl(src: string): string | undefined {
     : `/chat/image?${new URLSearchParams({ url: src })}`;
 }
 
+async function fetchLoopingGifUrl(requestUrl: string, bypassCache: boolean): Promise<string> {
+  if (!bypassCache) {
+    const cached = readGifCache(requestUrl);
+    if (cached) return cached;
+    const inflight = gifInflight.get(requestUrl);
+    if (inflight) return inflight;
+  }
+  const task = (async () => {
+    const response = await fetch(requestUrl);
+    if (!response.ok) throw new Error();
+    const buffer = await response.arrayBuffer();
+    const objectUrl = URL.createObjectURL(
+      loopGif(buffer, response.headers.get('Content-Type') ?? 'image/gif'),
+    );
+    writeGifCache(requestUrl, objectUrl);
+    return objectUrl;
+  })();
+  gifInflight.set(requestUrl, task);
+  try {
+    return await task;
+  } finally {
+    if (gifInflight.get(requestUrl) === task) {
+      gifInflight.delete(requestUrl);
+    }
+  }
+}
+
 export function useLoopingGif(
   src: string,
   enabled: boolean,
@@ -79,48 +136,33 @@ export function useLoopingGif(
   retryKey = 0,
 ): string | undefined {
   const requestUrl = enabled ? gifRequestUrl(src) : undefined;
+  const cachedImmediate = requestUrl && retryKey === 0 ? readGifCache(requestUrl) : undefined;
   const [resolved, setResolved] = useState<{ url: string; retryKey: number; src: string }>();
+  const dummyRef: RefObject<Element | null> = { current: null };
+  const inView = useOnceInView(lazyTarget ?? dummyRef, {
+    rootMargin: '200px',
+    enabled: Boolean(requestUrl && !cachedImmediate && lazyTarget),
+  });
+  const readyToLoad = Boolean(requestUrl && !cachedImmediate && (!lazyTarget || inView));
 
-  useEffect(() => {
-    if (!requestUrl) return;
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    async function load(url: string) {
+  useAsyncEffect(
+    async (signal) => {
+      if (!readyToLoad || !requestUrl) return;
       try {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error();
-        const buffer = await response.arrayBuffer();
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(
-          loopGif(buffer, response.headers.get('Content-Type') ?? 'image/gif'),
-        );
-        setResolved({ url, retryKey, src: objectUrl });
+        const objectUrl = await fetchLoopingGifUrl(requestUrl, retryKey > 0);
+        if (!signal.aborted) {
+          setResolved({ url: requestUrl, retryKey, src: objectUrl });
+        }
       } catch {
-        if (!controller.signal.aborted) setResolved({ url, retryKey, src });
+        if (!signal.aborted) {
+          setResolved({ url: requestUrl, retryKey, src });
+        }
       }
-    }
-
-    const target = lazyTarget?.current;
-    const observer =
-      target &&
-      new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return;
-          observer?.disconnect();
-          void load(requestUrl);
-        },
-        { rootMargin: '200px' },
-      );
-    if (target) observer?.observe(target);
-    else void load(requestUrl);
-
-    return () => {
-      observer?.disconnect();
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [lazyTarget, requestUrl, retryKey, src]);
+    },
+    [readyToLoad, requestUrl, retryKey, src],
+  );
 
   if (!requestUrl) return src;
+  if (cachedImmediate) return cachedImmediate;
   return resolved?.url === requestUrl && resolved.retryKey === retryKey ? resolved.src : undefined;
 }

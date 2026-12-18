@@ -1,11 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
+import { useObjectUrl, useOnceInView } from '../shared/runtime';
+import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 import Avatar from './Avatar';
 import { fetchMessageWeiboCover, fetchMessageWeiboText, messageWeiboVideoUrl } from './api';
 import type { ImageSelection } from './ImageViewer';
 import MessageText from './MessageText';
-import { fitVideoFrame, VIDEO_PLAYER_WIDTH, type VideoFrameFit } from '../shared/video';
 
 export type WeiboStatus = {
   idstr?: string | null;
@@ -60,30 +61,13 @@ function WeiboVideoCover({
   authRecoveryToken = 0,
 }: WeiboReference & { id: string; authRecoveryToken?: number }) {
   const frame = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [src, setSrc] = useState('');
+  const visible = useOnceInView(frame, { rootMargin: '200px 0px' });
   const [loadedSrc, setLoadedSrc] = useState('');
+  const [failedCoverSrc, setFailedCoverSrc] = useState('');
   const [frameFit, setFrameFit] = useState<VideoFrameFit>();
   const [playing, setPlaying] = useState(false);
-  const [playFailed, setPlayFailed] = useState(false);
-  const handledRecoveryTokenRef = useRef(authRecoveryToken);
-  useEffect(() => {
-    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
-    handledRecoveryTokenRef.current = authRecoveryToken;
-    if (playFailed) setPlayFailed(false);
-  }, [authRecoveryToken, playFailed]);
-  useEffect(() => {
-    const target = frame.current;
-    if (!target) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
+  const [playFailedToken, setPlayFailedToken] = useState<number | null>(null);
+  const playFailed = playFailedToken === authRecoveryToken;
 
   const { data: cover } = useQuery({
     queryKey: ['chat', 'weibo-cover', id, retweeted, 0],
@@ -92,12 +76,8 @@ function WeiboVideoCover({
     retry: false,
     staleTime: Infinity,
   });
-  useEffect(() => {
-    if (!cover) return;
-    const url = URL.createObjectURL(cover.image);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [cover]);
+  const objectUrl = useObjectUrl(cover?.image);
+  const src = objectUrl && failedCoverSrc !== objectUrl ? objectUrl : '';
 
   const href = resolveVideoHref(id, cover?.pageUrl);
   const displayWidth = playing ? VIDEO_PLAYER_WIDTH : frameFit?.width;
@@ -119,7 +99,7 @@ function WeiboVideoCover({
             playsInline
             onError={() => {
               setPlaying(false);
-              setPlayFailed(true);
+              setPlayFailedToken(authRecoveryToken);
             }}
           />
         ) : (
@@ -128,7 +108,7 @@ function WeiboVideoCover({
             className="video-preview"
             aria-label={retweeted ? '播放原微博视频' : '播放微博视频'}
             onClick={() => {
-              setPlayFailed(false);
+              setPlayFailedToken(null);
               setPlaying(true);
             }}
           >
@@ -145,7 +125,7 @@ function WeiboVideoCover({
                   if (next) setFrameFit(next);
                   setLoadedSrc(src);
                 }}
-                onError={() => setSrc('')}
+                onError={() => setFailedCoverSrc(objectUrl)}
               />
             )}
             <span aria-hidden="true">▶</span>
@@ -174,17 +154,15 @@ function WeiboMixedVideoTile({
   active,
   visible,
   onSelect,
-  onResolvePageUrl,
 }: WeiboReference & {
   id: string;
   videoIndex: number;
   active: boolean;
   visible: boolean;
   onSelect: () => void;
-  onResolvePageUrl: (videoIndex: number, pageUrl: string | null) => void;
 }) {
-  const [src, setSrc] = useState('');
   const [loadedSrc, setLoadedSrc] = useState('');
+  const [failedSrc, setFailedSrc] = useState('');
   const { data: cover } = useQuery({
     queryKey: ['chat', 'weibo-cover', id, retweeted, videoIndex],
     queryFn: ({ signal }) => fetchMessageWeiboCover(gid, mid, retweeted, signal, videoIndex),
@@ -192,13 +170,8 @@ function WeiboMixedVideoTile({
     retry: false,
     staleTime: Infinity,
   });
-  useEffect(() => {
-    if (!cover) return;
-    onResolvePageUrl(videoIndex, cover.pageUrl ?? null);
-    const url = URL.createObjectURL(cover.image);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [cover, onResolvePageUrl, videoIndex]);
+  const objectUrl = useObjectUrl(cover?.image);
+  const src = objectUrl && failedSrc !== objectUrl ? objectUrl : '';
 
   const durationLabel = formatVideoDuration(cover?.duration ?? 0);
   const label = `${retweeted ? '播放原微博视频' : '播放微博视频'} ${videoIndex + 1}`;
@@ -217,7 +190,7 @@ function WeiboMixedVideoTile({
           alt="视频封面"
           data-loaded={loadedSrc === src}
           onLoad={() => setLoadedSrc(src)}
-          onError={() => setSrc('')}
+          onError={() => setFailedSrc(objectUrl)}
         />
       )}
       <span className="video-tile-play" aria-hidden="true">
@@ -241,22 +214,15 @@ function WeiboPictureButton({
   onOpen: () => void;
   authRecoveryToken?: number;
 }) {
-  const [failedSrc, setFailedSrc] = useState<string>();
-  const [retryKey, setRetryKey] = useState(0);
-  const handledRecoveryTokenRef = useRef(authRecoveryToken);
-  useEffect(() => {
-    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
-    handledRecoveryTokenRef.current = authRecoveryToken;
-    if (failedSrc) {
-      setFailedSrc(undefined);
-      setRetryKey((key) => key + 1);
-    }
-  }, [authRecoveryToken, failedSrc]);
+  const [failed, setFailed] = useState<{ src: string; token: number }>();
+  const isFailed = failed?.src === src && failed.token === authRecoveryToken;
+  const retryKey = failed && failed.token !== authRecoveryToken ? authRecoveryToken : 0;
+
   return (
     <button
       type="button"
       className={className}
-      hidden={failedSrc === src}
+      hidden={isFailed}
       aria-label={`查看微博图片 ${index + 1}`}
       onClick={onOpen}
     >
@@ -266,7 +232,7 @@ function WeiboPictureButton({
         alt=""
         loading="lazy"
         decoding="async"
-        onError={() => setFailedSrc(src)}
+        onError={() => setFailed({ src, token: authRecoveryToken })}
       />
     </button>
   );
@@ -288,43 +254,27 @@ function WeiboMixedMedia({
   onOpenImage: (selection: ImageSelection) => void;
   authRecoveryToken?: number;
 }) {
+  const queryClient = useQueryClient();
   const gridRef = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const visible = useOnceInView(gridRef, { rootMargin: '200px 0px' });
   const [activeVideo, setActiveVideo] = useState<number | null>(null);
-  const [playFailed, setPlayFailed] = useState(false);
-  const [pageUrls, setPageUrls] = useState<Record<number, string | null>>({});
-  const handledRecoveryTokenRef = useRef(authRecoveryToken);
-  useEffect(() => {
-    if (authRecoveryToken === handledRecoveryTokenRef.current) return;
-    handledRecoveryTokenRef.current = authRecoveryToken;
-    if (playFailed) setPlayFailed(false);
-  }, [authRecoveryToken, playFailed]);
-
-  useEffect(() => {
-    const target = gridRef.current;
-    if (!target) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
-
-  const handleResolvePageUrl = useRef((videoIndex: number, pageUrl: string | null) => {
-    setPageUrls((previous) =>
-      previous[videoIndex] === pageUrl ? previous : { ...previous, [videoIndex]: pageUrl },
-    );
-  }).current;
+  const [lastVideo, setLastVideo] = useState(0);
+  const [playFailedToken, setPlayFailedToken] = useState<number | null>(null);
+  const playFailed = playFailedToken === authRecoveryToken;
 
   const totalCount = videoCount + images.length;
-  const videoIndices = Array.from({ length: videoCount }, (_, index) => index);
-  const activeHref = resolveVideoHref(
-    id,
-    activeVideo !== null ? pageUrls[activeVideo] : pageUrls[0],
+  const videoIndices = useMemo(
+    () => Array.from({ length: videoCount }, (_, index) => index),
+    [videoCount],
   );
+  const cachedCover = queryClient.getQueryData<{ pageUrl?: string | null }>([
+    'chat',
+    'weibo-cover',
+    id,
+    retweeted,
+    activeVideo ?? lastVideo,
+  ]);
+  const activeHref = resolveVideoHref(id, cachedCover?.pageUrl);
 
   return (
     <div ref={gridRef} className="weibo-card-mixed">
@@ -338,7 +288,7 @@ function WeiboMixedMedia({
             playsInline
             onError={() => {
               setActiveVideo(null);
-              setPlayFailed(true);
+              setPlayFailedToken(authRecoveryToken);
             }}
           />
           <button
@@ -374,9 +324,9 @@ function WeiboMixedMedia({
             videoIndex={videoIndex}
             active={activeVideo === videoIndex}
             visible={visible}
-            onResolvePageUrl={handleResolvePageUrl}
             onSelect={() => {
-              setPlayFailed(false);
+              setPlayFailedToken(null);
+              setLastVideo(videoIndex);
               setActiveVideo((current) => (current === videoIndex ? null : videoIndex));
             }}
           />
@@ -396,7 +346,7 @@ function WeiboMixedMedia({
   );
 }
 
-function WeiboContent({
+const WeiboContent = memo(function WeiboContent({
   status,
   gid,
   mid,
@@ -431,22 +381,23 @@ function WeiboContent({
   const author = status.user?.screen_name?.trim() ?? '';
   const avatar =
     status.user?.avatar_hd || status.user?.avatar_large || status.user?.profile_image_url;
-  const firstPicture = status.original_pic || status.bmiddle_pic || status.thumbnail_pic || '';
-  const base = firstPicture
-    ? firstPicture.slice(0, firstPicture.lastIndexOf('/'))
-    : 'https://wx1.sinaimg.cn/large';
-  const pictures = status.pic_ids?.length
-    ? status.pic_ids.map((pid) => `${base}/${encodeURIComponent(pid)}.jpg`)
-    : firstPicture
-      ? [firstPicture]
-      : [];
-  const proxyUrl = (url: string) => `/chat/image?${new URLSearchParams({ url })}`;
-  const images = pictures.map((url) => ({
-    url: proxyUrl(url.replace(/\/(thumbnail|bmiddle)\//, '/large/')),
-    previewUrl: proxyUrl(url.replace(/\/(thumbnail|large)\//, '/bmiddle/')),
-  }));
+  const images = useMemo(() => {
+    const firstPicture = status.original_pic || status.bmiddle_pic || status.thumbnail_pic || '';
+    const base = firstPicture
+      ? firstPicture.slice(0, firstPicture.lastIndexOf('/'))
+      : 'https://wx1.sinaimg.cn/large';
+    const pictures = status.pic_ids?.length
+      ? status.pic_ids.map((pid) => `${base}/${encodeURIComponent(pid)}.jpg`)
+      : firstPicture
+        ? [firstPicture]
+        : [];
+    const proxyUrl = (url: string) => `/chat/image?${new URLSearchParams({ url })}`;
+    return pictures.map((url) => ({
+      url: proxyUrl(url.replace(/\/(thumbnail|bmiddle)\//, '/large/')),
+      previewUrl: proxyUrl(url.replace(/\/(thumbnail|large)\//, '/bmiddle/')),
+    }));
+  }, [status.original_pic, status.bmiddle_pic, status.thumbnail_pic, status.pic_ids]);
   const isMixedMedia = videoCount >= 2 || (videoCount >= 1 && images.length > 0);
-
   const showHeader = Boolean(author) || (!retweeted && Boolean(href));
 
   return (
@@ -528,9 +479,9 @@ function WeiboContent({
       )}
     </>
   );
-}
+});
 
-export default function WeiboCard({
+function WeiboCard({
   urlObject,
   gid,
   mid,
@@ -573,3 +524,5 @@ export default function WeiboCard({
     </div>
   );
 }
+
+export default memo(WeiboCard);
