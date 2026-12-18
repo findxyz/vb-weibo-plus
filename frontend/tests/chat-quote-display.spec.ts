@@ -123,6 +123,28 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
       msgTypeName: '普通消息',
       mediaType: 0,
     },
+    {
+      mid: 105,
+      gid: 1,
+      senderId: 1004,
+      senderName: '长回复同学',
+      senderAvatar: '',
+      createdAt: Date.parse('2026-12-18T03:16:00Z'),
+      text: '「短引用内容」\n- - - - - - - - - - - - - - -\n这是一段非常长非常长的回复内容用来验证短引用不会被下方长正文气泡强行拉宽造成右侧大片留白',
+      msgTypeName: '普通消息',
+      mediaType: 0,
+    },
+    {
+      mid: 106,
+      gid: 1,
+      senderId: 1005,
+      senderName: '短回复同学',
+      senderAvatar: '',
+      createdAt: Date.parse('2026-12-18T03:17:00Z'),
+      text: '「@长回复同学:这是一段很长很长的被引用消息内容用来验证长引用不会把下方短回复气泡拉宽」\n- - - - - - - - - - - - - - -\n好的',
+      msgTypeName: '普通消息',
+      mediaType: 0,
+    },
   ];
 
   await page.route(
@@ -134,15 +156,51 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
 
   const msg103 = page.locator('[data-mid="103"]');
   await expect(msg103).toBeVisible();
+  await expect(msg103.locator('.quote-timeline')).toHaveCount(1);
   await expect(msg103.locator('.quote-block')).toHaveCount(2);
-  await expect(msg103.locator('.quote-block').first().locator('.quote-sender').first()).toHaveText(
+  await expect(msg103.locator('.quote-block .quote-block')).toHaveCount(0);
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-sender')).toHaveText(
+    '@小大饼',
+  );
+  await expect(msg103.locator('.quote-block').nth(1).locator('.quote-sender')).toHaveText(
     '@叫行政的上楼',
   );
-  await expect(msg103.locator('.quote-block-nested .quote-sender')).toHaveText('@小大饼');
-  await expect(msg103.locator('.quote-reply-body')).toHaveText('那就换个说法');
+  await expect(msg103.locator('.quote-reply-step > .bubble.quote-reply-body')).toHaveText(
+    '那就换个说法',
+  );
+
+  const quoteStyles = await msg103.locator('.quote-block').evaluateAll((elements) =>
+    elements.map((element) => {
+      const style = getComputedStyle(element);
+      const body = element.querySelector('.quote-body');
+      return {
+        fontSize: style.fontSize,
+        bodyColor: body ? getComputedStyle(body).color : style.color,
+      };
+    }),
+  );
+  expect(quoteStyles[0].fontSize).toBe('14px');
+  expect(quoteStyles[1].fontSize).toBe('14px');
+  expect(quoteStyles[0].bodyColor).toBe(quoteStyles[1].bodyColor);
 
   const msg104 = page.locator('[data-mid="104"]');
   await expect(msg104.locator('.quote-block')).toHaveCount(1);
   await expect(msg104.locator('.quote-block-placeholder')).toContainText('引用：图片');
   await expect(page.locator('.quote-jump-button')).toHaveCount(0);
+
+  const msg105QuoteBox = await page.locator('[data-mid="105"] .quote-block').boundingBox();
+  const msg105ReplyBox = await page.locator('[data-mid="105"] .quote-reply-body').boundingBox();
+  expect(msg105QuoteBox).not.toBeNull();
+  expect(msg105ReplyBox).not.toBeNull();
+  if (msg105QuoteBox && msg105ReplyBox) {
+    expect(msg105QuoteBox.width).toBeLessThan(msg105ReplyBox.width - 100);
+  }
+
+  const msg106QuoteBox = await page.locator('[data-mid="106"] .quote-block').boundingBox();
+  const msg106ReplyBox = await page.locator('[data-mid="106"] .quote-reply-body').boundingBox();
+  expect(msg106QuoteBox).not.toBeNull();
+  expect(msg106ReplyBox).not.toBeNull();
+  if (msg106QuoteBox && msg106ReplyBox) {
+    expect(msg106ReplyBox.width).toBeLessThan(msg106QuoteBox.width - 100);
+  }
 });

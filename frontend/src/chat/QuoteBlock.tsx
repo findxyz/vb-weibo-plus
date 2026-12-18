@@ -3,55 +3,67 @@ import type { ResolvedQuoteNode } from './message-quote';
 
 type Props = {
   quote: ResolvedQuoteNode;
-  depth?: number;
 };
 
-export default function QuoteBlock({ quote, depth = 0 }: Props) {
-  const depthClasses =
-    depth === 0
-      ? 'quote-block'
-      : depth % 2 === 1
-        ? 'quote-block quote-block-nested quote-block-odd'
-        : 'quote-block quote-block-nested quote-block-even';
-
-  if (quote.isPlaceholder) {
-    const label = quote.text.trim();
-    return (
-      <div className={`${depthClasses} quote-block-placeholder`}>
-        <span className="quote-placeholder-mark" aria-hidden="true">
-          ↩
-        </span>
-        {quote.sender ? (
-          <>
-            <span className="quote-sender">{`@${quote.sender}`}</span>
-            <span className="quote-separator">：</span>
-            <span className="quote-placeholder-text">{label}</span>
-          </>
-        ) : (
-          <span className="quote-placeholder-text">{`引用：${label}`}</span>
-        )}
-      </div>
-    );
+function flattenQuoteChain(root: ResolvedQuoteNode): ResolvedQuoteNode[] {
+  const chain: ResolvedQuoteNode[] = [];
+  let current: ResolvedQuoteNode | null = root;
+  while (current) {
+    chain.push(current);
+    current = current.nested;
   }
+  return chain.reverse();
+}
+
+export default function QuoteBlock({ quote }: Props) {
+  const items = flattenQuoteChain(quote);
 
   return (
-    <div className={depthClasses}>
-      <div className="quote-line">
-        {quote.sender && (
-          <>
-            <span className="quote-sender">{`@${quote.sender}`}</span>
-            <span className="quote-separator">：</span>
-          </>
-        )}
-        <span className="quote-body">
-          <MessageText text={quote.text} />
-        </span>
-      </div>
-      {quote.nested && (
-        <div className="quote-nested">
-          <QuoteBlock quote={quote.nested} depth={depth + 1} />
-        </div>
-      )}
-    </div>
+    <>
+      {items.map((item, index) => {
+        const key = `${index}:${item.sender ?? ''}:${item.text}`;
+        if (item.isPlaceholder) {
+          const label = item.text.trim();
+          return (
+            <div key={key} className="quote-step">
+              <span className="quote-timeline-dot" aria-hidden="true" />
+              <div className="quote-block quote-block-placeholder">
+                <span className="quote-placeholder-mark" aria-hidden="true">
+                  ↩
+                </span>
+                {item.sender ? (
+                  <>
+                    <span className="quote-sender">{`@${item.sender}`}</span>
+                    <span className="quote-separator">：</span>
+                    <span className="quote-placeholder-text">{label}</span>
+                  </>
+                ) : (
+                  <span className="quote-placeholder-text">{`引用：${label}`}</span>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div key={key} className="quote-step">
+            <span className="quote-timeline-dot" aria-hidden="true" />
+            <div className="quote-block">
+              <div className="quote-line">
+                {item.sender && (
+                  <>
+                    <span className="quote-sender">{`@${item.sender}`}</span>
+                    <span className="quote-separator">：</span>
+                  </>
+                )}
+                <span className="quote-body">
+                  <MessageText text={item.text} />
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </>
   );
 }
