@@ -17,6 +17,7 @@ import {
 import { calendarMonthsAgo, localDateValue, shanghaiToday, toQueryDateTime } from '../shared/date';
 import ImageViewer, { type ImageSelection } from './ImageViewer';
 import MessageItem from './MessageItem';
+import { resolveMessageQuote } from './message-quote';
 
 const SEARCH_PAGE_SIZE = 20;
 const CONTEXT_PAGE_SIZE = 50;
@@ -544,6 +545,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
                         message={message}
                         isAdmin={admins.has(message.senderId)}
                         highlighted={message.mid === context.targetMid}
+                        resolvedQuote={resolveMessageQuote(message, context.messages)}
                         onOpenImage={setViewerImage}
                       />
                     ))}

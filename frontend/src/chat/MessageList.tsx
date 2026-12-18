@@ -19,6 +19,7 @@ import { STORAGE_KEYS } from '../shared/storage-keys';
 import MessageItem from './MessageItem';
 import ImageViewer, { type ImageSelection } from './ImageViewer';
 import { trimMessageCache } from './message-cache';
+import { resolveMessageQuote } from './message-quote';
 
 const WINDOW_CHUNK = 60;
 const KEEP_ABOVE = 180;
@@ -26,7 +27,7 @@ const KEEP_BELOW = 180;
 const WINDOW_CAP = KEEP_ABOVE + KEEP_BELOW;
 const ESTIMATED_HEIGHT = 96;
 const GAP_HEIGHT = 16;
-const LOAD_EARLIER_THRESHOLD = 120;
+const LOAD_EARLIER_THRESHOLD = 900;
 const FOLLOW_BOTTOM_THRESHOLD = 2;
 const POLL_BASE_MS = 1000;
 const POLL_MAX_MS = 30000;
@@ -199,6 +200,18 @@ export default function MessageList({
     ? (indexByMid.get(windowMids.end) ?? ordered.length - 1)
     : ordered.length - 1;
   const adminIds = useMemo(() => new Set(admins), [admins]);
+  const visibleMessages = useMemo(
+    () => ordered.slice(startIndex, endIndex + 1),
+    [ordered, startIndex, endIndex],
+  );
+  const resolvedQuotes = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof resolveMessageQuote>>();
+    for (const message of visibleMessages) {
+      if (!message.text?.startsWith('「')) continue;
+      map.set(message.mid, resolveMessageQuote(message, ordered));
+    }
+    return map;
+  }, [ordered, visibleMessages]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -874,7 +887,7 @@ export default function MessageList({
           </p>
         )}
         {status === 'ready' &&
-          ordered.slice(startIndex, endIndex + 1).map((message) => (
+          visibleMessages.map((message) => (
             <MessageItem
               key={message.mid}
               message={message}
@@ -892,6 +905,7 @@ export default function MessageList({
               onSubmitAsk={onSubmitAsk}
               replyEnabled={replyEnabled}
               onReply={onReply}
+              resolvedQuote={resolvedQuotes.get(message.mid) ?? null}
               onAuthExpired={onAuthExpired}
               authRecoveryToken={authRecoveryToken}
             />

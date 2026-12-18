@@ -3358,6 +3358,143 @@ h1 {
   box-shadow: inset 4px 0 0 var(--amber);
 }
 
+.bubble:has(> .quote-block) {
+  padding: 8px;
+}
+
+.quote-block {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, var(--heading-from) 0%, var(--bar-bg) 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 88%);
+  font-size: 13px;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.quote-block:has(> .quote-nested) {
+  padding: 6px 8px 8px;
+}
+
+.quote-block-nested {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--row-line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
+  font-size: 13px;
+  line-height: 1.48;
+}
+
+.quote-block-nested:has(> .quote-nested) {
+  padding: 6px 8px 8px;
+}
+
+.quote-block-nested.quote-block-odd {
+  border-color: var(--row-line);
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
+}
+
+.quote-block-nested.quote-block-even {
+  border-color: var(--border);
+  background: var(--bar-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%);
+}
+
+.quote-block.quote-block-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 88%);
+  color: var(--filter-text);
+  font-size: 13px;
+  line-height: 1.48;
+}
+
+.quote-nested .quote-block.quote-block-placeholder {
+  margin: 0;
+}
+
+.quote-placeholder-mark {
+  color: var(--muted);
+}
+
+.quote-placeholder-text {
+  color: var(--filter-text);
+}
+
+.quote-line {
+  color: var(--filter-text);
+  white-space: pre-wrap;
+}
+
+.quote-sender {
+  color: var(--sidebar-text);
+  font-weight: 700;
+}
+
+.quote-separator {
+  color: var(--muted);
+}
+
+.quote-body {
+  display: inline;
+  color: var(--filter-text);
+}
+
+.quote-nested {
+  margin-top: 6px;
+}
+
+.quote-reply-body {
+  white-space: pre-wrap;
+  color: var(--bubble-text);
+}
+
+.admin-message .quote-block {
+  border-color: var(--admin-border);
+  background: linear-gradient(180deg, var(--paused-bg) 0%, var(--amber-bg) 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+}
+
+.admin-message .quote-block-nested.quote-block-odd {
+  border-color: var(--admin-border);
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%);
+}
+
+.admin-message .quote-block-nested.quote-block-even {
+  border-color: var(--admin-border);
+  background: var(--paused-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+}
+
+.admin-message .quote-block.quote-block-placeholder {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+  color: var(--paused-text);
+}
+
+.admin-message .quote-placeholder-text {
+  color: var(--paused-text);
+}
+
+.admin-message .quote-sender {
+  color: var(--paused-text);
+}
+
+.admin-message .quote-body {
+  color: var(--bubble-text);
+}
+
 .analysis-dialog {
   width: min(1120px, calc(100vw - 64px));
   max-width: none;

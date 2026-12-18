@@ -9,12 +9,14 @@ import { XIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
+import QuoteBlock from './QuoteBlock';
 import WeiboCard, { type WeiboUrlObject } from './WeiboCard';
 import { ATTITUDE_ICONS, OFFICIAL_ATTITUDES } from './attitudes';
 import { emojiSource } from './emoji';
 import type { Attitude, ChatMessage } from './api';
 import type { ImageSelection } from './ImageViewer';
 import { canAskMessage } from './message-ask';
+import { resolveMessageQuote, type ResolvedMessageQuote } from './message-quote';
 import { canReplyMessage } from './message-reply';
 import MessageAskPopover from './MessageAskPopover';
 import { useLoopingGif } from './useLoopingGif';
@@ -38,6 +40,7 @@ function messageBody(
   hideText: boolean,
   onOpenImage: (selection: ImageSelection) => void,
   authRecoveryToken: number,
+  resolvedQuote: ResolvedMessageQuote | null,
 ) {
   if (message.fileUrl) {
     return (
@@ -69,6 +72,18 @@ function messageBody(
       />
     );
   if (hideText) return null;
+  if (resolvedQuote) {
+    return (
+      <div className="bubble">
+        <QuoteBlock quote={resolvedQuote.quote} />
+        {resolvedQuote.body && (
+          <div className="quote-reply-body">
+            <MessageText text={resolvedQuote.body} />
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="bubble">
       <MessageText text={text} />
@@ -91,6 +106,7 @@ type Props = {
   onSubmitAsk?: (question: string) => void;
   replyEnabled?: boolean;
   onReply?: (message: ChatMessage) => void;
+  resolvedQuote?: ResolvedMessageQuote | null;
   onAuthExpired?: () => void;
   authRecoveryToken?: number;
 };
@@ -182,6 +198,7 @@ export default function MessageItem({
   onSubmitAsk,
   replyEnabled = false,
   onReply,
+  resolvedQuote,
   onAuthExpired,
   authRecoveryToken = 0,
 }: Props) {
@@ -232,6 +249,8 @@ export default function MessageItem({
   const hasMedia = hasVideo || hasImage;
   const text = message.text?.trim() ? message.text : `[${message.msgTypeName || '消息'}]`;
   const hideText = hasMedia && HIDDEN_CAPTIONS.has(message.text?.trim() ?? '');
+  const activeQuote =
+    resolvedQuote !== undefined ? resolvedQuote : resolveMessageQuote(message, []);
   const canReact = attitudesEnabled && Boolean(onToggleAttitude);
   const canAsk = askEnabled && Boolean(onSubmitAsk) && canAskMessage(message);
   const canReply = replyEnabled && Boolean(onReply) && canReplyMessage(message);
@@ -281,7 +300,7 @@ export default function MessageItem({
           onFocus={canAsk ? onPrepareAsk : undefined}
         >
           <div className="message-body">
-            {messageBody(message, text, hideText, onOpenImage, authRecoveryToken)}
+            {messageBody(message, text, hideText, onOpenImage, authRecoveryToken, activeQuote)}
             {hasImage && (
               <button
                 ref={previewRef}
