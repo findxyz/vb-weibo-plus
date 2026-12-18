@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   fetchAnalyses,
   fetchAnalysis,
@@ -74,7 +74,7 @@ export default function AnalysisDialog({ gid, group, open, onClose, onAuthExpire
       .catch(() => {});
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
@@ -232,19 +232,29 @@ export default function AnalysisDialog({ gid, group, open, onClose, onAuthExpire
   const title = `群聊分析${group ? ` - ${groupName(group)}` : ''}`;
   const rendered = selected ? selected.result : streamed;
 
+  function requestClose() {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      onClose();
+    }
+  }
+
   return (
     <dialog ref={dialogRef} className="analysis-dialog" aria-labelledby="analysis-title">
-      <div className="analysis-window">
-        <header className="analysis-titlebar">
-          <span aria-hidden="true">🤖</span>
-          <h2 id="analysis-title">{title}</h2>
-          <button
-            type="button"
-            className="analysis-close"
-            aria-label="关闭群聊分析"
-            onClick={onClose}
-          />
-        </header>
+      {open && (
+        <div className="analysis-window">
+          <header className="analysis-titlebar">
+            <span aria-hidden="true">🤖</span>
+            <h2 id="analysis-title">{title}</h2>
+            <button
+              type="button"
+              className="analysis-close"
+              aria-label="关闭群聊分析"
+              onClick={requestClose}
+            />
+          </header>
         <div className="analysis-layout">
           <form className="analysis-filters" autoComplete="off" onSubmit={submit}>
             <h3>分析条件</h3>
@@ -390,6 +400,7 @@ export default function AnalysisDialog({ gid, group, open, onClose, onAuthExpire
           </section>
         </div>
       </div>
+      )}
     </dialog>
   );
 }

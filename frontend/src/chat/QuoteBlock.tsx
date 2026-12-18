@@ -23,10 +23,11 @@ export default function QuoteBlock({ quote }: Props) {
     <>
       {items.map((item, index) => {
         const key = `${index}:${item.sender ?? ''}:${item.text}`;
+        const stepClass = item.isAdmin ? 'quote-step quote-step-admin' : 'quote-step';
         if (item.isPlaceholder) {
           const label = item.text.trim();
           return (
-            <div key={key} className="quote-step">
+            <div key={key} className={stepClass}>
               <span className="quote-timeline-dot" aria-hidden="true" />
               <div className="quote-block quote-block-placeholder">
                 <span className="quote-placeholder-mark" aria-hidden="true">
@@ -52,7 +53,7 @@ export default function QuoteBlock({ quote }: Props) {
         }
 
         return (
-          <div key={key} className="quote-step">
+          <div key={key} className={stepClass}>
             <span className="quote-timeline-dot" aria-hidden="true" />
             <div className="quote-block">
               {item.sender && (

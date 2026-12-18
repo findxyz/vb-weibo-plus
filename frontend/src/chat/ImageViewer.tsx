@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useImageZoom } from '../shared/useImageZoom';
 import { useLoopingGif } from './useLoopingGif';
 
@@ -50,7 +50,7 @@ function ViewerImage({ url, previewUrl, loopGif = false }: GalleryImage) {
   );
 }
 
-export default function ImageViewer({
+function ImageViewer({
   selection,
   onChange,
   onClose,
@@ -62,12 +62,21 @@ export default function ImageViewer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const image = selection?.images[selection.index];
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (selection && !dialog.open) dialog.showModal();
     if (!selection && dialog.open) dialog.close();
   }, [selection]);
+
+  function requestClose() {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      onClose();
+    }
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -97,11 +106,11 @@ export default function ImageViewer({
         }
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       {image && <ViewerImage key={image.url} {...image} />}
-      <button type="button" className="viewer-close" aria-label="关闭原图" onClick={onClose}>
+      <button type="button" className="viewer-close" aria-label="关闭原图" onClick={requestClose}>
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -134,3 +143,5 @@ export default function ImageViewer({
     </dialog>
   );
 }
+
+export default memo(ImageViewer);

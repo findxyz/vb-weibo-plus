@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import EmojiPanel from './EmojiPanel';
 import { HttpError, sendImage, sendText, sendVideo } from './api';
 import { composeQuotedContent, type ReplyTarget } from './message-reply';
@@ -15,7 +15,7 @@ const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
 type Hint = { text: string; level: 'default' | 'sending' | 'error' };
 type Attachment = { kind: 'image' | 'video'; file: File; url: string };
 
-export default function Composer({
+function Composer({
   gid,
   replyTarget = null,
   onCancelReply,
@@ -346,3 +346,5 @@ export default function Composer({
     </div>
   );
 }
+
+export default memo(Composer);

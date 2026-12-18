@@ -15,6 +15,7 @@ export type ParsedQuote = {
 export type ResolvedQuoteNode = {
   sender: string | null;
   senderAvatar?: string;
+  isAdmin?: boolean;
   text: string;
   isPlaceholder: boolean;
   nested: ResolvedQuoteNode | null;
@@ -144,19 +145,27 @@ function findSourceMessageInList(
   return fallbackMatch;
 }
 
-function findSenderAvatarInList(
+function findSenderProfileInList(
   messages: readonly ChatMessage[],
   sender: string | null,
-): string | undefined {
+): { senderId?: number; senderAvatar?: string } {
   const expected = sender?.trim();
-  if (!expected) return undefined;
+  if (!expected) return {};
+  let senderId: number | undefined;
+  let senderAvatar: string | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const candidate = messages[index];
     if ((candidate.senderName ?? '').trim() !== expected) continue;
+    if (senderId === undefined && candidate.senderId) {
+      senderId = candidate.senderId;
+    }
     const avatar = candidate.senderAvatar?.trim();
-    if (avatar) return avatar;
+    if (!senderAvatar && avatar) {
+      senderAvatar = avatar;
+    }
+    if (senderId !== undefined && senderAvatar) break;
   }
-  return undefined;
+  return { senderId, senderAvatar };
 }
 
 function resolveQuoteNode(
@@ -165,6 +174,7 @@ function resolveQuoteNode(
   messages: readonly ChatMessage[],
   depth: number,
   visitedMids: Set<number>,
+  adminIds?: ReadonlySet<number>,
 ): ResolvedQuoteNode | null {
   if (!node.nested || depth >= MAX_QUOTE_DEPTH) return null;
 
@@ -181,12 +191,17 @@ function resolveQuoteNode(
 
   const nextBoundary = source ? { createdAt: source.createdAt, mid: source.mid } : boundary;
   const effectiveSender = node.sender || source?.senderName?.trim() || null;
-  const senderAvatar =
-    source?.senderAvatar?.trim() || findSenderAvatarInList(messages, effectiveSender);
+  const fallbackProfile =
+    source?.senderId && source?.senderAvatar?.trim()
+      ? {}
+      : findSenderProfileInList(messages, effectiveSender);
+  const senderId = source?.senderId || fallbackProfile.senderId;
+  const senderAvatar = source?.senderAvatar?.trim() || fallbackProfile.senderAvatar;
+  const isAdmin = Boolean(senderId !== undefined && adminIds?.has(senderId));
 
   let child: ResolvedQuoteNode | null = null;
   if (node.nested.nested) {
-    child = resolveQuoteNode(node.nested, nextBoundary, messages, depth + 1, visitedMids);
+    child = resolveQuoteNode(node.nested, nextBoundary, messages, depth + 1, visitedMids, adminIds);
   } else if (source && !visitedMids.has(source.mid)) {
     const sourceParsed = parseQuoteContent(source.text ?? '');
     if (sourceParsed?.nested) {
@@ -198,6 +213,7 @@ function resolveQuoteNode(
         messages,
         depth + 1,
         nextVisited,
+        adminIds,
       );
     }
   }
@@ -205,6 +221,7 @@ function resolveQuoteNode(
   return {
     sender: effectiveSender,
     senderAvatar,
+    isAdmin,
     text: displayText,
     isPlaceholder: !child && isMediaPlaceholderQuote(displayText),
     nested: child,
@@ -214,6 +231,7 @@ function resolveQuoteNode(
 export function resolveMessageQuote(
   message: ChatMessage,
   messages: readonly ChatMessage[],
+  adminIds?: ReadonlySet<number>,
 ): ResolvedMessageQuote | null {
   const raw = message.text ?? '';
   if (!raw.startsWith('「')) return null;
@@ -226,6 +244,7 @@ export function resolveMessageQuote(
     messages,
     0,
     new Set([message.mid]),
+    adminIds,
   );
   if (!quote) return null;
 

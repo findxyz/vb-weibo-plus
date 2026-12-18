@@ -1,5 +1,5 @@
 import { ExternalLinkIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizedContent } from './content';
 import { formatDate } from '../shared/date';
 import type { Post, PostList } from './queries';
@@ -11,7 +11,7 @@ import { playableVideo } from './video';
 import PostLikeButton from './PostLikeButton';
 import PostComments, { PostCommentsToggleButton } from './PostComments';
 
-function PostContent({
+const PostContent = memo(function PostContent({
   content,
   className = 'post-content',
   onOpenImage,
@@ -20,28 +20,35 @@ function PostContent({
   className?: string;
   onOpenImage: (src: string) => void;
 }) {
-  try {
-    const clean = sanitizedContent(content);
-    return (
-      <div
-        className={className}
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized by DOMPurify
-        dangerouslySetInnerHTML={{ __html: clean }}
-        onClick={(event) => {
-          if (!(event.target instanceof Element)) return;
-          const src = event.target.closest('a[href^="/chat/image?"]')?.getAttribute('href');
-          if (!src) return;
-          event.preventDefault();
-          onOpenImage(src);
-        }}
-      />
-    );
-  } catch {
-    return <div className={className}>{content}</div>;
-  }
-}
+  const sanitized = useMemo(() => {
+    try {
+      return { ok: true as const, html: sanitizedContent(content) };
+    } catch {
+      return { ok: false as const, html: content };
+    }
+  }, [content]);
 
-function PostCard({
+  if (!sanitized.ok) {
+    return <div className={className}>{sanitized.html}</div>;
+  }
+
+  return (
+    <div
+      className={className}
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized by DOMPurify
+      dangerouslySetInnerHTML={{ __html: sanitized.html }}
+      onClick={(event) => {
+        if (!(event.target instanceof Element)) return;
+        const src = event.target.closest('a[href^="/chat/image?"]')?.getAttribute('href');
+        if (!src) return;
+        event.preventDefault();
+        onOpenImage(src);
+      }}
+    />
+  );
+});
+
+const PostCard = memo(function PostCard({
   post,
   isTarget,
   highlighted,
@@ -69,6 +76,9 @@ function PostCard({
   }, [likeSession, post.mblogId]);
   const handleCommentsCount = useCallback((count: number) => {
     setLatestCommentsCount(count);
+  }, []);
+  const handleCloseComments = useCallback(() => {
+    setCommentsOpen(false);
   }, []);
   const video = playableVideo(post.video);
   const retweetVideo = playableVideo(post.retweeted?.video);
@@ -186,15 +196,15 @@ function PostCard({
             onTotalChange={handleCommentsCount}
             onOpenImages={onOpenImages}
             onOpenInlineImage={onOpenInlineImage}
-            onClose={() => setCommentsOpen(false)}
+            onClose={handleCloseComments}
           />
         )}
       </div>
     </article>
   );
-}
+});
 
-export default function PostFeed({
+function PostFeed({
   result,
   targetPostId,
   likeEnabled,
@@ -259,12 +269,15 @@ export default function PostFeed({
       clearTimeout(timer);
     };
   }, [targetPostId]);
-  function openImages(images: GalleryImage[], index: number) {
+  const openImages = useCallback((images: GalleryImage[], index: number) => {
     setViewer({ images, index });
-  }
-  function openInlineImage(src: string) {
-    openImages([{ src, previewSrc: src }], 0);
-  }
+  }, []);
+  const openInlineImage = useCallback((src: string) => {
+    setViewer({ images: [{ src, previewSrc: src }], index: 0 });
+  }, []);
+  const handleCloseViewer = useCallback(() => {
+    setViewer(null);
+  }, []);
   return (
     <>
       {result.items.length === 0 && <p role="status">该日无微博。</p>}
@@ -286,9 +299,11 @@ export default function PostFeed({
         <ImageViewer
           images={viewer.images}
           initialIndex={viewer.index}
-          onClose={() => setViewer(null)}
+          onClose={handleCloseViewer}
         />
       )}
     </>
   );
 }
+
+export default memo(PostFeed);

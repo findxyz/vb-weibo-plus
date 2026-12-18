@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageText from './MessageText';
 import QuoteBlock from './QuoteBlock';
@@ -201,7 +201,7 @@ function attitudeChips(
     });
 }
 
-export default function MessageItem({
+function MessageItem({
   message,
   isAdmin,
   onOpenImage,
@@ -479,28 +479,29 @@ export default function MessageItem({
                       </PopoverClose>
                     </div>
                     <div className="attitude-picker-grid">
-                      {OFFICIAL_ATTITUDES.map((name) => {
-                        const sticker = emojiSource(`[${name}]`);
-                        const selected = selectedNames.has(name);
-                        const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
-                        return (
-                          <button
-                            key={name}
-                            type="button"
-                            className={`attitude-picker-item${selected ? ' selected' : ''}`}
-                            title={name}
-                            aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
-                            aria-pressed={selected}
-                            disabled={pending}
-                            onClick={() => {
-                              onToggleAttitude?.(message.mid, name, !selected);
-                              setPickerOpen(false);
-                            }}
-                          >
-                            <AttitudeIcon name={name} sticker={sticker} />
-                          </button>
-                        );
-                      })}
+                      {pickerOpen &&
+                        OFFICIAL_ATTITUDES.map((name) => {
+                          const sticker = emojiSource(`[${name}]`);
+                          const selected = selectedNames.has(name);
+                          const pending = Boolean(pendingAttitudes?.has(`${message.mid}:${name}`));
+                          return (
+                            <button
+                              key={name}
+                              type="button"
+                              className={`attitude-picker-item${selected ? ' selected' : ''}`}
+                              title={name}
+                              aria-label={selected ? `取消表态 ${name}` : `表态 ${name}`}
+                              aria-pressed={selected}
+                              disabled={pending}
+                              onClick={() => {
+                                onToggleAttitude?.(message.mid, name, !selected);
+                                setPickerOpen(false);
+                              }}
+                            >
+                              <AttitudeIcon name={name} sticker={sticker} />
+                            </button>
+                          );
+                        })}
                     </div>
                   </PopoverContent>
                 </Popover>
@@ -513,3 +514,5 @@ export default function MessageItem({
     </article>
   );
 }
+
+export default memo(MessageItem);

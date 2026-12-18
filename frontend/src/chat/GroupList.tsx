@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import Avatar from './Avatar';
 import { groupName, groupPreview } from './display';
 import type { ChatGroup } from './api';
@@ -13,7 +13,7 @@ type Props = {
   footer?: ReactNode;
 };
 
-export default function GroupList({
+function GroupList({
   groups,
   selectedGid,
   pending,
@@ -99,3 +99,5 @@ export default function GroupList({
     </aside>
   );
 }
+
+export default memo(GroupList);

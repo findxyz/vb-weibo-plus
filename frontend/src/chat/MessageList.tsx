@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   compareMessages,
   fetchAttitudes,
@@ -66,7 +66,7 @@ type Props = {
   onReply?: (message: ChatMessage) => void;
 };
 
-export default function MessageList({
+function MessageList({
   gid,
   admins,
   refreshToken = 0,
@@ -208,10 +208,10 @@ export default function MessageList({
     const map = new Map<number, ReturnType<typeof resolveMessageQuote>>();
     for (const message of visibleMessages) {
       if (!message.text?.startsWith('「')) continue;
-      map.set(message.mid, resolveMessageQuote(message, ordered));
+      map.set(message.mid, resolveMessageQuote(message, ordered, adminIds));
     }
     return map;
-  }, [ordered, visibleMessages]);
+  }, [adminIds, ordered, visibleMessages]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -297,7 +297,10 @@ export default function MessageList({
     if (scrollPositionRef.current.top === container.scrollTop) {
       scrollPositionRef.current.height = container.scrollHeight;
     }
-  });
+  }, [status, ordered, windowMids, startIndex, endIndex, attitudesEnabled]);
+
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const observedElementsRef = useRef<Set<HTMLElement>>(new Set());
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -319,10 +322,34 @@ export default function MessageList({
         }
       }
     });
-    for (const element of container.querySelectorAll<HTMLElement>('[data-mid]'))
-      observer.observe(element);
-    return () => observer.disconnect();
-  });
+    resizeObserverRef.current = observer;
+    const observed = observedElementsRef.current;
+    return () => {
+      observer.disconnect();
+      observed.clear();
+      resizeObserverRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const observer = resizeObserverRef.current;
+    if (!container || !observer) return;
+    const observed = observedElementsRef.current;
+    const current = new Set(container.querySelectorAll<HTMLElement>('[data-mid]'));
+    for (const element of observed) {
+      if (!current.has(element)) {
+        observer.unobserve(element);
+        observed.delete(element);
+      }
+    }
+    for (const element of current) {
+      if (!observed.has(element)) {
+        observer.observe(element);
+        observed.add(element);
+      }
+    }
+  }, [status, visibleMessages]);
 
   const workRef = useRef<() => void>(() => {});
   const refreshRef = useRef<() => Promise<boolean>>(async () => true);
@@ -687,6 +714,13 @@ export default function MessageList({
     }
   }
 
+  const toggleAttitudeRef = useRef(handleToggleAttitude);
+  toggleAttitudeRef.current = handleToggleAttitude;
+  const onToggleAttitude = useCallback((mid: number, name: string, nextSelected: boolean) => {
+    void toggleAttitudeRef.current(mid, name, nextSelected);
+  }, []);
+  const handleCloseViewer = useCallback(() => setViewerImage(null), []);
+
   async function catchUp(signal: AbortSignal) {
     let newest: ChatMessage | null = null;
     for (const message of messagesRef.current.values()) {
@@ -895,9 +929,7 @@ export default function MessageList({
               onOpenImage={setViewerImage}
               attitudesEnabled={attitudesEnabled}
               pendingAttitudes={pendingAttitudes}
-              onToggleAttitude={(mid, name, nextSelected) => {
-                void handleToggleAttitude(mid, name, nextSelected);
-              }}
+              onToggleAttitude={onToggleAttitude}
               askEnabled={askEnabled}
               askDisabled={askDisabled}
               askDisabledReason={askDisabledReason}
@@ -953,8 +985,10 @@ export default function MessageList({
       <ImageViewer
         selection={viewerImage}
         onChange={setViewerImage}
-        onClose={() => setViewerImage(null)}
+        onClose={handleCloseViewer}
       />
     </>
   );
 }
+
+export default memo(MessageList);

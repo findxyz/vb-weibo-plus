@@ -26,6 +26,8 @@ import { buildReplyTarget, type ReplyTarget } from './message-reply';
 import { groupMemberCount, groupName } from './display';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
 
+const EMPTY_ADMINS: number[] = [];
+
 export default function ChatPage() {
   const queryClient = useQueryClient();
   const [loginExpired, setLoginExpired] = useState(false);
@@ -80,6 +82,13 @@ export default function ChatPage() {
   const [refreshToken, setRefreshToken] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
+  const handleOpenHistory = useCallback(() => setHistoryOpen(true), []);
+  const handleCloseHistory = useCallback(() => setHistoryOpen(false), []);
+  const handleOpenAnalysis = useCallback(() => setAnalysisOpen(true), []);
+  const handleCloseAnalysis = useCallback(() => setAnalysisOpen(false), []);
+  const handleMessageSent = useCallback((gid: number) => {
+    if (gid === selectedGidRef.current) setRefreshToken((value) => value + 1);
+  }, []);
   const [qaAvailability, setQaAvailability] = useState<PhoenixQaAvailability>({
     busy: false,
     hasAgent: false,
@@ -197,14 +206,17 @@ export default function ChatPage() {
   );
   const pendingAutoCaptureRef = useRef<Set<number>>(new Set());
 
-  function selectGroup(gid: number) {
+  const selectGroup = useCallback((gid: number) => {
     setHistoryOpen(false);
     setAnalysisOpen(false);
     setAutoCaptureError(null);
     setReplyTarget(null);
     setSelectedGid(gid);
     setReloadToken((token) => token + 1);
-  }
+  }, []);
+  const handleRetryGroups = useCallback(() => {
+    void refetch();
+  }, [refetch]);
 
   async function toggleAutoCapture(gid: number, enabled: boolean) {
     if (pendingAutoCaptureRef.current.has(gid)) return;
@@ -363,9 +375,7 @@ export default function ChatPage() {
           pending={groupsQuery.isPending}
           failed={groupsQuery.isError && !groupsQuery.data}
           onSelect={selectGroup}
-          onRetry={() => {
-            void groupsQuery.refetch();
-          }}
+          onRetry={handleRetryGroups}
           footer={
             <div className="groups-footer">
               {loginPanel}
@@ -440,7 +450,7 @@ export default function ChatPage() {
               <MessageList
                 key={`${selectedGroup.gid}-${reloadToken}`}
                 gid={selectedGroup.gid}
-                admins={selectedGroup.admins ?? []}
+                admins={selectedGroup.admins ?? EMPTY_ADMINS}
                 refreshToken={refreshToken}
                 authRecoveryToken={authRecoveryToken}
                 pollingEnabled={!loginExpired}
@@ -471,12 +481,10 @@ export default function ChatPage() {
             gid={selectedGroup?.gid ?? null}
             replyTarget={replyTarget}
             onCancelReply={handleCancelReply}
-            onSent={(gid) => {
-              if (gid === selectedGidRef.current) setRefreshToken((value) => value + 1);
-            }}
+            onSent={handleMessageSent}
             onAuthExpired={markLoginExpired}
-            onOpenHistory={() => setHistoryOpen(true)}
-            onOpenAnalysis={() => setAnalysisOpen(true)}
+            onOpenHistory={handleOpenHistory}
+            onOpenAnalysis={handleOpenAnalysis}
           />
         </section>
       </div>
@@ -484,14 +492,14 @@ export default function ChatPage() {
         gid={selectedGroup?.gid ?? null}
         group={selectedGroup}
         open={historyOpen}
-        onClose={() => setHistoryOpen(false)}
+        onClose={handleCloseHistory}
         onAuthExpired={markLoginExpired}
       />
       <AnalysisDialog
         gid={selectedGroup?.gid ?? null}
         group={selectedGroup}
         open={analysisOpen}
-        onClose={() => setAnalysisOpen(false)}
+        onClose={handleCloseAnalysis}
         onAuthExpired={markLoginExpired}
       />
       <DreamLauncher gid={selectedGroup?.gid ?? null} />

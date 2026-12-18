@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   compareMessages,
   fetchEarlierMessages,
@@ -131,7 +139,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
     setViewerImage(null);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
@@ -395,23 +403,44 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
   }
 
   const pageCount = result ? Math.max(1, Math.ceil(result.total / SEARCH_PAGE_SIZE)) : 1;
-  const admins = new Set(group?.admins ?? []);
+  const admins = useMemo(() => new Set(group?.admins ?? []), [group?.admins]);
+  const contextQuotes = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof resolveMessageQuote>>();
+    if (!context) return map;
+    for (const message of context.messages) {
+      if (!message.text?.startsWith('「')) continue;
+      map.set(message.mid, resolveMessageQuote(message, context.messages, admins));
+    }
+    return map;
+  }, [admins, context]);
+  const handleCloseViewer = useCallback(() => setViewerImage(null), []);
   const title = `聊天记录${group ? ` - ${group.name || `群聊 ${group.gid}`}` : ''}`;
   const initialHint = !result && !context;
 
+  function requestClose() {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      onClose();
+    }
+  }
+
   return (
     <dialog ref={dialogRef} className="history-dialog" aria-labelledby="history-title">
-      <div className="history-window">
-        <header className="history-titlebar">
-          <span aria-hidden="true">📜</span>
-          <h2 id="history-title">{title}</h2>
-          <button
-            type="button"
-            className="history-close"
-            aria-label="关闭聊天记录"
-            onClick={onClose}
-          />
-        </header>
+      {open && (
+        <>
+          <div className="history-window">
+            <header className="history-titlebar">
+              <span aria-hidden="true">📜</span>
+              <h2 id="history-title">{title}</h2>
+              <button
+                type="button"
+                className="history-close"
+                aria-label="关闭聊天记录"
+                onClick={requestClose}
+              />
+            </header>
         <div className="history-layout">
           <form className="history-filters" autoComplete="off" onSubmit={submit}>
             <h3>筛选条件</h3>
@@ -545,7 +574,7 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
                         message={message}
                         isAdmin={admins.has(message.senderId)}
                         highlighted={message.mid === context.targetMid}
-                        resolvedQuote={resolveMessageQuote(message, context.messages)}
+                        resolvedQuote={contextQuotes.get(message.mid) ?? null}
                         onOpenImage={setViewerImage}
                       />
                     ))}
@@ -564,11 +593,13 @@ export default function HistoryDialog({ gid, group, open, onClose, onAuthExpired
           </section>
         </div>
       </div>
-      <ImageViewer
-        selection={viewerImage}
-        onChange={setViewerImage}
-        onClose={() => setViewerImage(null)}
-      />
+          <ImageViewer
+            selection={viewerImage}
+            onChange={setViewerImage}
+            onClose={handleCloseViewer}
+          />
+        </>
+      )}
     </dialog>
   );
 }

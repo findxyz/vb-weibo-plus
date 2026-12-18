@@ -3569,15 +3569,31 @@ h1 {
   color: var(--bubble-text);
 }
 
-.admin-message .quote-step:has(+ .quote-step)::before {
+.quote-step-admin:has(+ .quote-step)::before {
+  background: linear-gradient(180deg, var(--admin-border) 0%, var(--border) 100%);
+}
+
+.quote-step:has(+ .quote-step-admin)::before {
+  background: linear-gradient(180deg, var(--border) 0%, var(--admin-border) 100%);
+}
+
+.quote-step-admin:has(+ .quote-step-admin)::before {
   background: var(--admin-border);
 }
 
+.quote-step-admin:has(+ .quote-reply-step)::before {
+  background: linear-gradient(180deg, var(--admin-border) 0%, var(--border-strong) 100%);
+}
+
 .admin-message .quote-step:has(+ .quote-reply-step)::before {
+  background: linear-gradient(180deg, var(--border) 0%, var(--amber-deep) 100%);
+}
+
+.admin-message .quote-step-admin:has(+ .quote-reply-step)::before {
   background: linear-gradient(180deg, var(--admin-border) 0%, var(--amber-deep) 100%);
 }
 
-.admin-message .quote-timeline-dot {
+.quote-step-admin .quote-timeline-dot {
   border-color: var(--amber-deep);
   background: var(--surface);
 }
@@ -3587,25 +3603,25 @@ h1 {
   box-shadow: 0 0 0 2px var(--amber-bg);
 }
 
-.admin-message .quote-block {
+.quote-step-admin .quote-block {
   border-color: var(--admin-border);
   background: linear-gradient(180deg, var(--paused-bg) 0%, var(--amber-bg) 100%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
 }
 
-.admin-message .quote-block.quote-block-placeholder {
+.quote-step-admin .quote-block.quote-block-placeholder {
   color: var(--paused-text);
 }
 
-.admin-message .quote-placeholder-text {
+.quote-step-admin .quote-placeholder-text {
   color: var(--paused-text);
 }
 
-.admin-message .quote-sender {
+.quote-step-admin .quote-sender {
   color: var(--paused-text);
 }
 
-.admin-message .quote-body {
+.quote-step-admin .quote-body {
   color: var(--bubble-text);
 }
 

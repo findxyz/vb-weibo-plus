@@ -7,7 +7,7 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from './api';
 import { buildMessageAskQuestion, DEFAULT_ASK_PROMPT, getMessageWeiboCard } from './message-ask';
 
@@ -19,7 +19,7 @@ type Props = {
   onAuthExpired: () => void;
 };
 
-export default function MessageAskPopover({
+function MessageAskPopover({
   message,
   disabled = false,
   disabledReason = '',
@@ -178,3 +178,5 @@ export default function MessageAskPopover({
     </Popover>
   );
 }
+
+export default memo(MessageAskPopover);

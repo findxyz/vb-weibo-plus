@@ -22,7 +22,7 @@ const GROUPS = [
     memberCount: 3,
     maxMember: 200,
     ownerId: 10,
-    admins: [],
+    admins: [1002],
     summary: '',
     groupType: 1,
     latestSenderName: '小大饼',
@@ -185,19 +185,26 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
     '那就换个说法',
   );
 
+  await expect(msg103.locator('.quote-step')).toHaveCount(2);
+  await expect(msg103.locator('.quote-step').nth(0)).not.toHaveClass(/quote-step-admin/);
+  await expect(msg103.locator('.quote-step').nth(1)).toHaveClass(/quote-step-admin/);
+  await expect(msg103.locator('.quote-step').nth(1).locator('.quote-block')).toHaveCSS(
+    'border-top-color',
+    'rgb(240, 199, 138)',
+  );
+  await expect(page.locator('[data-mid="102"]')).toHaveClass(/admin-message/);
+  await expect(page.locator('[data-mid="102"] .quote-step')).not.toHaveClass(/quote-step-admin/);
+
   const quoteStyles = await msg103.locator('.quote-block').evaluateAll((elements) =>
     elements.map((element) => {
       const style = getComputedStyle(element);
-      const body = element.querySelector('.quote-body');
       return {
         fontSize: style.fontSize,
-        bodyColor: body ? getComputedStyle(body).color : style.color,
       };
     }),
   );
   expect(quoteStyles[0].fontSize).toBe('14px');
   expect(quoteStyles[1].fontSize).toBe('14px');
-  expect(quoteStyles[0].bodyColor).toBe(quoteStyles[1].bodyColor);
 
   const msg104 = page.locator('[data-mid="104"]');
   await expect(msg104.locator('.quote-block')).toHaveCount(1);
