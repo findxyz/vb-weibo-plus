@@ -184,6 +184,47 @@ class MessageMapperTest {
     }
 
     @Test
+    void tolerates_array_annotations_and_empty_array_objects_from_upstream() throws Exception {
+        GroupMessagesResponse response =
+                objectMapper.readValue(
+                        """
+                        {
+                          "result": true,
+                          "messages": [
+                            {
+                              "id": 10,
+                              "type": 321,
+                              "time": 1718000000,
+                              "from_uid": 8,
+                              "from_user": [],
+                              "annotations": [],
+                              "attitude_info": []
+                            },
+                            {
+                              "id": 11,
+                              "type": 321,
+                              "media_type": 10,
+                              "time": 1718000001,
+                              "annotations": [{"video_pic_fid": "5302496155143676_cover"}]
+                            }
+                          ],
+                          "ts": 1718000002
+                        }
+                        """,
+                        GroupMessagesResponse.class);
+
+        MessageEntity first =
+                messageMapper.toMessageEntity(response.messages().get(0), 101, 2_000).orElseThrow();
+        MessageEntity second =
+                messageMapper.toMessageEntity(response.messages().get(1), 101, 2_000).orElseThrow();
+
+        assertThat(first.getSenderId()).isEqualTo(8);
+        assertThat(first.getVideoCoverFid()).isEmpty();
+        assertThat(response.messages().get(0).attitudeInfo()).isNull();
+        assertThat(second.getVideoCoverFid()).isEqualTo("5302496155143676_cover");
+    }
+
+    @Test
     void creates_local_media_placeholders_without_exposing_saved_references() {
         MessageEntity image =
                 new MessageEntity(

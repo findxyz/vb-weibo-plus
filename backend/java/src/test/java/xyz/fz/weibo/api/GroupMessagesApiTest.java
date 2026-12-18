@@ -2,6 +2,8 @@ package xyz.fz.weibo.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,14 +17,53 @@ import xyz.fz.weibo.client.WeiboConstants;
 import xyz.fz.weibo.client.WeiboHttpClient;
 import xyz.fz.weibo.client.exception.WeiboException;
 import xyz.fz.weibo.model.request.GroupAttitudeRequest;
+import xyz.fz.weibo.model.request.GroupMessagesRequest;
 import xyz.fz.weibo.model.request.GroupSendImageRequest;
 import xyz.fz.weibo.model.request.GroupSendMessageRequest;
+import xyz.fz.weibo.model.response.GroupMessagesResponse;
 import xyz.fz.weibo.model.response.GroupSendMessageResponse;
 
 @ExtendWith(MockitoExtension.class)
 class GroupMessagesApiTest {
 
     @Mock private WeiboHttpClient client;
+
+    @Test
+    void messages_deserializes_annotations_when_upstream_returns_arrays_or_objects() {
+        GroupMessagesApi api = new GroupMessagesApi(client, new ObjectMapper());
+        GroupMessagesRequest request = new GroupMessagesRequest(4761715839862414L, null);
+        String body =
+                """
+                {
+                  "result": true,
+                  "messages": [
+                    {"id": 1, "type": 321, "time": 1718000000, "annotations": []},
+                    {"id": 2, "type": 321, "time": 1718000001, "annotations": [{"webchat": 1}]},
+                    {"id": 3, "type": 321, "time": 1718000002, "annotations": [{"webchat": 1}, {"video_pic_fid": 5326071353316787}]},
+                    {"id": 4, "type": 321, "time": 1718000003, "annotations": {"video_pic_fid": "cover_1"}},
+                    {"id": 5, "type": 321, "time": 1718000004, "annotations": {"video_pic_fid": null}}
+                  ],
+                  "ts": 1718000005
+                }
+                """;
+        when(client.getForString(
+                        eq("https://api.weibo.com/webim/groupchat/query_messages.json"),
+                        anyMap(),
+                        eq(WeiboConstants.HEADERS_WEBIM),
+                        eq(true)))
+                .thenReturn(ResponseEntity.ok(body));
+
+        GroupMessagesResponse response = api.messages(request);
+
+        assertThat(response.result()).isTrue();
+        assertThat(response.messages()).hasSize(5);
+        assertThat(response.messages().get(0).annotations()).isNull();
+        assertThat(response.messages().get(1).annotations()).isNull();
+        assertThat(response.messages().get(2).annotations().videoPicFid())
+                .isEqualTo("5326071353316787");
+        assertThat(response.messages().get(3).annotations().videoPicFid()).isEqualTo("cover_1");
+        assertThat(response.messages().get(4).annotations().videoPicFid()).isNull();
+    }
 
     @Test
     void send_message_posts_form_to_send_endpoint_and_returns_deserialized_result() {
