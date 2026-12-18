@@ -1,3 +1,4 @@
+import Avatar from './Avatar';
 import MessageText from './MessageText';
 import type { ResolvedQuoteNode } from './message-quote';
 
@@ -33,7 +34,12 @@ export default function QuoteBlock({ quote }: Props) {
                 </span>
                 {item.sender ? (
                   <>
-                    <span className="quote-sender">{`@${item.sender}`}</span>
+                    <Avatar
+                      className="quote-avatar"
+                      name={item.sender}
+                      avatar={item.senderAvatar}
+                    />
+                    <span className="quote-sender">{item.sender}</span>
                     <span className="quote-separator">：</span>
                     <span className="quote-placeholder-text">{label}</span>
                   </>
@@ -49,13 +55,13 @@ export default function QuoteBlock({ quote }: Props) {
           <div key={key} className="quote-step">
             <span className="quote-timeline-dot" aria-hidden="true" />
             <div className="quote-block">
+              {item.sender && (
+                <div className="quote-header">
+                  <Avatar className="quote-avatar" name={item.sender} avatar={item.senderAvatar} />
+                  <span className="quote-sender">{item.sender}</span>
+                </div>
+              )}
               <div className="quote-line">
-                {item.sender && (
-                  <>
-                    <span className="quote-sender">{`@${item.sender}`}</span>
-                    <span className="quote-separator">：</span>
-                  </>
-                )}
                 <span className="quote-body">
                   <MessageText text={item.text} />
                 </span>

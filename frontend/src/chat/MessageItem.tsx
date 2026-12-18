@@ -33,6 +33,21 @@ const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
 const HIDDEN_CAPTIONS = new Set(['分享图片', '分享视频', '[动画表情]']);
 const SYSTEM_SENDER = '粉丝群';
 const WEIBO_CARD_TYPE = 14;
+const STICKER_FRAME_HEIGHT = 120;
+const STICKER_MIN_WIDTH = 72;
+const STICKER_MAX_WIDTH = 240;
+
+function fitStickerFrame(
+  width: number,
+  height: number,
+): { width: number; contained: boolean } | undefined {
+  if (!width || !height) return undefined;
+  const natural = Math.round((STICKER_FRAME_HEIGHT * width) / height);
+  return {
+    width: Math.min(STICKER_MAX_WIDTH, Math.max(STICKER_MIN_WIDTH, natural)),
+    contained: natural > STICKER_MAX_WIDTH || natural < STICKER_MIN_WIDTH,
+  };
+}
 
 function messageBody(
   message: ChatMessage,
@@ -211,6 +226,11 @@ export default function MessageItem({
   const [loadedVideoCoverSrc, setLoadedVideoCoverSrc] = useState<string>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loadedStickerSource, setLoadedStickerSource] = useState<string>();
+  const [stickerFrame, setStickerFrame] = useState<{
+    src: string;
+    width: number;
+    contained: boolean;
+  }>();
   const [failedImageSrc, setFailedImageSrc] = useState<string>();
   const [failedVideoCoverSrc, setFailedVideoCoverSrc] = useState<string>();
   const [imageRetryKey, setImageRetryKey] = useState(0);
@@ -233,6 +253,10 @@ export default function MessageItem({
   const videoCoverLoaded =
     Boolean(message.previewUrl) && loadedVideoCoverSrc === message.previewUrl;
   const videoFit = videoFrame && videoFrame.src === message.previewUrl ? videoFrame.fit : undefined;
+  const stickerFit =
+    isSticker && imageSource && stickerFrame && stickerFrame.src === imageSource
+      ? stickerFrame
+      : undefined;
 
   useEffect(() => {
     if (authRecoveryToken === handledRecoveryTokenRef.current) return;
@@ -309,6 +333,8 @@ export default function MessageItem({
                 ref={previewRef}
                 type="button"
                 className={isSticker ? 'media-preview sticker-preview' : 'media-preview'}
+                data-fit={stickerFit?.contained ? 'contain' : undefined}
+                style={stickerFit ? { width: `${stickerFit.width}px` } : undefined}
                 hidden={imageFailed}
                 aria-label="查看原图"
                 onClick={() =>
@@ -334,7 +360,20 @@ export default function MessageItem({
                       ? Boolean(imageSource && loadedStickerSource === imageSource)
                       : undefined
                   }
-                  onLoad={isSticker ? () => setLoadedStickerSource(imageSource) : undefined}
+                  onLoad={
+                    isSticker
+                      ? (event) => {
+                          if (imageSource) {
+                            const next = fitStickerFrame(
+                              event.currentTarget.naturalWidth,
+                              event.currentTarget.naturalHeight,
+                            );
+                            if (next) setStickerFrame({ src: imageSource, ...next });
+                            setLoadedStickerSource(imageSource);
+                          }
+                        }
+                      : undefined
+                  }
                   onError={() => {
                     if (imageSource) setFailedImageSrc(imageSource);
                   }}

@@ -14,6 +14,7 @@ export type ParsedQuote = {
 
 export type ResolvedQuoteNode = {
   sender: string | null;
+  senderAvatar?: string;
   text: string;
   isPlaceholder: boolean;
   nested: ResolvedQuoteNode | null;
@@ -143,6 +144,21 @@ function findSourceMessageInList(
   return fallbackMatch;
 }
 
+function findSenderAvatarInList(
+  messages: readonly ChatMessage[],
+  sender: string | null,
+): string | undefined {
+  const expected = sender?.trim();
+  if (!expected) return undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const candidate = messages[index];
+    if ((candidate.senderName ?? '').trim() !== expected) continue;
+    const avatar = candidate.senderAvatar?.trim();
+    if (avatar) return avatar;
+  }
+  return undefined;
+}
+
 function resolveQuoteNode(
   node: ParsedQuote,
   boundary: { createdAt: number; mid: number },
@@ -165,6 +181,8 @@ function resolveQuoteNode(
 
   const nextBoundary = source ? { createdAt: source.createdAt, mid: source.mid } : boundary;
   const effectiveSender = node.sender || source?.senderName?.trim() || null;
+  const senderAvatar =
+    source?.senderAvatar?.trim() || findSenderAvatarInList(messages, effectiveSender);
 
   let child: ResolvedQuoteNode | null = null;
   if (node.nested.nested) {
@@ -186,6 +204,7 @@ function resolveQuoteNode(
 
   return {
     sender: effectiveSender,
+    senderAvatar,
     text: displayText,
     isPlaceholder: !child && isMediaPlaceholderQuote(displayText),
     nested: child,

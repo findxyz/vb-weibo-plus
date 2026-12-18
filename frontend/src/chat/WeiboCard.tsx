@@ -401,10 +401,12 @@ function WeiboContent({
   gid,
   mid,
   retweeted,
+  href,
   onOpenImage,
   authRecoveryToken = 0,
 }: WeiboReference & {
   status: WeiboStatus;
+  href?: string;
   onOpenImage: (selection: ImageSelection) => void;
   authRecoveryToken?: number;
 }) {
@@ -417,7 +419,8 @@ function WeiboContent({
     staleTime: Infinity,
   });
   const preview = (status.text ?? '').replace(/<[^>]+>/g, '').trim();
-  const text = needsLongText ? (longText.data ?? preview) : preview;
+  const rawText = needsLongText ? (longText.data ?? preview) : preview;
+  const text = rawText.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
   const bizVideoCount = status.biz_ids?.filter((bid) => String(bid) === '230444').length ?? 0;
   const hasSingleVideoSignal =
     status.page_info?.object_type === 'video' ||
@@ -444,12 +447,26 @@ function WeiboContent({
   }));
   const isMixedMedia = videoCount >= 2 || (videoCount >= 1 && images.length > 0);
 
+  const showHeader = Boolean(author) || (!retweeted && Boolean(href));
+
   return (
     <>
-      {author && (
+      {showHeader && (
         <div className="weibo-card-header">
-          <Avatar className="weibo-card-avatar" name={author} avatar={avatar} />
-          <div className="weibo-card-author">{author}</div>
+          <div className="weibo-card-header-main">
+            {author && (
+              <>
+                <Avatar className="weibo-card-avatar" name={author} avatar={avatar} />
+                <div className="weibo-card-author">{author}</div>
+              </>
+            )}
+            {!retweeted && <span className="weibo-card-badge">微博</span>}
+          </div>
+          {!retweeted && href && (
+            <a className="weibo-card-link" href={href} target="_blank" rel="noopener noreferrer">
+              查看微博
+            </a>
+          )}
         </div>
       )}
       {text && (
@@ -537,6 +554,7 @@ export default function WeiboCard({
         gid={gid}
         mid={mid}
         retweeted={false}
+        href={href}
         onOpenImage={onOpenImage}
         authRecoveryToken={authRecoveryToken}
       />
@@ -551,11 +569,6 @@ export default function WeiboCard({
             authRecoveryToken={authRecoveryToken}
           />
         </div>
-      )}
-      {href && (
-        <a className="weibo-card-link" href={href} target="_blank" rel="noopener noreferrer">
-          查看微博
-        </a>
       )}
     </div>
   );

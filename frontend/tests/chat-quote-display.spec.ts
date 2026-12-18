@@ -70,6 +70,14 @@ async function mockBaseRoutes(page: Page) {
     (route) => route.fulfill({ json: [] }),
   );
   await page.route(
+    (url) => url.pathname === '/chat/image',
+    (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>',
+      }),
+  );
+  await page.route(
     (url) => url.pathname === '/chat/qa/sessions',
     (route) => route.fulfill({ json: { items: [], page: 1, size: 50, total: 0, hasMore: false } }),
   );
@@ -84,7 +92,7 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
       gid: 1,
       senderId: 1001,
       senderName: '小大饼',
-      senderAvatar: '',
+      senderAvatar: 'https://example.test/avatar-xiaodabing.jpg',
       createdAt: Date.parse('2026-12-18T02:57:29Z'),
       text: '气死我了，又吵架了',
       msgTypeName: '普通消息',
@@ -95,7 +103,7 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
       gid: 1,
       senderId: 1002,
       senderName: '叫行政的上楼',
-      senderAvatar: '',
+      senderAvatar: 'https://example.test/avatar-xingzheng.jpg',
       createdAt: Date.parse('2026-12-18T03:10:49Z'),
       text: '「@小大饼:气死我了，又吵架了」\n- - - - - - - - - - - - - - -\n@小大饼 怎么回事啊',
       msgTypeName: '普通消息',
@@ -119,7 +127,7 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
       senderName: '路人甲',
       senderAvatar: '',
       createdAt: Date.parse('2026-12-18T03:15:00Z'),
-      text: '「图片」\n- - - - - - - - - - - - - - -\n这张图不错',
+      text: '「@小大饼:图片」\n- - - - - - - - - - - - - - -\n这张图不错',
       msgTypeName: '普通消息',
       mediaType: 0,
     },
@@ -159,11 +167,19 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
   await expect(msg103.locator('.quote-timeline')).toHaveCount(1);
   await expect(msg103.locator('.quote-block')).toHaveCount(2);
   await expect(msg103.locator('.quote-block .quote-block')).toHaveCount(0);
-  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-sender')).toHaveText(
-    '@小大饼',
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-header .quote-sender')).toHaveText(
+    '小大饼',
   );
-  await expect(msg103.locator('.quote-block').nth(1).locator('.quote-sender')).toHaveText(
-    '@叫行政的上楼',
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-avatar img')).toHaveAttribute(
+    'src',
+    /avatar-xiaodabing\.jpg/,
+  );
+  await expect(msg103.locator('.quote-block').nth(1).locator('.quote-header .quote-sender')).toHaveText(
+    '叫行政的上楼',
+  );
+  await expect(msg103.locator('.quote-block').nth(1).locator('.quote-avatar img')).toHaveAttribute(
+    'src',
+    /avatar-xingzheng\.jpg/,
   );
   await expect(msg103.locator('.quote-reply-step > .bubble.quote-reply-body')).toHaveText(
     '那就换个说法',
@@ -185,7 +201,14 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
 
   const msg104 = page.locator('[data-mid="104"]');
   await expect(msg104.locator('.quote-block')).toHaveCount(1);
-  await expect(msg104.locator('.quote-block-placeholder')).toContainText('引用：图片');
+  await expect(msg104.locator('.quote-block-placeholder .quote-sender')).toHaveText('小大饼');
+  await expect(msg104.locator('.quote-block-placeholder .quote-avatar img')).toHaveAttribute(
+    'src',
+    /avatar-xiaodabing\.jpg/,
+  );
+  await expect(msg104.locator('.quote-block-placeholder')).toContainText('图片');
+  await expect(page.locator('[data-mid="105"] .quote-header')).toHaveCount(0);
+  await expect(page.locator('[data-mid="105"] .quote-avatar')).toHaveCount(0);
   await expect(page.locator('.quote-jump-button')).toHaveCount(0);
 
   const msg105QuoteBox = await page.locator('[data-mid="105"] .quote-block').boundingBox();

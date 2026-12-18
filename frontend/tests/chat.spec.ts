@@ -1059,7 +1059,10 @@ test('chat_reserves_gif_sticker_space_before_the_image_loads', async ({ page }) 
     await expect(image).toHaveJSProperty('naturalWidth', 200);
     await expect(image).toHaveCSS('transition-property', 'opacity');
     await expect(image).toHaveCSS('opacity', '1');
-    expect(await preview.boundingBox()).toEqual(before);
+    const after = (await preview.boundingBox())!;
+    expect(after.y).toBe(before.y);
+    expect(after.height).toBe(before.height);
+    expect(after.width).toBe(240);
     expect((await nextMessage.boundingBox())!.y).toBe(nextBefore.y);
   } finally {
     releaseGif();
@@ -1481,14 +1484,18 @@ test('chat_renders_file_downloads_and_weibo_share_cards', async ({ page }) => {
   await expect(page.locator('[data-mid="1"] .bubble')).toHaveText('说明.txt');
 
   const card = page.locator('[data-mid="2"] .weibo-card');
-  await expect(card.locator('.weibo-card-author')).toHaveText('原作者');
+  await expect(card.locator('.weibo-card-header .weibo-card-author')).toHaveText('原作者');
+  await expect(card.locator('.weibo-card-header .weibo-card-badge')).toHaveText('微博');
   await expect(card.locator('.weibo-card-summary')).toHaveText(`正文${'字'.repeat(120)}完整结尾。`);
-  await expect(card.locator('.weibo-card-link')).toHaveAttribute(
+  await expect(card.locator('.weibo-card-header .weibo-card-link')).toHaveAttribute(
     'href',
     'https://weibo.com/1/share',
   );
-  await expect(card.locator('.weibo-card-link')).toHaveAttribute('rel', 'noopener noreferrer');
-  await expect(card.locator('.weibo-card-link')).toHaveText('查看微博');
+  await expect(card.locator('.weibo-card-header .weibo-card-link')).toHaveAttribute(
+    'rel',
+    'noopener noreferrer',
+  );
+  await expect(card.locator('.weibo-card-header .weibo-card-link')).toHaveText('查看微博');
 
   await expect(page.locator('[data-mid="3"] .weibo-card-author')).toHaveText('另一个人');
   await expect(page.locator('[data-mid="3"] .weibo-card-link')).toHaveCount(0);

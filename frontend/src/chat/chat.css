@@ -527,7 +527,8 @@ h1 {
 .group-avatar,
 .main-group-avatar,
 .message-avatar,
-.weibo-card-avatar {
+.weibo-card-avatar,
+.quote-avatar {
   position: relative;
   flex: none;
   display: grid;
@@ -541,7 +542,8 @@ h1 {
 .group-avatar img,
 .main-group-avatar img,
 .message-avatar img,
-.weibo-card-avatar img {
+.weibo-card-avatar img,
+.quote-avatar img {
   display: block;
   width: 100%;
   height: 100%;
@@ -1458,25 +1460,51 @@ h1 {
   text-decoration: underline;
 }
 
+.weibo-card {
+  padding: 10px 12px 11px;
+  border-top: 2px solid var(--border-strong);
+}
+
 .weibo-card-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.weibo-card-header-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .weibo-card .weibo-card-author {
-  color: #333333;
-  font-weight: 600;
+  color: var(--sidebar-text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.weibo-card-badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--row-line);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--filter-text);
+  font-size: 11px;
+  line-height: 1.3;
 }
 
 .weibo-card-avatar {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   border: 1px solid var(--avatar-border-sm);
   border-radius: var(--radius-md);
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .weibo-card-pictures {
@@ -1728,19 +1756,50 @@ h1 {
 }
 
 .weibo-card-retweet {
-  margin-bottom: 8px;
-  padding: 8px;
-  border: 1px solid var(--bubble-border);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  margin-top: 8px;
+  margin-bottom: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--row-line);
+  border-radius: var(--radius-sm);
+  background: var(--bar-bg);
+}
+
+.weibo-card-retweet .weibo-card-header {
+  margin-bottom: 4px;
+}
+
+.weibo-card-retweet .weibo-card-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.weibo-card-retweet .weibo-card-author {
+  font-size: 12px;
+  line-height: 1.25;
 }
 
 .weibo-card .weibo-card-summary {
-  margin-bottom: 6px;
-  color: #555555;
+  margin-bottom: 8px;
+  color: var(--bubble-text);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.6;
   word-break: break-word;
+}
+
+.weibo-card-retweet .weibo-card-summary {
+  margin-bottom: 6px;
+  color: var(--filter-text);
+  line-height: 1.56;
+}
+
+.weibo-card .weibo-card-summary:last-child,
+.weibo-card .weibo-card-pictures:last-child,
+.weibo-card .weibo-card-mixed:last-child,
+.weibo-card .weibo-card-video-cover:last-child {
+  margin-bottom: 0;
 }
 
 .weibo-card-retry {
@@ -1759,9 +1818,15 @@ h1 {
 }
 
 .weibo-card .weibo-card-link {
+  flex: none;
   color: var(--link);
-  font-size: 14px;
+  font-size: 12px;
+  line-height: 1.3;
   text-decoration: none;
+}
+
+.weibo-card .weibo-card-link::after {
+  content: " ↗";
 }
 
 .weibo-card .weibo-card-link:hover {
@@ -1831,7 +1896,8 @@ h1 {
 
 .media-preview.sticker-preview {
   width: 120px;
-  aspect-ratio: 1;
+  height: 120px;
+  max-width: min(240px, 70vw);
   background: var(--surface-subtle);
 }
 
@@ -1840,8 +1906,12 @@ h1 {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: scale-down;
+  object-fit: cover;
   opacity: 0;
+}
+
+.media-preview.sticker-preview[data-fit="contain"] img {
+  object-fit: contain;
 }
 
 .sticker-preview img[data-loaded="true"] {
@@ -3452,6 +3522,22 @@ h1 {
   color: var(--filter-text);
 }
 
+.quote-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.quote-avatar {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--avatar-border-sm);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  line-height: 1;
+}
+
 .quote-line {
   color: var(--filter-text);
   white-space: pre-wrap;
@@ -3459,7 +3545,9 @@ h1 {
 
 .quote-sender {
   color: var(--sidebar-text);
+  font-size: 12px;
   font-weight: 700;
+  line-height: 1.25;
 }
 
 .quote-separator {
