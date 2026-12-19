@@ -2,6 +2,7 @@ import { memo, useCallback, useRef, useState } from 'react';
 import {
   useAbortController,
   useAfterLayout,
+  useDialogBackdropDismiss,
   useDocumentEvent,
   useLifecycleCleanup,
 } from '../shared/runtime';
@@ -109,6 +110,26 @@ function DreamLauncherInner() {
 
   useDocumentEvent('scroll', hidePopover, hoverActive || Boolean(entry), true, true);
 
+  useDocumentEvent(
+    'pointerdown',
+    (event) => {
+      if (event.button !== 0) return;
+      if (popoverRef.current?.contains(event.target as Node)) return;
+      hidePopover();
+    },
+    Boolean(entry),
+  );
+
+  useDocumentEvent(
+    'keydown',
+    (event) => {
+      if (event.key === 'Escape') hidePopover();
+    },
+    Boolean(entry),
+  );
+
+  const backdropDismiss = useDialogBackdropDismiss(() => dialogRef.current?.close());
+
   function openGame() {
     if (!entry) return;
     const url = entry.url;
@@ -146,6 +167,7 @@ function DreamLauncherInner() {
         ref={dialogRef}
         className="dream-dialog"
         aria-labelledby="dream-title"
+        {...backdropDismiss}
         onClose={() => {
           if (frameRef.current) frameRef.current.src = 'about:blank';
         }}

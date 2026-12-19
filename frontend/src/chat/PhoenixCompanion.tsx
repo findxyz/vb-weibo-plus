@@ -217,6 +217,7 @@ function PhoenixCompanionInner({ gid, groupTitle, ref, onAvailabilityChange }: P
   const stageRef = useRef<QaStage>('idle');
   const sessionIdRef = useRef<string | null>(null);
   const openRef = useRef(false);
+  const companionRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const agentMenuRef = useRef<HTMLDivElement>(null);
@@ -247,6 +248,19 @@ function PhoenixCompanionInner({ gid, groupTitle, ref, onAvailabilityChange }: P
       setAgentMenuOpen(false);
     },
     agentMenuOpen,
+  );
+
+  useDocumentEvent(
+    'pointerdown',
+    (event) => {
+      if (event.button !== 0) return;
+      const target = event.target as Node;
+      if (companionRef.current?.contains(target)) return;
+      setAgentMenuOpen(false);
+      setSidebarOpen(false);
+      setOpen(false);
+    },
+    open,
   );
 
   useWindowEvent(
@@ -765,7 +779,7 @@ function PhoenixCompanionInner({ gid, groupTitle, ref, onAvailabilityChange }: P
     : (displayAgent?.name ?? '选择智能体');
 
   return (
-    <div className="phoenix-companion" data-pose={activePose} data-stage={stage}>
+    <div ref={companionRef} className="phoenix-companion" data-pose={activePose} data-stage={stage}>
       {open && (
         <section
           className="phoenix-qa-dialog"

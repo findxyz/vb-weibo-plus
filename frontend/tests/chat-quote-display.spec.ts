@@ -1,13 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import { startTestVite, type TestViteHandle } from './helpers/vite';
 
-let vite: ViteDevServer;
+let vite: TestViteHandle;
 let baseUrl: string;
 
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
-  baseUrl = vite.resolvedUrls!.local[0];
+  vite = await startTestVite();
+  baseUrl = vite.baseUrl;
 });
 
 test.afterAll(async () => {
@@ -167,16 +166,16 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
   await expect(msg103.locator('.quote-timeline')).toHaveCount(1);
   await expect(msg103.locator('.quote-block')).toHaveCount(2);
   await expect(msg103.locator('.quote-block .quote-block')).toHaveCount(0);
-  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-header .quote-sender')).toHaveText(
-    '小大饼',
-  );
+  await expect(
+    msg103.locator('.quote-block').nth(0).locator('.quote-header .quote-sender'),
+  ).toHaveText('小大饼');
   await expect(msg103.locator('.quote-block').nth(0).locator('.quote-avatar img')).toHaveAttribute(
     'src',
     /avatar-xiaodabing\.jpg/,
   );
-  await expect(msg103.locator('.quote-block').nth(1).locator('.quote-header .quote-sender')).toHaveText(
-    '叫行政的上楼',
-  );
+  await expect(
+    msg103.locator('.quote-block').nth(1).locator('.quote-header .quote-sender'),
+  ).toHaveText('叫行政的上楼');
   await expect(msg103.locator('.quote-block').nth(1).locator('.quote-avatar img')).toHaveAttribute(
     'src',
     /avatar-xingzheng\.jpg/,

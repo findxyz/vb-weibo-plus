@@ -7,7 +7,7 @@ export {
   useObjectUrl,
   useRevokeObjectUrl,
 } from './async';
-export { useModalDialog } from './dialog';
+export { useDialogBackdropDismiss, useModalDialog } from './dialog';
 export { useDocumentEvent, useEscapeKey, useWindowEvent } from './events';
 export {
   useFeedLayout,

@@ -308,7 +308,6 @@ function PostSearch({
     <Dialog
       open={open}
       container={document.body}
-      closeOnOutsidePress={false}
       onOpenChange={(next) => {
         if (!next) {
           closeDialog();

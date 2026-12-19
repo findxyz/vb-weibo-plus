@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
 import type { PostCommentPage, PostList } from '../src/post/queries';
+import { startTestVite, type TestViteHandle } from './helpers/vite';
 
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0s0AAAAASUVORK5CYII=',
   'base64',
 );
 
-let vite: ViteDevServer;
+let vite: TestViteHandle;
 let baseUrl: string;
 let commentRequests: string[];
 let replyRequests: string[];
@@ -17,9 +17,8 @@ let rootPages: Record<string, PostCommentPage>;
 let replyPages: Record<string, PostCommentPage>;
 
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
-  baseUrl = vite.resolvedUrls!.local[0];
+  vite = await startTestVite();
+  baseUrl = vite.baseUrl;
 });
 
 test.afterAll(async () => {

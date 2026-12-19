@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 're
 import { calendarMonthsAgo, localDateValue, shanghaiToday, toQueryDateTime } from '../shared/date';
 import {
   useAbortController,
+  useDialogBackdropDismiss,
   useModalDialog,
   useScrollAnchor,
   useScrollTargetCentering,
@@ -367,11 +368,14 @@ function HistoryDialog({ gid, group, admins: passedAdmins, open, onClose, onAuth
     }
   }
 
+  const backdropDismiss = useDialogBackdropDismiss(requestClose);
+
   return (
     <dialog
       ref={dialogRef}
       className="history-dialog"
       aria-labelledby="history-title"
+      {...backdropDismiss}
       onClose={(event) => {
         if (event.target === event.currentTarget) handleDialogClose();
       }}

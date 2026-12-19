@@ -13,15 +13,7 @@ type Props = {
   footer?: ReactNode;
 };
 
-function GroupList({
-  groups,
-  selectedGid,
-  pending,
-  failed,
-  onSelect,
-  onRetry,
-  footer,
-}: Props) {
+function GroupList({ groups, selectedGid, pending, failed, onSelect, onRetry, footer }: Props) {
   const [keyword, setKeyword] = useState('');
   const normalized = keyword.trim().toLowerCase();
   const autoCaptureCount = groups.filter((group) => group.autoCapture).length;

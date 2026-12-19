@@ -33,7 +33,7 @@ export function useScrollTargetCentering(
     const pendingImages = new Set<HTMLImageElement>();
     for (const image of container.querySelectorAll('img')) {
       if (
-        !image.complete &&
+        (!image.complete || image.naturalWidth === 0) &&
         (target.contains(image) ||
           Boolean(image.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
       ) {

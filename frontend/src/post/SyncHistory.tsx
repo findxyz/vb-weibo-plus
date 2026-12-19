@@ -146,7 +146,6 @@ export default function SyncHistory({
       <Dialog
         open={open && Boolean(blogger)}
         container={document.body}
-        closeOnOutsidePress={false}
         onOpenChange={(next, details) => {
           if (next) {
             if (!blogger) {

@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
 import type { PostList } from '../src/post/queries';
+import { startTestVite, type TestViteHandle } from './helpers/vite';
 
-let vite: ViteDevServer;
+let vite: TestViteHandle;
 let baseUrl: string;
 let reads: string[];
 let writes: string[];
@@ -11,9 +11,8 @@ let count: number;
 let posts: PostList;
 
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
-  baseUrl = vite.resolvedUrls!.local[0];
+  vite = await startTestVite();
+  baseUrl = vite.baseUrl;
 });
 
 test.afterAll(async () => {

@@ -1,13 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import { startTestVite, type TestViteHandle } from './helpers/vite';
 
-let vite: ViteDevServer;
+let vite: TestViteHandle;
 let baseUrl: string;
 
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
-  baseUrl = vite.resolvedUrls!.local[0];
+  vite = await startTestVite();
+  baseUrl = vite.baseUrl;
 });
 
 test.afterAll(async () => {
@@ -160,12 +159,12 @@ test('chat_attitudes_toggle_existing_add_from_picker_and_rollback_on_failure', a
   await goodChip.click();
   await expect(goodChip).toHaveText('3');
   await expect(goodChip).toHaveAttribute('aria-pressed', 'true');
-  expect(writes.at(-1)).toBe('gid=1&mid=102&attitude=good&selected=true');
+  await expect.poll(() => writes.at(-1)).toBe('gid=1&mid=102&attitude=good&selected=true');
 
   await goodChip.click();
   await expect(goodChip).toHaveText('2');
   await expect(goodChip).toHaveAttribute('aria-pressed', 'false');
-  expect(writes.at(-1)).toBe('gid=1&mid=102&attitude=good&selected=false');
+  await expect.poll(() => writes.at(-1)).toBe('gid=1&mid=102&attitude=good&selected=false');
 
   const messageBox = await page.locator('[data-mid="102"]').boundingBox();
   expect(messageBox).not.toBeNull();
@@ -185,7 +184,9 @@ test('chat_attitudes_toggle_existing_add_from_picker_and_rollback_on_failure', a
   const clapChip = page.locator('[data-mid="102"] .attitude-chip[title="鼓掌"]');
   await expect(clapChip).toHaveText('1');
   await expect(clapChip).toHaveAttribute('aria-pressed', 'true');
-  expect(writes.at(-1)).toBe('gid=1&mid=102&attitude=%E9%BC%93%E6%8E%8C&selected=true');
+  await expect
+    .poll(() => writes.at(-1))
+    .toBe('gid=1&mid=102&attitude=%E9%BC%93%E6%8E%8C&selected=true');
 
   writeStatus = 502;
   await clapChip.click();

@@ -2,7 +2,8 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  workers: 1,
+  globalSetup: './tests/helpers/global-setup.ts',
+  workers: 6,
   reporter: 'list',
   use: {
     channel: process.env.PREVIEW_BROWSER_CHANNEL,

@@ -1,6 +1,11 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { shanghaiToday } from '../shared/date';
-import { useAbortController, useModalDialog, useTransientState } from '../shared/runtime';
+import {
+  useAbortController,
+  useDialogBackdropDismiss,
+  useModalDialog,
+  useTransientState,
+} from '../shared/runtime';
 import {
   fetchAnalyses,
   fetchAnalysis,
@@ -223,11 +228,14 @@ function AnalysisDialog({ gid, group, open, onClose, onAuthExpired }: Props) {
     }
   }
 
+  const backdropDismiss = useDialogBackdropDismiss(requestClose);
+
   return (
     <dialog
       ref={dialogRef}
       className="analysis-dialog"
       aria-labelledby="analysis-title"
+      {...backdropDismiss}
       onClose={handleDialogClose}
     >
       {open && (
