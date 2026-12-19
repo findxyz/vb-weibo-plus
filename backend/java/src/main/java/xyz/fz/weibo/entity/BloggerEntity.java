@@ -55,18 +55,6 @@ public class BloggerEntity {
         this.updatedAt = updatedAt;
     }
 
-    public void refreshMetadata(BloggerEntity source) {
-        screenName = source.screenName;
-        avatar = source.avatar;
-        profileUrl = source.profileUrl;
-        verified = source.verified;
-        updatedAt = source.updatedAt;
-    }
-
-    public void setLatestPostId(long latestPostId) {
-        this.latestPostId = latestPostId;
-    }
-
     public Long getUid() {
         return uid;
     }

@@ -66,21 +66,6 @@ public class WeiboCookieHolder {
         return jar.copy();
     }
 
-    public boolean hasSsoCookies() {
-        return jar.hasSsoCookies(Instant.now().getEpochSecond());
-    }
-
-    public boolean shouldProactivelyRenewSso() {
-        return jar.shouldProactivelyRenewSso(Instant.now().getEpochSecond());
-    }
-
-    public void set(String cookie) {
-        String normalized = cookie == null ? "" : cookie.replace("\n", "").replace("\r", "").trim();
-        this.cookie = normalized;
-        this.jar = WeiboCookieJar.fromRawHeader(normalized);
-        persistText(normalized);
-    }
-
     public void setCookies(List<StoredCookie> cookies) {
         WeiboCookieJar nextJar = new WeiboCookieJar(cookies);
         this.jar = nextJar;

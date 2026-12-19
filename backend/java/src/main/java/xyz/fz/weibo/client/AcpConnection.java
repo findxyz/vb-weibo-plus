@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import xyz.fz.weibo.VisibleForTesting;
 import xyz.fz.weibo.client.exception.WeiboException;
 
 final class AcpConnection {
@@ -443,6 +444,7 @@ final class AcpConnection {
         return result;
     }
 
+    @VisibleForTesting
     static String paragraphBreakSeparator(String existing, String next) {
         return paragraphBreakSeparator(updateTrailingNewlines(0, existing), next);
     }

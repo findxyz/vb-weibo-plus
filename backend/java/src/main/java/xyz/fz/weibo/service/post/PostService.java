@@ -226,7 +226,7 @@ public class PostService {
                         0,
                         null);
         try {
-            taskExecutor.execute(() -> captureRange(uid, startMillis, endMillis, true));
+            taskExecutor.execute(() -> captureRange(uid, startMillis, endMillis));
             return true;
         } catch (TaskRejectedException error) {
             rangeStatus = previous;
@@ -239,29 +239,12 @@ public class PostService {
         return rangeStatus;
     }
 
-    public SaveResult saveByRange(long uid, long startMillis, long endMillis) {
-        if (!reserveRange()) {
-            log.warn("博主 {} 历史同步跳过：已有同步任务在运行。", uid);
-            return new SaveResult(0, 0, 0);
-        }
-        try {
-            validateRange(uid, startMillis, endMillis);
-            return captureRange(uid, startMillis, endMillis, false);
-        } finally {
-            releaseRange();
-        }
-    }
-
     private synchronized boolean reserveRange() {
         if (rangeRunning) {
             return false;
         }
         rangeRunning = true;
         return true;
-    }
-
-    private synchronized void releaseRange() {
-        rangeRunning = false;
     }
 
     private static void validateRange(long uid, long startMillis, long endMillis) {
@@ -311,7 +294,7 @@ public class PostService {
         return "处理或保存微博失败。";
     }
 
-    private SaveResult captureRange(long uid, long startMillis, long endMillis, boolean tracked) {
+    private void captureRange(long uid, long startMillis, long endMillis) {
         int fetched = 0;
         int inserted = 0;
         int ignored = 0;
@@ -325,9 +308,7 @@ public class PostService {
             log.info("博主 {} 历史同步开始：范围 {} ~ {}", uid, firstDate, lastDate);
             for (LocalDate date = firstDate; !date.isAfter(lastDate); date = date.plusDays(1)) {
                 currentDate = date;
-                if (tracked) {
-                    updateRange(Phase.RUNNING, date, fetched, inserted, null);
-                }
+                updateRange(Phase.RUNNING, date, fetched, inserted, null);
                 long dayStartMillis =
                         date.equals(firstDate)
                                 ? startMillis
@@ -395,10 +376,7 @@ public class PostService {
             } else {
                 log.info("博主 {} 历史同步完成：拉取 {} 条，无新增。", uid, fetched);
             }
-            if (tracked) {
-                finishRange(Phase.SUCCEEDED, currentDate, fetched, inserted, null);
-            }
-            return new SaveResult(fetched, inserted, ignored);
+            finishRange(Phase.SUCCEEDED, currentDate, fetched, inserted, null);
         } catch (RuntimeException e) {
             log.atWarn()
                     .setCause(e)
@@ -407,11 +385,7 @@ public class PostService {
                     .addArgument(lastDate)
                     .addArgument(e::getMessage)
                     .log("博主 {} 历史同步失败：范围 {} ~ {}，error = {}");
-            if (tracked) {
-                finishRange(Phase.FAILED, currentDate, fetched, inserted, rangeFailureReason(e));
-                return new SaveResult(fetched, inserted, ignored);
-            }
-            throw e;
+            finishRange(Phase.FAILED, currentDate, fetched, inserted, rangeFailureReason(e));
         }
     }
 
@@ -483,11 +457,6 @@ public class PostService {
                 "thumbnail".equals(variant) ? picture.thumbnail().url() : picture.original().url();
         requireMediaReference(reference);
         return downloadMedia(reference);
-    }
-
-    public <T> T streamPostVideo(
-            String mblogId, boolean retweeted, String range, ResponseExtractor<T> extractor) {
-        return streamPostVideo(mblogId, retweeted, 0, range, extractor);
     }
 
     public <T> T streamPostVideo(

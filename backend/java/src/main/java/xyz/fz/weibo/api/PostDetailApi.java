@@ -53,10 +53,6 @@ public class PostDetailApi {
         }
     }
 
-    public <T> T streamVideo(String id, String range, ResponseExtractor<T> extractor) {
-        return streamVideo(id, 0, range, extractor);
-    }
-
     public <T> T streamVideo(
             String id, int videoIndex, String range, ResponseExtractor<T> extractor) {
         JsonNode detail = query(id);

@@ -20,6 +20,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import xyz.fz.weibo.VisibleForTesting;
 import xyz.fz.weibo.client.exception.WeiboException;
 
 @Component
@@ -135,6 +136,7 @@ public class AcpAgentClient implements QaAgentClient {
         }
     }
 
+    @VisibleForTesting
     int activeConnectionCount() {
         return connections.size();
     }

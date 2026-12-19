@@ -60,10 +60,6 @@ public class GroupQaTurnEntity {
         return id;
     }
 
-    public String getSessionId() {
-        return sessionId;
-    }
-
     public String getQuestion() {
         return question;
     }

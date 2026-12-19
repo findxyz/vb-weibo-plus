@@ -418,7 +418,7 @@
       <property name="id" value="TestMethodName"/>
       <property name="query" value="//METHOD_DEF[
                                      not(./MODIFIERS/ANNOTATION//IDENT[
-                                       contains(@text, 'Test')
+                                       (contains(@text, 'Test') and @text!='VisibleForTesting')
                                        or @text='BeforeEach'
                                        or @text='AfterEach'
                                        or @text='BeforeAll'

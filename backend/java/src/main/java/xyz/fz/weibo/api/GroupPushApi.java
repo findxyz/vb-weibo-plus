@@ -175,10 +175,6 @@ public class GroupPushApi {
         send(webSocket, connect);
     }
 
-    public void closeConnection() {
-        closeCurrent();
-    }
-
     @PreDestroy
     public void close() {
         closeCurrent();

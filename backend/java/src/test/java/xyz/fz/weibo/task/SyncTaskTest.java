@@ -7,6 +7,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -105,7 +106,7 @@ class SyncTaskTest {
         syncTask.openWebSocket();
 
         verify(chatService).openWebSocket();
-        verify(chatService, never()).closeWebSocket();
+        verifyNoMoreInteractions(chatService);
     }
 
     @Test

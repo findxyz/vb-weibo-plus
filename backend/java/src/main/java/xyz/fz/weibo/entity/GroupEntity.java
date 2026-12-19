@@ -80,18 +80,6 @@ public class GroupEntity {
         this.updatedAt = updatedAt;
     }
 
-    public void refreshMetadata(GroupEntity source) {
-        name = source.name;
-        avatar = source.avatar;
-        memberCount = source.memberCount;
-        maxMember = source.maxMember;
-        ownerId = source.ownerId;
-        adminsJson = source.adminsJson;
-        summary = source.summary;
-        groupType = source.groupType;
-        updatedAt = source.updatedAt;
-    }
-
     public Long getGid() {
         return gid;
     }

@@ -132,12 +132,10 @@ class ChatServiceTest {
     }
 
     @Test
-    void websocket_controls_delegate_to_push_client() {
+    void websocket_open_delegates_to_push_client() {
         chatService.openWebSocket();
-        chatService.closeWebSocket();
 
         verify(pushApi).open();
-        verify(pushApi).closeConnection();
     }
 
     @Test
@@ -1381,9 +1379,9 @@ class ChatServiceTest {
         var image = new MediaBinary(new byte[] {1, 2}, "image/jpeg");
         when(imageProxyService.fetch(url)).thenReturn(image);
 
-        assertThat(chatService.queryMessageWeiboCover(1, 100, true))
+        assertThat(chatService.queryMessageWeiboCover(1, 100, true, 0))
                 .isEqualTo(new WeiboVideoCover(image, pageUrl));
-        assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false))
+        assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false, 0))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(imageProxyService).fetch(url);
     }
@@ -1423,9 +1421,9 @@ class ChatServiceTest {
         var image = new MediaBinary(new byte[] {3, 4}, "image/jpeg");
         when(imageProxyService.fetch(url)).thenReturn(image);
 
-        assertThat(chatService.queryMessageWeiboCover(1, 100, true))
+        assertThat(chatService.queryMessageWeiboCover(1, 100, true, 0))
                 .isEqualTo(new WeiboVideoCover(image, pageUrl));
-        assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false))
+        assertThatThrownBy(() -> chatService.queryMessageWeiboCover(1, 100, false, 0))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(imageProxyService).fetch(url);
     }

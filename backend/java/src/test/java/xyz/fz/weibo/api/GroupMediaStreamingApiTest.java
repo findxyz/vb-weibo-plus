@@ -19,6 +19,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import xyz.fz.weibo.client.WeiboConstants;
 import xyz.fz.weibo.client.WeiboCookieHolder;
+import xyz.fz.weibo.client.WeiboCookieJar;
 import xyz.fz.weibo.client.WeiboHttpClient;
 import xyz.fz.weibo.config.NoOpResponseErrorHandler;
 import xyz.fz.weibo.model.request.GroupMediaRequest;
@@ -35,7 +36,8 @@ class GroupMediaStreamingApiTest {
         WeiboCookieHolder credentialHolder = new WeiboCookieHolder();
         ReflectionTestUtils.setField(
                 credentialHolder, "cookieFile", tempDir.resolve("credential.txt").toString());
-        credentialHolder.set("SUB=current-credential");
+        credentialHolder.setCookies(
+                WeiboCookieJar.fromRawHeader("SUB=current-credential").snapshot());
         GroupMediaApi api =
                 new GroupMediaApi(
                         new WeiboHttpClient(restTemplate, credentialHolder, new ObjectMapper()),

@@ -136,10 +136,6 @@ public class ChatService {
         pushApi.open();
     }
 
-    public void closeWebSocket() {
-        pushApi.closeConnection();
-    }
-
     public List<Group> syncGroups() {
         GroupListResponse response = groupListApi.list();
         if (response == null || response.contacts() == null) {
@@ -624,11 +620,6 @@ public class ChatService {
     }
 
     public <T> T streamMessageWeiboVideo(
-            long gid, long mid, boolean retweeted, String range, ResponseExtractor<T> extractor) {
-        return streamMessageWeiboVideo(gid, mid, retweeted, 0, range, extractor);
-    }
-
-    public <T> T streamMessageWeiboVideo(
             long gid,
             long mid,
             boolean retweeted,
@@ -638,10 +629,6 @@ public class ChatService {
         validateVideoIndex(videoIndex);
         String id = requireSharedWeiboId(requireSharedWeibo(gid, mid, retweeted));
         return postDetailApi.streamVideo(id, videoIndex, range, extractor);
-    }
-
-    public WeiboVideoCover queryMessageWeiboCover(long gid, long mid, boolean retweeted) {
-        return queryMessageWeiboCover(gid, mid, retweeted, 0);
     }
 
     public WeiboVideoCover queryMessageWeiboCover(

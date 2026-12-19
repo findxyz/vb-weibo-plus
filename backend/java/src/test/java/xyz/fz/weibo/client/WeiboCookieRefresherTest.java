@@ -25,11 +25,12 @@ class WeiboCookieRefresherTest {
     @Test
     void cookie_holder_supports_legacy_raw_and_json_multi_domain_formats() {
         WeiboCookieHolder holder = new WeiboCookieHolder();
+        long now = Instant.now().getEpochSecond();
         holder.loadFromString("SUBP=p1; ALF=1900000000; SSOLoginState=1; SUB=old_sub");
         assertThat(holder.get()).contains("SUB=old_sub").contains("SUBP=p1");
-        assertThat(holder.hasSsoCookies()).isFalse();
+        assertThat(holder.snapshotJar().hasSsoCookies(now)).isFalse();
 
-        long future = Instant.now().getEpochSecond() + 3600 * 12;
+        long future = now + 3600 * 12;
         holder.setCookies(
                 List.of(
                         new StoredCookie("SUB", "weibo_sub", ".weibo.com", "/", future),
@@ -38,8 +39,8 @@ class WeiboCookieRefresherTest {
 
         assertThat(holder.get()).isEqualTo("SUB=weibo_sub");
         assertThat(holder.get()).doesNotContain("alc_secret");
-        assertThat(holder.hasSsoCookies()).isTrue();
-        assertThat(holder.shouldProactivelyRenewSso()).isTrue();
+        assertThat(holder.snapshotJar().hasSsoCookies(now)).isTrue();
+        assertThat(holder.snapshotJar().shouldProactivelyRenewSso(now)).isTrue();
     }
 
     @Test

@@ -394,8 +394,10 @@ class PostServiceTest {
         when(postMapper.toPostEntity(any(), any(), any(), anyLong())).thenReturn(entity);
         when(postRepository.insertIfAbsent(entity)).thenReturn(true);
 
-        assertThat(postService.saveByRange(1, 1783652523000L, 1783656184000L))
-                .isEqualTo(new SaveResult(1, 1, 0));
+        assertThat(postService.submitRange(1, 1783652523000L, 1783656184000L)).isTrue();
+        assertThat(postService.rangeStatus().phase()).isEqualTo(Phase.SUCCEEDED);
+        assertThat(postService.rangeStatus().fetchedCount()).isEqualTo(1);
+        assertThat(postService.rangeStatus().insertedCount()).isEqualTo(1);
 
         verify(searchProfileApi).searchProfile(firstPage);
         verify(searchProfileApi).searchProfile(emptyPage);
@@ -449,8 +451,10 @@ class PostServiceTest {
         when(postRepository.insertIfAbsent(longTextEntity)).thenReturn(true);
         when(postRepository.insertIfAbsent(duplicateEntity)).thenReturn(false);
 
-        assertThat(postService.saveByRange(1, 1783652523000L, 1783828984000L))
-                .isEqualTo(new SaveResult(3, 2, 1));
+        assertThat(postService.submitRange(1, 1783652523000L, 1783828984000L)).isTrue();
+        assertThat(postService.rangeStatus().phase()).isEqualTo(Phase.SUCCEEDED);
+        assertThat(postService.rangeStatus().fetchedCount()).isEqualTo(3);
+        assertThat(postService.rangeStatus().insertedCount()).isEqualTo(2);
 
         verify(searchProfileApi).searchProfile(dayOne);
         verify(searchProfileApi).searchProfile(dayTwo);
@@ -482,8 +486,10 @@ class PostServiceTest {
         when(postMapper.toPostEntity(eq(post), any(), any(), anyLong())).thenReturn(postEntity);
         when(postRepository.insertIfAbsent(postEntity)).thenReturn(true);
 
-        assertThat(postService.saveByRange(1, 1783652523000L, 1783785599000L))
-                .isEqualTo(new SaveResult(1, 1, 0));
+        assertThat(postService.submitRange(1, 1783652523000L, 1783785599000L)).isTrue();
+        assertThat(postService.rangeStatus().phase()).isEqualTo(Phase.SUCCEEDED);
+        assertThat(postService.rangeStatus().fetchedCount()).isEqualTo(1);
+        assertThat(postService.rangeStatus().insertedCount()).isEqualTo(1);
 
         verify(searchProfileApi).searchProfile(dayOnePage1);
         verify(searchProfileApi).searchProfile(dayTwoPage1);
@@ -503,22 +509,34 @@ class PostServiceTest {
                     }
                     return searchPage(List.of());
                 });
+        List<CompletableFuture<Void>> tasks = new ArrayList<>();
+        PostService asyncPostService =
+                new PostService(
+                        myBlogApi,
+                        searchProfileApi,
+                        longTextApi,
+                        directMediaApi,
+                        postMapper,
+                        bloggerRepository,
+                        postRepository,
+                        postLikeApi,
+                        postCommentApi,
+                        postDetailApi,
+                        command -> tasks.add(CompletableFuture.runAsync(command)));
 
-        CompletableFuture<SaveResult> firstRequest =
-                CompletableFuture.supplyAsync(
-                        () -> postService.saveByRange(1, 1783652523000L, 1783656184000L));
+        assertThat(asyncPostService.submitRange(1, 1783652523000L, 1783656184000L)).isTrue();
         assertThat(requestStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
         try {
-            assertThat(postService.saveByRange(1, 1783652523000L, 1783656184000L))
-                    .isEqualTo(new SaveResult(0, 0, 0));
+            assertThat(asyncPostService.submitRange(1, 1783652523000L, 1783656184000L)).isFalse();
         } finally {
             releaseRequest.countDown();
         }
 
-        assertThat(firstRequest.get(5, TimeUnit.SECONDS)).isEqualTo(new SaveResult(0, 0, 0));
-        assertThat(postService.saveByRange(1, 1783652523000L, 1783656184000L))
-                .isEqualTo(new SaveResult(0, 0, 0));
+        tasks.getFirst().get(5, TimeUnit.SECONDS);
+        assertThat(asyncPostService.rangeStatus().phase()).isEqualTo(Phase.SUCCEEDED);
+        assertThat(asyncPostService.submitRange(1, 1783652523000L, 1783656184000L)).isTrue();
+        tasks.get(1).get(5, TimeUnit.SECONDS);
         verify(searchProfileApi, times(2)).searchProfile(any());
     }
 
@@ -527,15 +545,17 @@ class PostServiceTest {
         SearchProfileRequest request = new SearchProfileRequest(1L, 1, 1783652523L, 1783652523L);
         when(searchProfileApi.searchProfile(request)).thenReturn(searchPage(List.of()));
 
-        assertThat(postService.saveByRange(1, 1783652523000L, 1783652523000L))
-                .isEqualTo(new SaveResult(0, 0, 0));
+        assertThat(postService.submitRange(1, 1783652523000L, 1783652523000L)).isTrue();
+        assertThat(postService.rangeStatus().phase()).isEqualTo(Phase.SUCCEEDED);
+        assertThat(postService.rangeStatus().fetchedCount()).isZero();
+        assertThat(postService.rangeStatus().insertedCount()).isZero();
 
         verify(searchProfileApi).searchProfile(request);
     }
 
     @Test
     void rejects_invalid_range_without_calling_upstream() {
-        assertThatThrownBy(() -> postService.saveByRange(1, 1783652523000L, 1783652522000L))
+        assertThatThrownBy(() -> postService.submitRange(1, 1783652523000L, 1783652522000L))
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(searchProfileApi, never()).searchProfile(any());
