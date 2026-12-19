@@ -7,6 +7,7 @@ export {
   useObjectUrl,
   useRevokeObjectUrl,
 } from './async';
+export { type DesktopBridge, useDesktopWindow } from './desktop';
 export { useDialogBackdropDismiss, useModalDialog } from './dialog';
 export { useDocumentEvent, useEscapeKey, useWindowEvent } from './events';
 export {

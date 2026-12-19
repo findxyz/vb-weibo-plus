@@ -9,7 +9,7 @@ use tao::{
         run_return::EventLoopExtRunReturn,
         windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
     },
-    window::{Icon, Window, WindowBuilder},
+    window::{Icon, ResizeDirection, Window, WindowBuilder},
 };
 use windows_sys::Win32::{
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
@@ -19,15 +19,56 @@ use windows_sys::Win32::{
     UI::{
         Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
         WindowsAndMessaging::{
-            MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+            GetWindowPlacement, MB_ICONERROR, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE,
+            SWP_NOZORDER, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
         },
     },
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
+enum DesktopEvent {
+    DownloadComplete(PathBuf),
+    WindowCommand(WindowCommand),
+}
+
+enum WindowCommand {
+    Drag,
+    ResizeNorth,
+    Minimize,
+    ToggleMaximize,
+    Close,
+    SetTitle(String),
+    SyncState,
+}
+
+fn parse_window_command(body: &str) -> Option<WindowCommand> {
+    if let Some(title) = body.strip_prefix("title:") {
+        return Some(WindowCommand::SetTitle(title.trim().to_owned()));
+    }
+    match body {
+        "drag" => Some(WindowCommand::Drag),
+        "resizeNorth" => Some(WindowCommand::ResizeNorth),
+        "minimize" => Some(WindowCommand::Minimize),
+        "toggleMaximize" => Some(WindowCommand::ToggleMaximize),
+        "close" => Some(WindowCommand::Close),
+        "syncState" => Some(WindowCommand::SyncState),
+        _ => None,
+    }
+}
+
+fn push_window_state(webview: &wry::WebView, page_origin: &str, maximized: bool) {
+    let _ = webview.evaluate_script(&format!(
+        "if (location.origin === {page_origin} && window.__WEIBO_DESKTOP__) {{
+            window.__WEIBO_DESKTOP__.maximized = {maximized};
+            window.dispatchEvent(new CustomEvent('desktop-window-state', {{ detail: {{ maximized: {maximized} }} }}));
+        }}"
+    ));
+}
+
 pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let origin = Url::parse(url)?.origin();
     let page_origin = serde_json::to_string(&origin.ascii_serialization())?;
+    let ipc_origin = origin.clone();
     let navigate = move |url: String| {
         let Ok(url) = Url::parse(&url) else {
             return false;
@@ -41,12 +82,15 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
         false
     };
 
-    let mut event_loop = EventLoopBuilder::<PathBuf>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
     let download_events = event_loop.create_proxy();
+    let ipc_events = event_loop.create_proxy();
     let icon = Icon::from_resource(1, None)?;
     let window = WindowBuilder::new()
         .with_title("Weibo Plus - https://github.com/findxyz/vb-weibo-plus")
-        .with_inner_size(LogicalSize::new(1280, 850))
+        .with_inner_size(LogicalSize::new(1280, 800))
+        .with_decorations(false)
+        .with_undecorated_shadow(true)
         .with_window_icon(Some(icon.clone()))
         .with_taskbar_icon(Some(icon))
         .with_visible(false)
@@ -54,8 +98,24 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let profile = env::var_os("LOCALAPPDATA")
         .map(|path| PathBuf::from(path).join("Weibo Plus").join("WebView2"));
     let mut context = WebContext::new(profile);
+    let init_script = format!(
+        "(() => {{
+            if (location.origin !== {page_origin}) return;
+            window.__WEIBO_DESKTOP__ = {{
+                maximized: true,
+                drag() {{ window.ipc.postMessage('drag'); }},
+                resizeNorth() {{ window.ipc.postMessage('resizeNorth'); }},
+                minimize() {{ window.ipc.postMessage('minimize'); }},
+                toggleMaximize() {{ window.ipc.postMessage('toggleMaximize'); }},
+                close() {{ window.ipc.postMessage('close'); }},
+                setTitle(title) {{ window.ipc.postMessage('title:' + String(title || '')); }},
+                syncState() {{ window.ipc.postMessage('syncState'); }},
+            }};
+        }})();"
+    );
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(url)
+        .with_initialization_script(&init_script)
         .with_general_autofill_enabled(false)
         .with_additional_browser_args("")
         .with_navigation_handler(navigate.clone())
@@ -66,9 +126,20 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
                 NewWindowResponse::Deny
             }
         })
+        .with_ipc_handler(move |request| {
+            let valid_origin = Url::parse(&request.uri().to_string())
+                .ok()
+                .is_some_and(|uri| uri.origin() == ipc_origin);
+            if !valid_origin {
+                return;
+            }
+            if let Some(command) = parse_window_command(request.body()) {
+                let _ = ipc_events.send_event(DesktopEvent::WindowCommand(command));
+            }
+        })
         .with_download_completed_handler(move |_, path, success| {
             if success && let Some(path) = path {
-                let _ = download_events.send_event(path);
+                let _ = download_events.send_event(DesktopEvent::DownloadComplete(path));
             }
         })
         .build(&window)
@@ -79,8 +150,10 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     window.set_maximized(true);
     window.set_visible(true);
     let mut minimized = false;
+    let mut maximized = window.is_maximized();
+    let mut centered_after_restore = false;
     event_loop.run_return(|event, _, control_flow| match event {
-        Event::UserEvent(path) => {
+        Event::UserEvent(DesktopEvent::DownloadComplete(path)) => {
             if let Ok(path) = serde_json::to_string(&path.to_string_lossy()) {
                 let _ = webview.evaluate_script(&format!(
                     "if (location.origin === {page_origin}) {{
@@ -89,6 +162,38 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
                 ));
             }
         }
+        Event::UserEvent(DesktopEvent::WindowCommand(command)) => match command {
+            WindowCommand::Drag => {
+                if window.is_maximized() {
+                    centered_after_restore = true;
+                }
+                let _ = window.drag_window();
+            }
+            WindowCommand::ResizeNorth => {
+                if !window.is_maximized() {
+                    let _ = window.drag_resize_window(ResizeDirection::North);
+                }
+            }
+            WindowCommand::Minimize => {
+                window.set_minimized(true);
+            }
+            WindowCommand::ToggleMaximize => {
+                window.set_maximized(!window.is_maximized());
+            }
+            WindowCommand::Close => {
+                *control_flow = ControlFlow::Exit;
+            }
+            WindowCommand::SetTitle(title) => {
+                if !title.is_empty() {
+                    window.set_title(&title);
+                }
+            }
+            WindowCommand::SyncState => {
+                let current = window.is_maximized();
+                maximized = current;
+                push_window_state(&webview, &page_origin, current);
+            }
+        },
         Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             ..
@@ -101,6 +206,15 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
             if minimized != next_minimized {
                 minimized = next_minimized;
                 let _ = webview.set_visible(!minimized);
+            }
+            let next_maximized = window.is_maximized();
+            if maximized != next_maximized {
+                maximized = next_maximized;
+                if !maximized && !centered_after_restore {
+                    centered_after_restore = true;
+                    center_window(&window);
+                }
+                push_window_state(&webview, &page_origin, maximized);
             }
         }
         _ => {}
@@ -148,11 +262,29 @@ fn center_window(window: &Window) {
     let area = monitor_info.rcWork;
     let available_width = area.right - area.left;
     let available_height = area.bottom - area.top;
+    let max_width = (available_width - 48).max(available_width * 9 / 10);
+    let max_height = (available_height - 48).max(available_height * 9 / 10);
     let size = window.outer_size();
-    let width = (size.width as i32).min(available_width);
-    let height = (size.height as i32).min(available_height);
+    let width = (size.width as i32).min(max_width).min(available_width);
+    let height = (size.height as i32).min(max_height).min(available_height);
     let x = area.left + (available_width - width) / 2;
     let y = area.top + (available_height - height) / 2;
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetWindowPlacement(hwnd, &mut placement) } != 0 {
+        if !window.is_visible() {
+            placement.showCmd = SW_HIDE as u32;
+        }
+        let work_x = x - area.left;
+        let work_y = y - area.top;
+        placement.rcNormalPosition.left = work_x;
+        placement.rcNormalPosition.top = work_y;
+        placement.rcNormalPosition.right = work_x + width;
+        placement.rcNormalPosition.bottom = work_y + height;
+        unsafe { SetWindowPlacement(hwnd, &placement) };
+    }
     unsafe {
         SetWindowPos(
             hwnd,

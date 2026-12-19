@@ -1006,3 +1006,68 @@ test('post_disables_browser_autocomplete_on_all_inputs_and_forms', async ({ page
   await expect(page.getByRole('dialog', { name: '同步历史微博', exact: true })).toBeVisible();
   expect(await missingAutocomplete()).toEqual([]);
 });
+
+test('post_desktop_titlebar_uses_36px_height_moves_switch_and_follows_theme', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    (window as unknown as { __desktopCalls: string[] }).__desktopCalls = calls;
+    window.__WEIBO_DESKTOP__ = {
+      maximized: true,
+      drag() {
+        calls.push('drag');
+      },
+      resizeNorth() {
+        calls.push('resizeNorth');
+      },
+      minimize() {
+        calls.push('minimize');
+      },
+      toggleMaximize() {
+        calls.push('toggleMaximize');
+      },
+      close() {
+        calls.push('close');
+      },
+      setTitle(title: string) {
+        calls.push(`title:${title}`);
+      },
+      syncState() {
+        calls.push('syncState');
+      },
+    };
+  });
+  await page.goto(`${post.baseUrl}post/index.html`);
+  await expect(page.locator('.blogger-list .blogger-name')).toHaveText(['第一位', '第二位']);
+
+  const titlebar = page.locator('.desktop-titlebar');
+  await expect(titlebar).toBeVisible();
+  const titlebarBox = await titlebar.boundingBox();
+  expect(titlebarBox?.height).toBe(36);
+
+  await expect(titlebar.getByRole('link', { name: '切换到微博群聊', exact: true })).toHaveAttribute(
+    'href',
+    '/chat/index.html',
+  );
+  await expect(page.locator('.feed-actions .window-control.toggle')).toHaveCount(0);
+
+  const lightBg = await titlebar.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.getByRole('button', { name: '切换到深色主题', exact: true }).click();
+  const darkBg = await titlebar.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(darkBg).not.toBe(lightBg);
+
+  await page.getByRole('button', { name: '第一位', exact: true }).click();
+  await expect(titlebar.locator('.desktop-titlebar-sub')).toHaveText('第一位的微博');
+
+  await titlebar.getByRole('button', { name: '最小化', exact: true }).click();
+  await titlebar.getByRole('button', { name: '还原', exact: true }).click();
+  await titlebar.getByRole('button', { name: '关闭', exact: true }).click();
+
+  const calls = await page.evaluate(
+    () => (window as unknown as { __desktopCalls: string[] }).__desktopCalls,
+  );
+  expect(calls).toContain('syncState');
+  expect(calls).toContain('minimize');
+  expect(calls).toContain('toggleMaximize');
+  expect(calls).toContain('close');
+  expect(calls).toContain('title:本地微博 - 第一位的微博');
+});

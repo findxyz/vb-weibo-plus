@@ -183,6 +183,131 @@ select:focus-visible,
   background: var(--surface);
 }
 
+.app.desktop-window {
+  border: 1px solid var(--border-strong);
+}
+
+.app.desktop-window[data-maximized="true"] {
+  border: 0;
+}
+
+.desktop-titlebar {
+  position: relative;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.desktop-resize-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  cursor: ns-resize;
+  z-index: 2;
+}
+
+.desktop-titlebar-brand {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.desktop-titlebar-logo {
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+  flex: none;
+  display: block;
+  object-fit: contain;
+}
+
+.desktop-titlebar-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.desktop-titlebar-sep,
+.desktop-titlebar-sub {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-titlebar-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  flex: none;
+}
+
+.desktop-titlebar-switch {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.desktop-titlebar-switch:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.desktop-titlebar-switch svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.desktop-titlebar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  flex: none;
+  background: var(--border);
+}
+
+.desktop-win-btn {
+  width: 36px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.desktop-win-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.desktop-win-btn.close:hover {
+  background: var(--destructive);
+  color: var(--primary-fg);
+}
+
 .columns {
   flex: 1;
   min-height: 0;

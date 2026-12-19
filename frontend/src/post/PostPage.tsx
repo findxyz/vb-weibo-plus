@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button';
 import { Input, InputClear, InputGroup } from '@ui-sdk/react/input';
 import {
   ArrowDownIcon,
+  ArrowLeftRightIcon,
   MessageSquareIcon,
   MoonIcon,
   SearchIcon,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useRef, useState } from 'react';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
+import { useDesktopWindow } from '../shared/runtime';
 import AddBlogger from './AddBlogger';
 import BloggerAvatar, { VerifiedBadge } from './BloggerAvatar';
 import DateCalendar from './DateCalendar';
@@ -163,10 +165,111 @@ export default function PostPage() {
       selectBlogger(Number(uid));
   }
   const selectedBlogger = bloggers.data?.find((blogger) => blogger.uid === selection.uid);
+  const desktopSubtitle = selectedBlogger ? `${selectedBlogger.screenName}的微博` : '全部微博';
+  const desktop = useDesktopWindow(`本地微博 - ${desktopSubtitle}`);
 
   return (
-    <div className="app">
+    <div
+      className={desktop.isDesktop ? 'app desktop-window' : 'app'}
+      data-maximized={desktop.isDesktop && desktop.maximized ? 'true' : undefined}
+    >
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      {desktop.isDesktop && (
+        <header className="desktop-titlebar" onMouseDown={desktop.onTitlebarMouseDown}>
+          {!desktop.maximized && (
+            <span
+              className="desktop-resize-top"
+              aria-hidden="true"
+              onMouseDown={desktop.onResizeTopMouseDown}
+            />
+          )}
+          <span className="desktop-titlebar-brand">
+            <img src={weiboLogo} alt="" className="desktop-titlebar-logo" />
+            <span className="desktop-titlebar-title">本地微博</span>
+            <span className="desktop-titlebar-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="desktop-titlebar-sub">{desktopSubtitle}</span>
+          </span>
+          <div className="desktop-titlebar-controls">
+            <a
+              className="desktop-titlebar-switch"
+              href="/chat/index.html"
+              aria-label="切换到微博群聊"
+              title="切换到微博群聊"
+            >
+              <ArrowLeftRightIcon aria-hidden="true" />
+            </a>
+            <span className="desktop-titlebar-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="desktop-win-btn"
+              aria-label="最小化"
+              title="最小化"
+              onClick={desktop.minimize}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M1 5h8" fill="none" stroke="currentColor" strokeWidth="1.1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="desktop-win-btn"
+              aria-label={desktop.maximized ? '还原' : '最大化'}
+              title={desktop.maximized ? '还原' : '最大化'}
+              onClick={desktop.toggleMaximize}
+            >
+              {desktop.maximized ? (
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path
+                    d="M3 2.5V1.2h5.8V7H7.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.05"
+                  />
+                  <rect
+                    x="1.2"
+                    y="3"
+                    width="5.8"
+                    height="5.8"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.05"
+                  />
+                </svg>
+              ) : (
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <rect
+                    x="1.2"
+                    y="1.2"
+                    width="7.6"
+                    height="7.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.1"
+                  />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className="desktop-win-btn close"
+              aria-label="关闭"
+              title="关闭"
+              onClick={desktop.close}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path
+                  d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.15"
+                />
+              </svg>
+            </button>
+          </div>
+        </header>
+      )}
       <main className="columns">
         <aside className="bloggers-sidebar" aria-label="博主导航">
           <section className="bloggers-panel" aria-label="博主区域">
@@ -230,18 +333,20 @@ export default function PostPage() {
                 onSelectPost={jumpToPost}
                 onUnauthorized={login.expire}
               />
-              <Button
-                type="button"
-                className="window-control toggle"
-                aria-label="切换到微博群聊"
-                title="切换到微博群聊"
-                onClick={() => {
-                  window.location.href = '/chat/index.html';
-                }}
-              >
-                <MessageSquareIcon aria-hidden="true" />
-                微博群聊
-              </Button>
+              {!desktop.isDesktop && (
+                <Button
+                  type="button"
+                  className="window-control toggle"
+                  aria-label="切换到微博群聊"
+                  title="切换到微博群聊"
+                  onClick={() => {
+                    window.location.href = '/chat/index.html';
+                  }}
+                >
+                  <MessageSquareIcon aria-hidden="true" />
+                  微博群聊
+                </Button>
+              )}
             </div>
           </header>
           <div

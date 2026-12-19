@@ -535,3 +535,65 @@ test('chat_dialogs_close_on_backdrop_or_outside_click', async ({ page }) => {
   await page.mouse.click(5, 5);
   await expect(dreamDialog).not.toHaveJSProperty('open', true);
 });
+
+test('chat_desktop_titlebar_uses_36px_height_and_bridges_window_controls', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    (window as unknown as { __desktopCalls: string[] }).__desktopCalls = calls;
+    window.__WEIBO_DESKTOP__ = {
+      maximized: true,
+      drag() {
+        calls.push('drag');
+      },
+      resizeNorth() {
+        calls.push('resizeNorth');
+      },
+      minimize() {
+        calls.push('minimize');
+      },
+      toggleMaximize() {
+        calls.push('toggleMaximize');
+      },
+      close() {
+        calls.push('close');
+      },
+      setTitle(title: string) {
+        calls.push(`title:${title}`);
+      },
+      syncState() {
+        calls.push('syncState');
+      },
+    };
+  });
+  chat.messagesByGid.set(1, makeMessages(1, 2, '桌面消息'));
+  await chat.openChat(page);
+
+  const app = page.locator('.app.desktop-window');
+  await expect(app).toHaveAttribute('data-maximized', 'true');
+  const titlebarBox = await page.locator('.titlebar').boundingBox();
+  expect(titlebarBox?.height).toBe(36);
+
+  await expect(page.getByRole('link', { name: '切换到本地微博', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '最小化', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '还原', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '关闭', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '最小化', exact: true }).click();
+  await page.getByRole('button', { name: '还原', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('desktop-window-state', { detail: { maximized: false } }));
+  });
+  await expect(app).not.toHaveAttribute('data-maximized', 'true');
+  await expect(page.getByRole('button', { name: '最大化', exact: true })).toBeVisible();
+
+  const calls = await page.evaluate(
+    () => (window as unknown as { __desktopCalls: string[] }).__desktopCalls,
+  );
+  expect(calls).toContain('syncState');
+  expect(calls).toContain('minimize');
+  expect(calls).toContain('toggleMaximize');
+  expect(calls).toContain('close');
+  expect(calls.some((entry) => entry === 'title:微博群聊 - 第一群')).toBe(true);
+});

@@ -1,7 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import weiboLogo from '../shared/assets/weibo-logo.svg';
-import { useAbortController, useQrImagePoll, useWindowEvent } from '../shared/runtime';
+import {
+  useAbortController,
+  useDesktopWindow,
+  useQrImagePoll,
+  useWindowEvent,
+} from '../shared/runtime';
 import { STORAGE_KEYS } from '../shared/storage-keys';
 import AnalysisDialog from './AnalysisDialog';
 import Avatar from './Avatar';
@@ -319,11 +324,26 @@ export default function ChatPage() {
     [loginExpired, qrError, qrImage, qrLoading, qrPending, startQrLogin],
   );
 
+  const desktop = useDesktopWindow(title);
+
   return (
-    <div className="app">
+    <div
+      className={desktop.isDesktop ? 'app desktop-window' : 'app'}
+      data-maximized={desktop.isDesktop && desktop.maximized ? 'true' : undefined}
+    >
       <title>{title}</title>
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-      <header className="titlebar">
+      <header
+        className="titlebar"
+        onMouseDown={desktop.isDesktop ? desktop.onTitlebarMouseDown : undefined}
+      >
+        {desktop.isDesktop && !desktop.maximized && (
+          <span
+            className="desktop-resize-top"
+            aria-hidden="true"
+            onMouseDown={desktop.onResizeTopMouseDown}
+          />
+        )}
         <span className="title-logo" aria-hidden="true">
           <img src={weiboLogo} alt="" />
         </span>
@@ -349,6 +369,32 @@ export default function ChatPage() {
             aria-label="切换到本地微博"
             title="切换到本地微博"
           />
+          {desktop.isDesktop && (
+            <>
+              <span className="titlebar-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="window-control minimize"
+                aria-label="最小化"
+                title="最小化"
+                onClick={desktop.minimize}
+              />
+              <button
+                type="button"
+                className={desktop.maximized ? 'window-control restore' : 'window-control maximize'}
+                aria-label={desktop.maximized ? '还原' : '最大化'}
+                title={desktop.maximized ? '还原' : '最大化'}
+                onClick={desktop.toggleMaximize}
+              />
+              <button
+                type="button"
+                className="window-control close"
+                aria-label="关闭"
+                title="关闭"
+                onClick={desktop.close}
+              />
+            </>
+          )}
         </div>
       </header>
       <div className="workspace">
