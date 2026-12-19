@@ -26,6 +26,11 @@ use windows_sys::Win32::{
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
+const DEFAULT_INNER_WIDTH: u32 = 1280;
+const DEFAULT_INNER_HEIGHT: u32 = 800;
+const MIN_INNER_WIDTH: u32 = 900;
+const MIN_INNER_HEIGHT: u32 = 560;
+
 enum DesktopEvent {
     DownloadComplete(PathBuf),
     WindowCommand(WindowCommand),
@@ -88,7 +93,8 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let icon = Icon::from_resource(1, None)?;
     let window = WindowBuilder::new()
         .with_title("Weibo Plus - https://github.com/findxyz/vb-weibo-plus")
-        .with_inner_size(LogicalSize::new(1280, 800))
+        .with_inner_size(LogicalSize::new(DEFAULT_INNER_WIDTH, DEFAULT_INNER_HEIGHT))
+        .with_min_inner_size(LogicalSize::new(MIN_INNER_WIDTH, MIN_INNER_HEIGHT))
         .with_decorations(false)
         .with_undecorated_shadow(true)
         .with_window_icon(Some(icon.clone()))
@@ -189,9 +195,11 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             WindowCommand::SyncState => {
-                let current = window.is_maximized();
-                maximized = current;
-                push_window_state(&webview, &page_origin, current);
+                if !window.is_minimized() {
+                    let current = window.is_maximized();
+                    maximized = current;
+                    push_window_state(&webview, &page_origin, current);
+                }
             }
         },
         Event::WindowEvent {
@@ -202,19 +210,17 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
             event: WindowEvent::Resized(_),
             ..
         } => {
-            let next_minimized = window.is_minimized();
-            if minimized != next_minimized {
-                minimized = next_minimized;
-                let _ = webview.set_visible(!minimized);
+            let (visibility_change, maximized_change) = handle_window_resize(
+                &window,
+                &mut minimized,
+                &mut maximized,
+                &mut centered_after_restore,
+            );
+            if let Some(visible) = visibility_change {
+                let _ = webview.set_visible(visible);
             }
-            let next_maximized = window.is_maximized();
-            if maximized != next_maximized {
-                maximized = next_maximized;
-                if !maximized && !centered_after_restore {
-                    centered_after_restore = true;
-                    center_window(&window);
-                }
-                push_window_state(&webview, &page_origin, maximized);
+            if let Some(is_maximized) = maximized_change {
+                push_window_state(&webview, &page_origin, is_maximized);
             }
         }
         _ => {}
@@ -249,7 +255,40 @@ fn open_external_url(url: Url) {
     });
 }
 
+fn handle_window_resize(
+    window: &Window,
+    minimized: &mut bool,
+    maximized: &mut bool,
+    centered_after_restore: &mut bool,
+) -> (Option<bool>, Option<bool>) {
+    let next_minimized = window.is_minimized();
+    let visibility_change = if *minimized != next_minimized {
+        *minimized = next_minimized;
+        Some(!*minimized)
+    } else {
+        None
+    };
+    if *minimized {
+        return (visibility_change, None);
+    }
+    let next_maximized = window.is_maximized();
+    let maximized_change = if *maximized != next_maximized {
+        *maximized = next_maximized;
+        if !*maximized && !*centered_after_restore {
+            *centered_after_restore = true;
+            center_window(window);
+        }
+        Some(*maximized)
+    } else {
+        None
+    };
+    (visibility_change, maximized_change)
+}
+
 fn center_window(window: &Window) {
+    if window.is_minimized() || window.is_maximized() {
+        return;
+    }
     let hwnd = window.hwnd() as _;
     let mut monitor_info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -264,9 +303,18 @@ fn center_window(window: &Window) {
     let available_height = area.bottom - area.top;
     let max_width = (available_width - 48).max(available_width * 9 / 10);
     let max_height = (available_height - 48).max(available_height * 9 / 10);
+    let scale = window.scale_factor();
+    let min_width = (f64::from(MIN_INNER_WIDTH) * scale).round() as i32;
+    let min_height = (f64::from(MIN_INNER_HEIGHT) * scale).round() as i32;
     let size = window.outer_size();
-    let width = (size.width as i32).min(max_width).min(available_width);
-    let height = (size.height as i32).min(max_height).min(available_height);
+    let width = (size.width as i32)
+        .max(min_width)
+        .min(max_width)
+        .min(available_width);
+    let height = (size.height as i32)
+        .max(min_height)
+        .min(max_height)
+        .min(available_height);
     let x = area.left + (available_width - width) / 2;
     let y = area.top + (available_height - height) / 2;
     let mut placement = WINDOWPLACEMENT {
@@ -302,4 +350,75 @@ pub fn show_error(error: &str) {
     let text: Vec<u16> = error.encode_utf16().chain([0]).collect();
     let title: Vec<u16> = "Weibo Plus".encode_utf16().chain([0]).collect();
     unsafe { MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tao::platform::windows::EventLoopBuilderExtWindows;
+
+    #[test]
+    fn minimize_before_first_restore_keeps_normal_window_size() {
+        let mut event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event()
+            .with_any_thread(true)
+            .build();
+        let window = WindowBuilder::new()
+            .with_title("test")
+            .with_inner_size(LogicalSize::new(DEFAULT_INNER_WIDTH, DEFAULT_INNER_HEIGHT))
+            .with_min_inner_size(LogicalSize::new(MIN_INNER_WIDTH, MIN_INNER_HEIGHT))
+            .with_decorations(false)
+            .with_undecorated_shadow(true)
+            .with_visible(false)
+            .build(&event_loop)
+            .unwrap();
+        center_window(&window);
+        window.set_maximized(true);
+        window.set_visible(true);
+        let mut step = 0;
+        let mut minimized = false;
+        let mut maximized = window.is_maximized();
+        let mut centered_after_restore = false;
+        let mut pushed_maximized_during_minimize = false;
+        let mut restored_inner = None;
+        event_loop.run_return(|event, _, control_flow| {
+            *control_flow = ControlFlow::Poll;
+            if let Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } = event
+            {
+                let (_, maximized_change) = handle_window_resize(
+                    &window,
+                    &mut minimized,
+                    &mut maximized,
+                    &mut centered_after_restore,
+                );
+                if minimized && maximized_change.is_some() {
+                    pushed_maximized_during_minimize = true;
+                }
+            }
+            if matches!(event, Event::MainEventsCleared) {
+                step += 1;
+                match step {
+                    5 => window.set_minimized(true),
+                    15 => window.set_minimized(false),
+                    25 => window.set_maximized(false),
+                    35 => {
+                        restored_inner = Some(window.inner_size());
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        assert!(!pushed_maximized_during_minimize);
+        let restored = restored_inner.expect("window should complete restore");
+        let scale = window.scale_factor();
+        let expected_min_w = (f64::from(MIN_INNER_WIDTH) * scale).floor() as u32;
+        let expected_min_h = (f64::from(MIN_INNER_HEIGHT) * scale).floor() as u32;
+        assert!(
+            restored.width >= expected_min_w && restored.height >= expected_min_h,
+            "restored inner size collapsed to {restored:?} (min {expected_min_w}x{expected_min_h})"
+        );
+    }
 }
