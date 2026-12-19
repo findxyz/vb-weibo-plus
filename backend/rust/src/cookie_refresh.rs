@@ -81,12 +81,35 @@ async fn refresh(state: &AppState, recovery: bool) -> bool {
     let chat_url = resolve_target_url(state, WEIBO_CHAT_URL);
 
     let ok = if recovery || live_jar.should_proactively_renew_sso(now_sec) {
-        follow_page(state, &mut staged, &sso_url, &home_url, MAX_HOPS, strict_whitelist).await
+        follow_page(
+            state,
+            &mut staged,
+            &sso_url,
+            &home_url,
+            MAX_HOPS,
+            strict_whitelist,
+        )
+        .await
     } else {
-        let home_ok =
-            follow_page(state, &mut staged, &home_url, &home_url, MAX_HOPS, strict_whitelist).await;
+        let home_ok = follow_page(
+            state,
+            &mut staged,
+            &home_url,
+            &home_url,
+            MAX_HOPS,
+            strict_whitelist,
+        )
+        .await;
         if home_ok && !staged.has_mutated_sso(&baseline) {
-            let _ = follow_page(state, &mut staged, &chat_url, &home_url, 4, strict_whitelist).await;
+            let _ = follow_page(
+                state,
+                &mut staged,
+                &chat_url,
+                &home_url,
+                4,
+                strict_whitelist,
+            )
+            .await;
         }
         home_ok
     };
@@ -241,21 +264,21 @@ async fn follow_page(
         }
 
         let body = resp.text().await.unwrap_or_default();
-        if is_sso_host(host) || !strict_whitelist {
-            if let Some(target) = extract_sso_html_redirect(&body) {
-                if hop == max_hops {
-                    return false;
-                }
-                let Ok(next) = uri.join(&target) else {
-                    return false;
-                };
-                if !is_allowed_redirect(&next, strict_whitelist) {
-                    return false;
-                }
-                current_referer = current_url;
-                current_url = next.to_string();
-                continue;
+        if (is_sso_host(host) || !strict_whitelist)
+            && let Some(target) = extract_sso_html_redirect(&body)
+        {
+            if hop == max_hops {
+                return false;
             }
+            let Ok(next) = uri.join(&target) else {
+                return false;
+            };
+            if !is_allowed_redirect(&next, strict_whitelist) {
+                return false;
+            }
+            current_referer = current_url;
+            current_url = next.to_string();
+            continue;
         }
         return true;
     }
@@ -374,16 +397,17 @@ fn extract_meta_refresh_url(body: &str) -> Option<String> {
         let meta_end = lower[meta_start..].find('>')? + meta_start;
         let tag_lower = &lower[meta_start..=meta_end];
         let tag_orig = &body[meta_start..=meta_end];
-        if tag_lower.contains("http-equiv") && tag_lower.contains("refresh") {
-            if let Some(url_rel) = tag_lower.find("url=") {
-                let after = tag_orig[url_rel + 4..].trim_start();
-                let end = after
-                    .find(['"', '\'', '>'])
-                    .unwrap_or(after.len());
-                let candidate = after[..end].trim().trim_matches(|ch| ch == '"' || ch == '\'');
-                if !candidate.is_empty() {
-                    return Some(candidate.to_owned());
-                }
+        if tag_lower.contains("http-equiv")
+            && tag_lower.contains("refresh")
+            && let Some(url_rel) = tag_lower.find("url=")
+        {
+            let after = tag_orig[url_rel + 4..].trim_start();
+            let end = after.find(['"', '\'', '>']).unwrap_or(after.len());
+            let candidate = after[..end]
+                .trim()
+                .trim_matches(|ch| ch == '"' || ch == '\'');
+            if !candidate.is_empty() {
+                return Some(candidate.to_owned());
             }
         }
         offset = meta_end + 1;

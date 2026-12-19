@@ -188,8 +188,8 @@ async fn run_analysis(
 
     let messages = state
         .db
-        .run(move |db| {
-            let mut query = db.prepare(
+        .read(move |db| {
+            let mut query = db.prepare_cached(
                 "SELECT created_at, sender_name, text, msg_type_name
                  FROM messages WHERE gid = ?1 AND created_at >= ?2 AND created_at < ?3
                  ORDER BY created_at DESC, mid DESC",
@@ -490,8 +490,8 @@ async fn list(
     let offset = i64::from(page - 1) * i64::from(size);
     let (entries, total) = state
         .db
-        .run(move |db| {
-            let mut query = db.prepare(
+        .read(move |db| {
+            let mut query = db.prepare_cached(
                 "SELECT id, date, prompt, message_count, created_at
                  FROM analyses WHERE gid = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
             )?;
@@ -506,11 +506,9 @@ async fn list(
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            let total = db.query_row(
-                "SELECT COUNT(*) FROM analyses WHERE gid = ?1",
-                [gid],
-                |row| row.get(0),
-            )?;
+            let total = db
+                .prepare_cached("SELECT COUNT(*) FROM analyses WHERE gid = ?1")?
+                .query_row([gid], |row| row.get(0))?;
             Ok((entries, total))
         })
         .await?;
@@ -543,13 +541,12 @@ async fn detail(
     let id: i64 = number(&id, "id")?;
     let stored = state
         .db
-        .run(move |db| {
-            db.query_row(
+        .read(move |db| {
+            db.prepare_cached(
                 "SELECT id, gid, date, prompt, result, message_count, created_at
                  FROM analyses WHERE id = ?1",
-                [id],
-                StoredAnalysis::from_row,
-            )
+            )?
+            .query_row([id], StoredAnalysis::from_row)
             .optional()
         })
         .await?

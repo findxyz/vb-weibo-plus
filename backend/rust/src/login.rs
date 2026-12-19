@@ -171,18 +171,17 @@ impl LoginSession {
                 }
             }
             if let Some(response) = values.confirm()? {
-                let final_cookies = if state.config.weibo_origin.is_none()
-                    && !has_sso_cookie(&cookies)
-                {
-                    if browser.navigate("https://weibo.com/").await.is_ok() {
-                        sleep(Duration::from_millis(1500)).await;
-                        browser.cookies().await.unwrap_or(cookies)
+                let final_cookies =
+                    if state.config.weibo_origin.is_none() && !has_sso_cookie(&cookies) {
+                        if browser.navigate("https://weibo.com/").await.is_ok() {
+                            sleep(Duration::from_millis(1500)).await;
+                            browser.cookies().await.unwrap_or(cookies)
+                        } else {
+                            cookies
+                        }
                     } else {
                         cookies
-                    }
-                } else {
-                    cookies
-                };
+                    };
                 return Ok((response, to_stored_cookies(final_cookies)));
             }
         }
@@ -271,7 +270,13 @@ fn to_stored_cookies(cookies: Vec<BrowserCookie>) -> Vec<StoredCookie> {
             } else {
                 0
             };
-            StoredCookie::new(cookie.name, cookie.value, cookie.domain, cookie.path, expires)
+            StoredCookie::new(
+                cookie.name,
+                cookie.value,
+                cookie.domain,
+                cookie.path,
+                expires,
+            )
         })
         .collect()
 }

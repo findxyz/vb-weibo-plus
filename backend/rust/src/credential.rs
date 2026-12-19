@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::fmt::rfc2822;
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 const SSO_SUBP_RENEW_WINDOW_SEC: i64 = 24 * 3600;
 const SSO_ALF_RENEW_WINDOW_SEC: i64 = 24 * 24 * 3600;
@@ -148,13 +149,7 @@ impl CookieJar {
             };
             let name = name.trim();
             if !name.is_empty() {
-                jar.put(StoredCookie::new(
-                    name,
-                    value.trim(),
-                    ".weibo.com",
-                    "/",
-                    0,
-                ));
+                jar.put(StoredCookie::new(name, value.trim(), ".weibo.com", "/", 0));
             }
         }
         jar
@@ -378,7 +373,8 @@ impl CookieJar {
                     return Some(cookie.expires);
                 }
                 fallback = Some(cookie.expires);
-            } else if cookie.expires == 0 && fallback.is_none()
+            } else if cookie.expires == 0
+                && fallback.is_none()
                 && let Ok(parsed) = cookie.value.trim().parse::<i64>()
                 && parsed > now_sec
             {
@@ -409,7 +405,6 @@ fn parse_expires_epoch_sec(raw: &str) -> Option<i64> {
     if let Ok(zoned) = rfc2822::parse(trimmed) {
         return Some(zoned.timestamp().as_second());
     }
-    // 兼容连字符日期格式，例如 "Thu, 01-Jan-2027 00:00:00 GMT"
     let normalized = trimmed.replace('-', " ");
     rfc2822::parse(&normalized)
         .ok()
@@ -419,45 +414,63 @@ fn parse_expires_epoch_sec(raw: &str) -> Option<i64> {
 struct StoredState {
     raw: Option<String>,
     jar: CookieJar,
+    prefer_raw: bool,
+}
+
+impl StoredState {
+    fn from_parts(raw: Option<String>, jar: CookieJar, prefer_raw: bool) -> Self {
+        Self {
+            raw,
+            jar,
+            prefer_raw,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Credential {
     path: PathBuf,
     state: Arc<RwLock<StoredState>>,
+    changes: Arc<watch::Sender<u64>>,
 }
 
 impl Credential {
     pub fn load(path: &Path) -> Self {
         let state = match fs::read_to_string(path) {
             Ok(contents) => parse_persisted(&contents),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => StoredState {
-                raw: None,
-                jar: CookieJar::default(),
-            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                StoredState::from_parts(None, CookieJar::default(), true)
+            }
             Err(error) => {
                 eprintln!("读取登录凭据失败：{}，登录态置空。", error.kind());
-                StoredState {
-                    raw: None,
-                    jar: CookieJar::default(),
-                }
+                StoredState::from_parts(None, CookieJar::default(), true)
             }
         };
+        let (changes, _) = watch::channel(0u64);
         Self {
             path: path.into(),
             state: Arc::new(RwLock::new(state)),
+            changes: Arc::new(changes),
         }
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
     }
 
     pub fn get(&self) -> Option<String> {
         let guard = self.state.read().unwrap();
-        if !guard.jar.is_empty() {
-            let header = guard.jar.cookie_header_for("weibo.com", "/", now_epoch_sec());
-            if !header.is_empty() {
-                return Some(header);
-            }
+        if guard.prefer_raw || guard.jar.is_empty() {
+            return guard.raw.clone();
         }
-        guard.raw.clone()
+        let header = guard
+            .jar
+            .cookie_header_for("weibo.com", "/", now_epoch_sec());
+        if !header.is_empty() {
+            Some(header)
+        } else {
+            guard.raw.clone()
+        }
     }
 
     pub fn snapshot_jar(&self) -> CookieJar {
@@ -493,9 +506,10 @@ impl Credential {
         let disk_text = normalized.clone().unwrap_or_default();
         {
             let mut guard = self.state.write().unwrap();
-            guard.raw = normalized;
-            guard.jar = jar;
+            *guard = StoredState::from_parts(normalized, jar, true);
         }
+        self.changes
+            .send_modify(|version| *version = version.wrapping_add(1));
         self.write_file(&disk_text)
     }
 
@@ -506,13 +520,15 @@ impl Credential {
         let disk_text = if jar.is_empty() {
             String::new()
         } else {
-            serde_json::to_string(&jar.snapshot()).unwrap_or_else(|_| raw.clone().unwrap_or_default())
+            serde_json::to_string(&jar.snapshot())
+                .unwrap_or_else(|_| raw.clone().unwrap_or_default())
         };
         {
             let mut guard = self.state.write().unwrap();
-            guard.raw = raw;
-            guard.jar = jar;
+            *guard = StoredState::from_parts(raw, jar, false);
         }
+        self.changes
+            .send_modify(|version| *version = version.wrapping_add(1));
         self.write_file(&disk_text)
     }
 
@@ -534,32 +550,20 @@ impl Credential {
 fn parse_persisted(contents: &str) -> StoredState {
     let trimmed = contents.trim();
     if trimmed.is_empty() {
-        return StoredState {
-            raw: None,
-            jar: CookieJar::default(),
-        };
+        return StoredState::from_parts(None, CookieJar::default(), true);
     }
     if trimmed.starts_with('[')
         && let Ok(cookies) = serde_json::from_str::<Vec<StoredCookie>>(trimmed)
     {
         let jar = CookieJar::from_cookies(cookies);
         let header = jar.cookie_header_for("weibo.com", "/", now_epoch_sec());
-        return StoredState {
-            raw: (!header.is_empty()).then_some(header),
-            jar,
-        };
+        return StoredState::from_parts((!header.is_empty()).then_some(header), jar, false);
     }
     let cleaned = trimmed.replace(['\r', '\n'], "");
     let raw = cleaned.trim_matches(|ch| ch <= '\u{20}').to_owned();
     if raw.is_empty() {
-        return StoredState {
-            raw: None,
-            jar: CookieJar::default(),
-        };
+        return StoredState::from_parts(None, CookieJar::default(), true);
     }
     let jar = CookieJar::from_raw_header(&raw);
-    StoredState {
-        raw: Some(raw),
-        jar,
-    }
+    StoredState::from_parts(Some(raw), jar, true)
 }

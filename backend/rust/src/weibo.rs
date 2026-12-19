@@ -162,8 +162,9 @@ pub async fn request(
                     .get(header::LOCATION)
                     .and_then(|value| value.to_str().ok())
                     .map(str::to_owned);
-                if let Some(location) =
-                    location.as_ref().filter(|location| is_login_redirect(location))
+                if let Some(location) = location
+                    .as_ref()
+                    .filter(|location| is_login_redirect(location))
                 {
                     if authenticated
                         && !refreshed_after_expiry
@@ -247,6 +248,7 @@ pub async fn text(response: reqwest::Response) -> Result<String, WeiboError> {
         .await
         .map_err(|_| WeiboError::upstream("读取微博响应失败。"))?;
     if status == StatusCode::OK
+        && (body.contains("21301") || body.contains("relogin!"))
         && let Ok(value) = serde_json::from_str(&body)
     {
         check_expiry(&value)?;
@@ -362,8 +364,16 @@ pub async fn request_json<T: DeserializeOwned>(
 ) -> Result<T, WeiboError> {
     let mut refreshed = false;
     loop {
-        let response =
-            request(state, method.clone(), url, headers, authenticated, retry, &prepare).await?;
+        let response = request(
+            state,
+            method.clone(),
+            url,
+            headers,
+            authenticated,
+            retry,
+            &prepare,
+        )
+        .await?;
         match json(response).await {
             Ok(parsed) => return Ok(parsed),
             Err(error)

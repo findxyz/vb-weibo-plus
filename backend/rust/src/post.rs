@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::{RawQuery, Request, State};
 use axum::http::{StatusCode, header};
@@ -11,7 +11,7 @@ use jiff::{
 };
 use reqwest::Method;
 use rusqlite::{OptionalExtension, Row, params, params_from_iter, types::Value as SqlValue};
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -49,21 +49,204 @@ fn database_error(error: impl std::fmt::Display) -> WeiboError {
     WeiboError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
-fn blogger(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {
-    Ok(json!({
-        "uid": row.get::<_, i64>(index)?,
-        "screenName": row.get::<_, String>(index + 1)?,
-        "avatar": row.get::<_, Option<String>>(index + 2)?,
-        "profileUrl": row.get::<_, Option<String>>(index + 3)?,
-        "verified": row.get::<_, Option<i64>>(index + 4)?.unwrap_or_default() != 0
-    }))
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BloggerView {
+    uid: i64,
+    screen_name: String,
+    avatar: Option<String>,
+    profile_url: Option<String>,
+    verified: bool,
 }
 
-async fn bloggers(State(state): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
-    let values = state
+#[derive(Clone, Serialize)]
+struct CalendarDayView {
+    date: String,
+    count: i64,
+}
+
+#[derive(Clone, Serialize)]
+struct CalendarMonthView {
+    month: String,
+    count: i64,
+    days: Vec<CalendarDayView>,
+}
+
+#[derive(Clone, Serialize)]
+struct CalendarView {
+    months: Vec<CalendarMonthView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostImageView {
+    pid: String,
+    thumbnail_width: i64,
+    thumbnail_height: i64,
+    original_width: i64,
+    original_height: i64,
+    thumbnail_url: String,
+    original_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostVideoView {
+    cover_url: String,
+    page_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RetweetView {
+    post_id: i64,
+    mblog_id: String,
+    content: String,
+    content_raw: String,
+    uid: i64,
+    screen_name: String,
+    created_at: i64,
+    pics: Vec<PostImageView>,
+    video: PostVideoView,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostView {
+    mblog_id: String,
+    post_id: i64,
+    uid: i64,
+    post_url: String,
+    content: Option<String>,
+    content_raw: Option<String>,
+    source: Option<String>,
+    region: Option<String>,
+    pics: Vec<PostImageView>,
+    video: PostVideoView,
+    retweeted: Option<RetweetView>,
+    reposts_count: i64,
+    comments_count: i64,
+    attitudes_count: i64,
+    created_at: i64,
+    saved_at: i64,
+    blogger: BloggerView,
+}
+
+#[derive(Serialize)]
+struct PostPageView {
+    items: Vec<PostView>,
+    page: i32,
+    size: i32,
+    total: i64,
+}
+
+#[derive(Default, Deserialize)]
+struct StoredMediaSize {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default, deserialize_with = "flex_i64")]
+    w: i64,
+    #[serde(default, deserialize_with = "flex_i64")]
+    h: i64,
+}
+
+#[derive(Default, Deserialize)]
+struct StoredPic {
+    #[serde(default)]
+    pid: Option<String>,
+    #[serde(default)]
+    thumbnail: StoredMediaSize,
+    #[serde(default)]
+    original: StoredMediaSize,
+}
+
+#[derive(Default, Deserialize)]
+struct StoredRetweet {
+    #[serde(default, deserialize_with = "flex_i64")]
+    post_id: i64,
+    #[serde(default)]
+    mblogid: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    content_raw: Option<String>,
+    #[serde(default, deserialize_with = "flex_i64")]
+    uid: i64,
+    #[serde(default)]
+    screen_name: Option<String>,
+    #[serde(default, deserialize_with = "flex_i64")]
+    created_at: i64,
+    #[serde(default)]
+    pics: Vec<StoredPic>,
+    #[serde(default)]
+    video_cover_url: Option<String>,
+    #[serde(default)]
+    video_page_url: Option<String>,
+}
+
+fn flex_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct FlexI64Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for FlexI64Visitor {
+        type Value = i64;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an integer, numeric string, or null")
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(i64::try_from(value).unwrap_or_default())
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+            Ok(value as i64)
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+            Ok(value.parse::<i64>().unwrap_or_default())
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(0)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(0)
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: Deserializer<'de>,
+        {
+            deserializer.deserialize_any(self)
+        }
+    }
+
+    deserializer.deserialize_any(FlexI64Visitor)
+}
+
+fn blogger(row: &Row<'_>, index: usize) -> rusqlite::Result<BloggerView> {
+    Ok(BloggerView {
+        uid: row.get::<_, i64>(index)?,
+        screen_name: row.get::<_, String>(index + 1)?,
+        avatar: row.get::<_, Option<String>>(index + 2)?,
+        profile_url: row.get::<_, Option<String>>(index + 3)?,
+        verified: row.get::<_, Option<i64>>(index + 4)?.unwrap_or_default() != 0,
+    })
+}
+
+async fn bloggers(State(state): State<AppState>) -> ApiResult<Json<Vec<BloggerView>>> {
+    let rows = state
         .db
-        .run(|db| {
-            db.prepare(
+        .read(|db| {
+            db.prepare_cached(
                 "SELECT uid, screen_name, avatar, profile_url, verified FROM bloggers ORDER BY uid",
             )?
             .query_map([], |row| blogger(row, 0))?
@@ -71,47 +254,63 @@ async fn bloggers(State(state): State<AppState>) -> ApiResult<Json<Vec<Value>>> 
         })
         .await
         .map_err(database_error)?;
-    Ok(Json(values))
+    Ok(Json(rows))
 }
 
 async fn calendar(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<CalendarView>> {
     let parameters = query_pairs(raw.as_deref());
     let uid = parse_optional::<i64>(&parameters, "uid")?;
-    let days =
-        state
-            .db
-            .run(move |db| {
-                db.prepare(
-                "SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', '+8 hours') AS day,
-                        count(*) FROM posts WHERE (?1 IS NULL OR uid = ?1)
-                 GROUP BY day ORDER BY day DESC",
-            )?
-            .query_map([uid], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .await
-            .map_err(database_error)?;
-    let mut months: Vec<(String, i64, Vec<Value>)> = Vec::new();
-    for (date, count) in days {
-        let month = date.get(..7).unwrap_or(&date);
-        if months.last().is_none_or(|entry| entry.0 != month) {
-            months.push((month.to_owned(), 0, Vec::new()));
-        }
-        let (_, total, entries) = months.last_mut().expect("a month for every day");
-        *total += count;
-        entries.push(json!({"date": date, "count": count}));
-    }
-    Ok(Json(
-        json!({"months": months.into_iter().map(|(month, count, days)| {
-        json!({"month": month, "count": count, "days": days})
-    }).collect::<Vec<_>>()}),
-    ))
+    let view = state
+        .db
+        .read(move |db| {
+            let mut counts: BTreeMap<i64, i64> = BTreeMap::new();
+            if let Some(uid) = uid {
+                let mut statement =
+                    db.prepare_cached("SELECT created_at FROM posts WHERE uid = ?1")?;
+                let mut rows = statement.query([uid])?;
+                while let Some(row) = rows.next()? {
+                    if let Some(day) = shanghai::day_index(row.get::<_, i64>(0)?) {
+                        *counts.entry(day).or_default() += 1;
+                    }
+                }
+            } else {
+                let mut statement = db.prepare_cached("SELECT created_at FROM posts")?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    if let Some(day) = shanghai::day_index(row.get::<_, i64>(0)?) {
+                        *counts.entry(day).or_default() += 1;
+                    }
+                }
+            }
+            let mut months: Vec<CalendarMonthView> = Vec::new();
+            for (day, count) in counts.into_iter().rev() {
+                let date = shanghai::format_date_from_day(day);
+                let month = date.get(..7).unwrap_or(&date);
+                if months.last().is_none_or(|entry| entry.month != month) {
+                    months.push(CalendarMonthView {
+                        month: month.to_owned(),
+                        count: 0,
+                        days: Vec::new(),
+                    });
+                }
+                let entry = months.last_mut().expect("a month for every day");
+                entry.count += count;
+                entry.days.push(CalendarDayView { date, count });
+            }
+            Ok(CalendarView { months })
+        })
+        .await
+        .map_err(database_error)?;
+    Ok(Json(view))
 }
 
-async fn list(State(state): State<AppState>, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
+async fn list(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult<Json<PostPageView>> {
     let parameters = query_pairs(raw.as_deref());
     let page = parse_optional::<i32>(&parameters, "page")?.unwrap_or(1);
     let size = parse_optional::<i32>(&parameters, "size")?.unwrap_or(100);
@@ -144,8 +343,11 @@ async fn list(State(state): State<AppState>, RawQuery(raw): RawQuery) -> ApiResu
                 .map_err(|_| bad_request("uids 格式无效。"))
         })
         .collect::<ApiResult<Vec<_>>>()?;
-    let keyword = parameter(&parameters, "keyword").filter(|value| !value.trim().is_empty());
-    let mut conditions = vec!["1=1".to_owned()];
+    let keyword = parameter(&parameters, "keyword")
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned);
+
+    let mut conditions = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
     if !uids.is_empty() {
         let marks = std::iter::repeat_n("?", uids.len())
@@ -168,18 +370,23 @@ async fn list(State(state): State<AppState>, RawQuery(raw): RawQuery) -> ApiResu
             .replace('%', "\\%")
             .replace('_', "\\_");
         let pattern = format!("%{escaped}%");
-        conditions.push(r"(content LIKE ? ESCAPE '\' OR json_extract(nullif(retweeted_json, ''), '$.content') LIKE ? ESCAPE '\')".to_owned());
+        conditions.push(
+            r"(content LIKE ? ESCAPE '\' OR json_extract(nullif(retweeted_json, ''), '$.content') LIKE ? ESCAPE '\')"
+                .to_owned(),
+        );
         args.extend([SqlValue::Text(pattern.clone()), SqlValue::Text(pattern)]);
     }
-    let filters = conditions.join(" AND ");
-    let (items, total) = state
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+    let page_view = state
         .db
-        .run(move |db| {
-            let total: i64 = db.query_row(
-                &format!("SELECT count(*) FROM posts WHERE {filters}"),
-                params_from_iter(&args),
-                |row| row.get(0),
-            )?;
+        .read(move |db| {
+            let total: i64 = db
+                .prepare_cached(&format!("SELECT count(*) FROM posts {where_clause}"))?
+                .query_row(params_from_iter(&args), |row| row.get(0))?;
             args.push(i64::from(size).into());
             args.push(((i64::from(page) - 1) * i64::from(size)).into());
             let sql = format!(
@@ -187,72 +394,128 @@ async fn list(State(state): State<AppState>, RawQuery(raw): RawQuery) -> ApiResu
                         p.pics_json, p.video_cover_url, p.video_page_url, p.retweeted_json,
                         p.reposts_count, p.comments_count, p.attitudes_count, p.created_at, p.saved_at,
                         b.uid, b.screen_name, b.avatar, b.profile_url, b.verified
-                 FROM (SELECT * FROM posts WHERE {filters}
+                 FROM (SELECT * FROM posts {where_clause}
                        ORDER BY created_at DESC, post_id DESC LIMIT ? OFFSET ?) p
                  JOIN bloggers b ON b.uid = p.uid
                  ORDER BY p.created_at DESC, p.post_id DESC"
             );
-            let rows = db.prepare(&sql)?.query_map(params_from_iter(&args), post_view)?
+            let rows = db
+                .prepare_cached(&sql)?
+                .query_map(params_from_iter(&args), post_view)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok((rows, total))
+            Ok(PostPageView {
+                items: rows,
+                page,
+                size,
+                total,
+            })
         })
         .await
         .map_err(database_error)?;
-    Ok(Json(
-        json!({"items": items, "page": page, "size": size, "total": total}),
-    ))
+    Ok(Json(page_view))
 }
 
-fn post_view(row: &Row<'_>) -> rusqlite::Result<Value> {
+fn post_view(row: &Row<'_>) -> rusqlite::Result<PostView> {
     let id: String = row.get(0)?;
     let uid: i64 = row.get(2)?;
-    let pictures = read_json(row.get(7)?);
-    let quoted = read_json(row.get(10)?);
+    let pictures = parse_stored_pics(row.get::<_, Option<String>>(7)?);
+    let quoted = parse_stored_retweet(row.get::<_, Option<String>>(10)?);
     let cover: Option<String> = row.get(8)?;
     let page: Option<String> = row.get(9)?;
-    let quoted = quoted.is_object().then(|| json!({
-        "postId": number(&quoted["post_id"]), "mblogId": string(&quoted["mblogid"]),
-        "content": string(&quoted["content"]), "contentRaw": string(&quoted["content_raw"]),
-        "uid": number(&quoted["uid"]), "screenName": string(&quoted["screen_name"]),
-        "createdAt": number(&quoted["created_at"]), "pics": image_views(&id, &quoted["pics"]),
-        "video": video_view(&id, string(&quoted["video_cover_url"]), string(&quoted["video_page_url"]), true)
-    }));
-    Ok(json!({
-        "mblogId": id, "postId": row.get::<_, i64>(1)?, "uid": uid,
-        "postUrl": format!("https://weibo.com/{uid}/{id}"),
-        "content": row.get::<_, Option<String>>(3)?, "contentRaw": row.get::<_, Option<String>>(4)?,
-        "source": row.get::<_, Option<String>>(5)?, "region": row.get::<_, Option<String>>(6)?,
-        "pics": image_views(&id, &pictures),
-        "video": video_view(&id, cover.as_deref().unwrap_or_default(), page.as_deref().unwrap_or_default(), false),
-        "retweeted": quoted,
-        "repostsCount": row.get::<_, Option<i64>>(11)?.unwrap_or_default(),
-        "commentsCount": row.get::<_, Option<i64>>(12)?.unwrap_or_default(),
-        "attitudesCount": row.get::<_, Option<i64>>(13)?.unwrap_or_default(),
-        "createdAt": row.get::<_, i64>(14)?, "savedAt": row.get::<_, i64>(15)?,
-        "blogger": blogger(row, 16)?
-    }))
+    let quoted = quoted.map(|retweet| RetweetView {
+        post_id: retweet.post_id,
+        mblog_id: retweet.mblogid.unwrap_or_default(),
+        content: retweet.content.unwrap_or_default(),
+        content_raw: retweet.content_raw.unwrap_or_default(),
+        uid: retweet.uid,
+        screen_name: retweet.screen_name.unwrap_or_default(),
+        created_at: retweet.created_at,
+        pics: image_views(&id, &retweet.pics),
+        video: video_view(
+            &id,
+            retweet.video_cover_url.as_deref().unwrap_or_default(),
+            retweet.video_page_url.as_deref().unwrap_or_default(),
+            true,
+        ),
+    });
+    Ok(PostView {
+        post_url: format!("https://weibo.com/{uid}/{id}"),
+        pics: image_views(&id, &pictures),
+        video: video_view(
+            &id,
+            cover.as_deref().unwrap_or_default(),
+            page.as_deref().unwrap_or_default(),
+            false,
+        ),
+        mblog_id: id,
+        post_id: row.get::<_, i64>(1)?,
+        uid,
+        content: row.get::<_, Option<String>>(3)?,
+        content_raw: row.get::<_, Option<String>>(4)?,
+        source: row.get::<_, Option<String>>(5)?,
+        region: row.get::<_, Option<String>>(6)?,
+        retweeted: quoted,
+        reposts_count: row.get::<_, Option<i64>>(11)?.unwrap_or_default(),
+        comments_count: row.get::<_, Option<i64>>(12)?.unwrap_or_default(),
+        attitudes_count: row.get::<_, Option<i64>>(13)?.unwrap_or_default(),
+        created_at: row.get::<_, i64>(14)?,
+        saved_at: row.get::<_, i64>(15)?,
+        blogger: blogger(row, 16)?,
+    })
 }
 
-fn image_views(id: &str, pictures: &Value) -> Vec<Value> {
-    pictures.as_array().into_iter().flatten().map(|picture| {
-        let pid = string(&picture["pid"]);
-        let thumbnail = &picture["thumbnail"];
-        let original = &picture["original"];
-        let url = |reference: &Value, variant| {
-            if string(reference).trim().is_empty() {
-                String::new()
-            } else {
-                format!("/post/image?mblogId={}&pid={}&variant={variant}", encode(id), encode(pid))
+fn parse_stored_pics(text: Option<String>) -> Vec<StoredPic> {
+    let Some(text) = text else {
+        return Vec::new();
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed == "[]" {
+        return Vec::new();
+    }
+    serde_json::from_str(trimmed).unwrap_or_default()
+}
+
+fn parse_stored_retweet(text: Option<String>) -> Option<StoredRetweet> {
+    let text = text?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(trimmed).ok()
+}
+
+fn image_views(id: &str, pictures: &[StoredPic]) -> Vec<PostImageView> {
+    if pictures.is_empty() {
+        return Vec::new();
+    }
+    let encoded_id = encode(id);
+    pictures
+        .iter()
+        .map(|picture| {
+            let pid = picture.pid.as_deref().unwrap_or_default();
+            let encoded_pid = encode(pid);
+            let url = |reference: Option<&str>, variant: &str| {
+                if reference.is_none_or(|value| value.trim().is_empty()) {
+                    String::new()
+                } else {
+                    format!("/post/image?mblogId={encoded_id}&pid={encoded_pid}&variant={variant}")
+                }
+            };
+            PostImageView {
+                pid: pid.to_owned(),
+                thumbnail_width: picture.thumbnail.w,
+                thumbnail_height: picture.thumbnail.h,
+                original_width: picture.original.w,
+                original_height: picture.original.h,
+                thumbnail_url: url(picture.thumbnail.url.as_deref(), "thumbnail"),
+                original_url: url(picture.original.url.as_deref(), "original"),
             }
-        };
-        json!({"pid": pid, "thumbnailWidth": number(&thumbnail["w"]), "thumbnailHeight": number(&thumbnail["h"]),
-            "originalWidth": number(&original["w"]), "originalHeight": number(&original["h"]),
-            "thumbnailUrl": url(&thumbnail["url"], "thumbnail"), "originalUrl": url(&original["url"], "original")})
-    }).collect()
+        })
+        .collect()
 }
 
-fn video_view(id: &str, cover: &str, page: &str, quoted: bool) -> Value {
-    let url = if cover.trim().is_empty() {
+fn video_view(id: &str, cover: &str, page: &str, quoted: bool) -> PostVideoView {
+    let cover_url = if cover.trim().is_empty() {
         String::new()
     } else {
         format!(
@@ -261,12 +524,15 @@ fn video_view(id: &str, cover: &str, page: &str, quoted: bool) -> Value {
             if quoted { "&retweeted=true" } else { "" }
         )
     };
-    json!({"coverUrl": url, "pageUrl": page})
+    PostVideoView {
+        cover_url,
+        page_url: page.to_owned(),
+    }
 }
 
 fn encode(value: &str) -> String {
     use std::fmt::Write;
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             encoded.push(char::from(byte));
@@ -275,15 +541,6 @@ fn encode(value: &str) -> String {
         }
     }
     encoded
-}
-
-fn read_json(text: Option<String>) -> Value {
-    text.and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or_default()
 }
 
 fn string(value: &Value) -> &str {
@@ -591,7 +848,10 @@ async fn incremental(State(state): State<AppState>, request: Request) -> ApiResu
     Ok(Json(capture_incremental(&state, uid).await?))
 }
 
-async fn add_blogger(State(state): State<AppState>, request: Request) -> ApiResult<Json<Value>> {
+async fn add_blogger(
+    State(state): State<AppState>,
+    request: Request,
+) -> ApiResult<Json<BloggerView>> {
     let uid = positive_uid(required(&post_parameters(request).await?, "uid")?)?;
     if find_blogger(&state, uid).await?.is_some() {
         return Err(bad_request("该博主已在列表中。"));
@@ -603,11 +863,18 @@ async fn add_blogger(State(state): State<AppState>, request: Request) -> ApiResu
         .ok_or_else(|| bad_request("没有拉到该博主的微博，请确认 UID 是否正确。"))
 }
 
-async fn find_blogger(state: &AppState, uid: i64) -> ApiResult<Option<Value>> {
-    state.db.run(move |db| {
-        db.query_row("SELECT uid, screen_name, avatar, profile_url, verified FROM bloggers WHERE uid = ?",
-            [uid], |row| blogger(row, 0)).optional()
-    }).await.map_err(database_error)
+async fn find_blogger(state: &AppState, uid: i64) -> ApiResult<Option<BloggerView>> {
+    state
+        .db
+        .read(move |db| {
+            db.prepare_cached(
+                "SELECT uid, screen_name, avatar, profile_url, verified FROM bloggers WHERE uid = ?",
+            )?
+            .query_row([uid], |row| blogger(row, 0))
+            .optional()
+        })
+        .await
+        .map_err(database_error)
 }
 
 pub(crate) fn spawn_background(state: AppState) {
@@ -617,8 +884,8 @@ pub(crate) fn spawn_background(state: AppState) {
             if state.credential.get().is_some() {
                 let uids = state
                     .db
-                    .run(|db| {
-                        db.prepare("SELECT uid FROM bloggers ORDER BY uid")?
+                    .read(|db| {
+                        db.prepare_cached("SELECT uid FROM bloggers ORDER BY uid")?
                             .query_map([], |row| row.get::<_, i64>(0))?
                             .collect::<rusqlite::Result<Vec<_>>>()
                     })
@@ -642,12 +909,11 @@ pub(crate) fn spawn_background(state: AppState) {
 async fn capture_incremental(state: &AppState, uid: i64) -> ApiResult<Value> {
     let latest = state
         .db
-        .run(move |db| {
-            db.query_row(
+        .read(move |db| {
+            db.prepare_cached(
                 "SELECT coalesce((SELECT latest_post_id FROM bloggers WHERE uid = ?), 0)",
-                [uid],
-                |row| row.get::<_, i64>(0),
-            )
+            )?
+            .query_row([uid], |row| row.get::<_, i64>(0))
         })
         .await
         .map_err(database_error)?;
@@ -662,6 +928,7 @@ async fn capture_incremental(state: &AppState, uid: i64) -> ApiResult<Value> {
         let captured = Timestamp::now().as_millisecond();
         save_blogger(state, &first["user"], captured).await?;
         let mut reached = false;
+        let mut batch = Vec::new();
         for item in posts {
             fetched += 1;
             let post_id = required_number(item, "id")?;
@@ -669,8 +936,9 @@ async fn capture_incremental(state: &AppState, uid: i64) -> ApiResult<Value> {
                 reached = true;
                 continue;
             }
-            inserted += i64::from(capture_post(state, item, captured).await?);
+            batch.push(prepare_post(state, item, captured).await?);
         }
+        inserted += insert_posts_batch(state, batch).await?;
         if latest == 0 || reached {
             break;
         }
@@ -681,11 +949,18 @@ async fn capture_incremental(state: &AppState, uid: i64) -> ApiResult<Value> {
         since = Some(new_cursor.to_owned());
         page += 1;
     }
-    if fetched > 0 || latest > 0 {
-        state.db.run(move |db| {
-            db.execute("UPDATE bloggers SET latest_post_id = coalesce((SELECT max(post_id) FROM posts WHERE uid = ?1), 0) WHERE uid = ?1", [uid])?;
-            Ok(())
-        }).await.map_err(database_error)?;
+    if inserted > 0 || latest == 0 && fetched > 0 {
+        state
+            .db
+            .run(move |db| {
+                db.prepare_cached(
+                    "UPDATE bloggers SET latest_post_id = coalesce((SELECT max(post_id) FROM posts WHERE uid = ?1), 0) WHERE uid = ?1",
+                )?
+                .execute([uid])?;
+                Ok(())
+            })
+            .await
+            .map_err(database_error)?;
     }
     Ok(json!({"fetchedCount":fetched,"insertedCount":inserted,"ignoredCount":fetched-inserted}))
 }
@@ -809,10 +1084,12 @@ async fn capture_range(
             let Some(first) = posts.first() else { break };
             let captured = Timestamp::now().as_millisecond();
             save_blogger(state, &first["user"], captured).await?;
+            let mut batch = Vec::with_capacity(posts.len());
             for item in posts {
                 task.fetched_count += 1;
-                task.inserted_count += i64::from(capture_post(state, item, captured).await?);
+                batch.push(prepare_post(state, item, captured).await?);
             }
+            task.inserted_count += insert_posts_batch(state, batch).await?;
             page += 1;
         }
         if date == final_date {
@@ -857,7 +1134,26 @@ async fn save_blogger(state: &AppState, user: &Value, captured: i64) -> ApiResul
     }).await.map_err(database_error)
 }
 
-async fn capture_post(state: &AppState, item: &Value, captured: i64) -> ApiResult<bool> {
+struct PreparedPost {
+    mblogid: String,
+    id: i64,
+    uid: i64,
+    content: String,
+    raw: String,
+    source: String,
+    region: String,
+    pics: String,
+    video_cover: String,
+    video_page: String,
+    retweet: String,
+    reposts: i64,
+    comments: i64,
+    attitudes: i64,
+    created: i64,
+    captured: i64,
+}
+
+async fn prepare_post(state: &AppState, item: &Value, captured: i64) -> ApiResult<PreparedPost> {
     let id = required_number(item, "id")?;
     let uid = required_number(&item["user"], "id")?;
     let mblogid = item["mblogid"]
@@ -891,15 +1187,67 @@ async fn capture_post(state: &AppState, item: &Value, captured: i64) -> ApiResul
     let reposts = to_int(&item["reposts_count"]);
     let comments = to_int(&item["comments_count"]);
     let attitudes = to_int(&item["attitudes_count"]);
-    state.db.run(move |db| {
-        db.execute(
-            "INSERT OR IGNORE INTO posts (mblogid,post_id,uid,content,content_raw,source,region,pics_json,
-                video_cover_url,video_page_url,retweeted_json,reposts_count,comments_count,attitudes_count,
-                created_at,saved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            params![mblogid,id,uid,content,raw,source,region,pics,video_cover,video_page,retweet,
-                reposts,comments,attitudes,created,captured]
-        ).map(|changed| changed > 0)
-    }).await.map_err(database_error)
+    Ok(PreparedPost {
+        mblogid,
+        id,
+        uid,
+        content,
+        raw,
+        source,
+        region,
+        pics,
+        video_cover,
+        video_page,
+        retweet,
+        reposts,
+        comments,
+        attitudes,
+        created,
+        captured,
+    })
+}
+
+async fn insert_posts_batch(state: &AppState, batch: Vec<PreparedPost>) -> ApiResult<i64> {
+    if batch.is_empty() {
+        return Ok(0);
+    }
+    state
+        .db
+        .run(move |db| {
+            let transaction = db.transaction()?;
+            let mut inserted = 0i64;
+            {
+                let mut statement = transaction.prepare_cached(
+                    "INSERT OR IGNORE INTO posts (mblogid,post_id,uid,content,content_raw,source,region,pics_json,
+                        video_cover_url,video_page_url,retweeted_json,reposts_count,comments_count,attitudes_count,
+                        created_at,saved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                )?;
+                for post in batch {
+                    inserted += statement.execute(params![
+                        post.mblogid,
+                        post.id,
+                        post.uid,
+                        post.content,
+                        post.raw,
+                        post.source,
+                        post.region,
+                        post.pics,
+                        post.video_cover,
+                        post.video_page,
+                        post.retweet,
+                        post.reposts,
+                        post.comments,
+                        post.attitudes,
+                        post.created,
+                        post.captured
+                    ])? as i64;
+                }
+            }
+            transaction.commit()?;
+            Ok(inserted)
+        })
+        .await
+        .map_err(database_error)
 }
 
 fn weibo_timestamp(value: &str) -> ApiResult<i64> {
@@ -974,13 +1322,10 @@ fn strip_tags(value: &str) -> String {
 async fn post_ref(state: &AppState, mblog_id: String) -> ApiResult<(i64, i64)> {
     state
         .db
-        .run(move |db| {
-            db.query_row(
-                "SELECT post_id, uid FROM posts WHERE mblogid = ?",
-                [mblog_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
+        .read(move |db| {
+            db.prepare_cached("SELECT post_id, uid FROM posts WHERE mblogid = ?")?
+                .query_row([mblog_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
         })
         .await
         .map_err(database_error)?
@@ -1431,8 +1776,9 @@ fn parse_comment_page(
         .map(|item| parse_comment(item, post_uid, include_replies))
         .collect();
     let total = non_negative_i32(&body["total_number"]);
-    let all_accounted =
-        first_page && total > 0 && accounted_comment_count(&items, include_replies) >= total as usize;
+    let all_accounted = first_page
+        && total > 0
+        && accounted_comment_count(&items, include_replies) >= total as usize;
     let next_max_id = if items.is_empty() || all_accounted {
         None
     } else {

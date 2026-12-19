@@ -14,7 +14,7 @@ use axum::{
     routing::{get, post},
 };
 use jiff::{Timestamp, civil::DateTime};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{AppState, DbError, shanghai, weibo::WeiboError};
@@ -95,9 +95,30 @@ struct AutoCaptureParams {
     enabled: bool,
 }
 
-async fn groups(State(state): State<AppState>) -> Result<Json<Value>, WeiboError> {
-    let groups = state.db.run(store::list_groups).await.map_err(database)?;
-    Ok(Json(Value::Array(groups)))
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BriefMessageItem {
+    mid: i64,
+    sender_name: String,
+    text: String,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BriefMessagePage {
+    gid: i64,
+    total: i64,
+    page: i64,
+    size: i64,
+    items: Vec<BriefMessageItem>,
+}
+
+async fn groups(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<store::GroupListItem>>, WeiboError> {
+    let groups = state.db.read(store::list_groups).await.map_err(database)?;
+    Ok(Json(groups))
 }
 
 async fn set_group_auto_capture(
@@ -122,7 +143,7 @@ async fn set_group_auto_capture(
 async fn messages(
     State(state): State<AppState>,
     query: Result<Query<MessageQuery>, QueryRejection>,
-) -> Result<Json<Value>, WeiboError> {
+) -> Result<Json<store::MessagePageView>, WeiboError> {
     let query = query_value(query)?;
     validate_gid(query.gid)?;
     if query.page < 1 {
@@ -138,7 +159,7 @@ async fn messages(
     }
     let page = state
         .db
-        .run(move |connection| store::query_messages(connection, query, start, end))
+        .read(move |connection| store::query_messages(connection, query, start, end))
         .await
         .map_err(database)?;
     Ok(Json(page))
@@ -147,7 +168,7 @@ async fn messages(
 async fn messages_brief(
     State(state): State<AppState>,
     query: Result<Query<BriefMessageQuery>, QueryRejection>,
-) -> Result<Json<Value>, WeiboError> {
+) -> Result<Json<BriefMessagePage>, WeiboError> {
     let query = query_value(query)?;
     validate_gid(query.gid)?;
     if query.page < 1 {
@@ -175,34 +196,31 @@ async fn messages_brief(
     };
     let (total, rows) = state
         .db
-        .run(move |connection| store::query_messages_brief(connection, message_query, start, end))
+        .read(move |connection| store::query_messages_brief(connection, message_query, start, end))
         .await
         .map_err(database)?;
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        let created_text = shanghai::local_time(row.created_at)
-            .map(|time| time.strftime("%Y-%m-%d %H:%M:%S").to_string())
-            .unwrap_or_default();
-        items.push(json!({
-            "mid": row.mid,
-            "senderName": row.sender_name,
-            "text": row.text,
-            "createdAt": created_text,
-        }));
-    }
-    Ok(Json(json!({
-        "gid": gid,
-        "total": total,
-        "page": page,
-        "size": size,
-        "items": items,
-    })))
+    let items = rows
+        .into_iter()
+        .map(|row| BriefMessageItem {
+            mid: row.mid,
+            sender_name: row.sender_name,
+            text: row.text,
+            created_at: shanghai::format_datetime(row.created_at),
+        })
+        .collect();
+    Ok(Json(BriefMessagePage {
+        gid,
+        total,
+        page,
+        size,
+        items,
+    }))
 }
 
 async fn cursor(
     State(state): State<AppState>,
     query: Result<Query<CursorQuery>, QueryRejection>,
-) -> Result<Json<Value>, WeiboError> {
+) -> Result<Json<store::CursorPageView>, WeiboError> {
     let query = query_value(query)?;
     validate_gid(query.gid)?;
     if query.before_created_at.is_some() != query.before_mid.is_some() {
@@ -221,7 +239,7 @@ async fn cursor(
     validate_size(query.size)?;
     let page = state
         .db
-        .run(move |connection| store::query_cursor(connection, query))
+        .read(move |connection| store::query_cursor(connection, query))
         .await
         .map_err(database)?;
     Ok(Json(page))
@@ -321,9 +339,4 @@ fn string(value: &Value) -> String {
         Value::Number(_) | Value::Bool(_) => value.to_string(),
         _ => String::new(),
     }
-}
-
-fn empty_group(gid: i64) -> Value {
-    json!({"gid": gid, "name": "", "avatar": "", "memberCount": 0,
-        "maxMember": 0, "ownerId": 0, "admins": [], "summary": "", "groupType": 0})
 }

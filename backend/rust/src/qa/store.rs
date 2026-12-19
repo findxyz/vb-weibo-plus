@@ -79,7 +79,7 @@ pub(super) fn recover_interrupted_turns(connection: &Connection) -> rusqlite::Re
 }
 
 pub(super) fn list_agents(connection: &Connection) -> rusqlite::Result<Vec<GroupQaAgent>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id, name, provider, command_path, proxy, model, effort, created_at, updated_at
          FROM group_qa_agents
          ORDER BY updated_at DESC",
@@ -92,13 +92,12 @@ pub(super) fn find_agent(
     id: &str,
 ) -> rusqlite::Result<Option<GroupQaAgent>> {
     connection
-        .query_row(
+        .prepare_cached(
             "SELECT id, name, provider, command_path, proxy, model, effort, created_at, updated_at
              FROM group_qa_agents
              WHERE id = ?1",
-            [id],
-            map_agent,
-        )
+        )?
+        .query_row([id], map_agent)
         .optional()
 }
 
@@ -159,13 +158,13 @@ pub(super) fn list_sessions(
     size: i64,
 ) -> rusqlite::Result<(Vec<GroupQaSessionSummary>, i64, bool)> {
     let op = if recent { ">=" } else { "<" };
-    let total: i64 = connection.query_row(
-        &format!("SELECT COUNT(*) FROM group_qa_sessions WHERE gid = ?1 AND updated_at {op} ?2"),
-        params![gid, cutoff],
-        |row| row.get(0),
-    )?;
+    let total: i64 = connection
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM group_qa_sessions WHERE gid = ?1 AND updated_at {op} ?2"
+        ))?
+        .query_row(params![gid, cutoff], |row| row.get(0))?;
     let offset = (page - 1).saturating_mul(size);
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT id, gid, title, agent_id, provider, model, effort, external_session_id, created_at, updated_at
          FROM group_qa_sessions
          WHERE gid = ?1 AND updated_at {op} ?2
@@ -187,13 +186,12 @@ pub(super) fn find_session(
     id: &str,
 ) -> rusqlite::Result<Option<GroupQaSessionRow>> {
     connection
-        .query_row(
+        .prepare_cached(
             "SELECT id, gid, title, agent_id, provider, model, effort, external_session_id, created_at, updated_at
              FROM group_qa_sessions
              WHERE id = ?1 AND gid = ?2",
-            params![id, gid],
-            map_session,
-        )
+        )?
+        .query_row(params![id, gid], map_session)
         .optional()
 }
 
@@ -247,7 +245,7 @@ pub(super) fn list_turns(
     connection: &Connection,
     session_id: &str,
 ) -> rusqlite::Result<Vec<GroupQaTurn>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id, question, answer, model, effort, status, created_at
          FROM group_qa_turns
          WHERE session_id = ?1

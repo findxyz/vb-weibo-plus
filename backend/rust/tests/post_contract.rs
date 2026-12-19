@@ -585,8 +585,20 @@ async fn post_comments_replies_and_comment_likes_match_java_contract() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(filtered_replies["items"][0]["pics"].as_array().unwrap().len(), 0);
-    assert_eq!(filtered_replies["items"][1]["pics"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        filtered_replies["items"][0]["pics"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        filtered_replies["items"][1]["pics"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(filtered_replies["items"][1]["pics"][0]["pid"], "own-pid");
 
     let post_form = |uri: &str, form: &'static str| {

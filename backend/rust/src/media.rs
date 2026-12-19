@@ -1,5 +1,9 @@
-use std::net::IpAddr;
+use std::collections::HashMap;
+use std::error::Error as _;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -8,6 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, Url};
 use rusqlite::{OptionalExtension, params};
@@ -189,44 +194,78 @@ async fn raw_response(response: reqwest::Response) -> ApiResult<Response> {
     Ok(downstream)
 }
 
+struct SafeDnsResolver;
+
+impl Resolve for SafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let dns_failed = || -> Box<dyn std::error::Error + Send + Sync> {
+                Box::new(io::Error::new(io::ErrorKind::NotFound, "dns_failed"))
+            };
+            let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|_| dns_failed())?
+                .collect();
+            if addresses.is_empty() {
+                return Err(dns_failed());
+            }
+            if addresses.iter().any(|address| !public_ip(address.ip())) {
+                let err: Box<dyn std::error::Error + Send + Sync> = Box::new(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "private_ip",
+                ));
+                return Err(err);
+            }
+            let addrs: Addrs = Box::new(addresses.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+static IMAGE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(SafeDnsResolver))
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(16)
+        .build()
+        .expect("image proxy client configuration is valid")
+});
+
+static FFMPEG_AVAILABLE: LazyLock<Mutex<HashMap<PathBuf, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 async fn chat_image(Query(query): Query<MediaUrl>) -> ApiResult<Response> {
-    chat_image_response(&query.url, false).await
+    chat_image_response(&query.url, true).await
 }
 
 async fn chat_image_response(url: &str, cached: bool) -> ApiResult<Response> {
-    let url = Url::parse(url).map_err(|_| bad("图片 URL 格式不正确。"))?;
-    if !matches!(url.scheme(), "http" | "https") {
+    let parsed = Url::parse(url).map_err(|_| bad("图片 URL 格式不正确。"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
         return Err(bad("图片 URL 仅支持 HTTP 或 HTTPS。"));
     }
-    if !url.username().is_empty() || url.password().is_some() {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(bad("图片 URL 格式不正确。"));
     }
-    let host = url.host_str().ok_or_else(|| bad("图片 URL 格式不正确。"))?;
-    let port = url.port_or_known_default().unwrap_or(80);
-    let addresses: Vec<_> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))
-        .await
-        .map_err(|_| bad("图片地址无法解析。"))?
-        .collect();
-    if addresses.is_empty() {
-        return Err(bad("图片地址无法解析。"));
-    }
-    if addresses.iter().any(|address| !public_ip(address.ip())) {
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| bad("图片 URL 格式不正确。"))?;
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>()
+        && !public_ip(ip)
+    {
         return Err(bad("图片 URL 不允许指向本机或内网地址。"));
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &addresses)
-        .no_proxy()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|_| WeiboError::upstream("图片获取失败。"))?;
-    let response = client
-        .get(url)
+    let response = IMAGE_CLIENT
+        .get(parsed)
         .header(header::USER_AGENT, "curl/8.14.1")
         .header(header::ACCEPT, "*/*")
         .send()
         .await
-        .map_err(|_| WeiboError::upstream("图片获取失败。"))?;
+        .map_err(map_image_proxy_error)?;
     if !response.status().is_success() {
         return Err(WeiboError::upstream(format!(
             "图片获取失败，上游状态码：{}。",
@@ -239,6 +278,22 @@ async fn chat_image_response(url: &str, cached: bool) -> ApiResult<Response> {
         .await
         .map_err(|_| WeiboError::upstream("图片获取失败。"))?;
     byte_response(StatusCode::OK, kind, bytes, cached)
+}
+
+fn map_image_proxy_error(error: reqwest::Error) -> WeiboError {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = error.source();
+    while let Some(current) = source {
+        if let Some(io_error) = current.downcast_ref::<io::Error>() {
+            if io_error.kind() == io::ErrorKind::PermissionDenied {
+                return bad("图片 URL 不允许指向本机或内网地址。");
+            }
+            if io_error.kind() == io::ErrorKind::NotFound {
+                return bad("图片地址无法解析。");
+            }
+        }
+        source = current.source();
+    }
+    WeiboError::upstream("图片获取失败。")
 }
 
 fn public_ip(ip: IpAddr) -> bool {
@@ -345,13 +400,25 @@ async fn chat_media(
         return Err(bad("variant 必须是 preview 或 original。"));
     }
     let (gid, mid) = (query.gid, query.mid);
-    let local = state.db.run(move |db| db.query_row(
-        "SELECT coalesce(media_type,0), coalesce(fid,''), coalesce(video_cover_fid,''), coalesce(text,'')
-         FROM messages WHERE gid=? AND mid=?",
-        params![gid,mid], |row| Ok(LocalMedia {
-            kind:row.get(0)?,fid:row.get(1)?,cover:row.get(2)?,text:row.get(3)?,
+    let local = state
+        .db
+        .read(move |db| {
+            db.prepare_cached(
+                "SELECT coalesce(media_type,0), coalesce(fid,''), coalesce(video_cover_fid,''), coalesce(text,'')
+                 FROM messages WHERE gid=? AND mid=?",
+            )?
+            .query_row(params![gid, mid], |row| {
+                Ok(LocalMedia {
+                    kind: row.get(0)?,
+                    fid: row.get(1)?,
+                    cover: row.get(2)?,
+                    text: row.get(3)?,
+                })
+            })
+            .optional()
         })
-    ).optional()).await.map_err(|error| WeiboError::internal(error.to_string()))?
+        .await
+        .map_err(|error| WeiboError::internal(error.to_string()))?
         .ok_or_else(|| missing("本地群消息不存在。"))?;
     let mut cached = true;
     let (fid, image_type) = match query.variant.as_str() {
@@ -376,16 +443,23 @@ async fn chat_media(
         return Err(WeiboError::upstream("群消息媒体下载失败。"));
     }
     let kind = content_type(&response);
+    if !cached {
+        let mut builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, kind);
+        if let Some(length) = has_length(&response) {
+            builder = builder.header(header::CONTENT_LENGTH, length);
+        }
+        return builder
+            .body(Body::from_stream(response.bytes_stream()))
+            .map_err(|error| WeiboError::internal(error.to_string()));
+    }
     let bytes = response
         .bytes()
         .await
         .map_err(|_| WeiboError::upstream("群消息媒体下载失败。"))?;
-    let (kind, bytes) = if cached {
-        heic(&state.config.ffmpeg_path, kind, bytes).await?
-    } else {
-        (kind, bytes)
-    };
-    byte_response(StatusCode::OK, kind, bytes, cached)
+    let (kind, bytes) = heic(&state.config.ffmpeg_path, kind, bytes).await?;
+    byte_response(StatusCode::OK, kind, bytes, true)
 }
 
 #[derive(Clone, Copy)]
@@ -558,18 +632,20 @@ struct StoredPostMedia {
 async fn stored_post(state: &AppState, id: String) -> ApiResult<StoredPostMedia> {
     state
         .db
-        .run(move |db| {
-            db.query_row(
-        "SELECT coalesce(pics_json,''), coalesce(retweeted_json,''), coalesce(video_cover_url,''), post_id
-         FROM posts WHERE mblogid=?",
-        [id],
-        |row| Ok(StoredPostMedia {
-            pictures: serde_json::from_str(&row.get::<_, String>(0)?).unwrap_or_default(),
-            quoted: serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or_default(),
-            cover: row.get(2)?,
-            id: row.get(3)?,
-        }),
-    ).optional()
+        .read(move |db| {
+            db.prepare_cached(
+                "SELECT coalesce(pics_json,''), coalesce(retweeted_json,''), coalesce(video_cover_url,''), post_id
+                 FROM posts WHERE mblogid=?",
+            )?
+            .query_row([id], |row| {
+                Ok(StoredPostMedia {
+                    pictures: serde_json::from_str(&row.get::<_, String>(0)?).unwrap_or_default(),
+                    quoted: serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or_default(),
+                    cover: row.get(2)?,
+                    id: row.get(3)?,
+                })
+            })
+            .optional()
         })
         .await
         .map_err(|error| WeiboError::internal(error.to_string()))?
@@ -613,7 +689,7 @@ async fn post_cover(
     } else {
         &post.cover
     };
-    post_media(&state, reference, false).await
+    post_media(&state, reference, true).await
 }
 
 async fn post_video(
@@ -709,6 +785,20 @@ async fn post_media(state: &AppState, reference: &str, cached: bool) -> ApiResul
     byte_response(StatusCode::OK, kind, bytes, cached)
 }
 
+async fn is_ffmpeg_available(ffmpeg: &Path) -> bool {
+    if let Some(available) = FFMPEG_AVAILABLE.lock().unwrap().get(ffmpeg).copied() {
+        return available;
+    }
+    let available = process_output(ffmpeg, &["-version"], 5)
+        .await
+        .is_ok_and(|output| output.status.success());
+    FFMPEG_AVAILABLE
+        .lock()
+        .unwrap()
+        .insert(ffmpeg.to_path_buf(), available);
+    available
+}
+
 async fn heic(
     ffmpeg: &Path,
     kind: HeaderValue,
@@ -718,15 +808,16 @@ async fn heic(
     {
         return Ok((kind, content));
     }
-    if !process_output(ffmpeg, &["-version"], 5)
-        .await
-        .is_ok_and(|output| output.status.success())
-    {
+    if !is_ffmpeg_available(ffmpeg).await {
         return Ok((HeaderValue::from_static("image/heic"), content));
     }
     let dir = temporary_dir()?;
     let input = dir.path().join("input.heic");
-    std::fs::write(&input, &content)
+    let write_path = input.clone();
+    let write_bytes = content.clone();
+    tokio::task::spawn_blocking(move || std::fs::write(&write_path, &write_bytes))
+        .await
+        .map_err(|_| WeiboError::upstream("群消息 HEIC 图片转码失败。"))?
         .map_err(|_| WeiboError::upstream("群消息 HEIC 图片转码失败。"))?;
     let input = input.to_string_lossy();
     let result = process_output(
@@ -890,7 +981,10 @@ async fn send_image(
     form: Multipart,
 ) -> ApiResult<Json<chat::SaveResult>> {
     let upload = parse_upload(query, form, false).await?;
-    let md5 = format!("{:x}", md5::compute(&upload.data));
+    let md5_bytes = upload.data.clone();
+    let md5 = tokio::task::spawn_blocking(move || format!("{:x}", md5::compute(&md5_bytes)))
+        .await
+        .map_err(|_| WeiboError::internal("图片校验计算失败。"))?;
     let params = init_params(&upload, &md5, "dm_attachment_pic");
     let init = post_form(
         &state,
@@ -981,7 +1075,10 @@ async fn send_video(
     .await?;
     let cover_fid = positive_fid(&cover_result)
         .ok_or_else(|| WeiboError::upstream("视频封面上传失败：未拿到文件 id。"))?;
-    let hash = format!("{:x}", md5::compute(&upload.data));
+    let hash_bytes = upload.data.clone();
+    let hash = tokio::task::spawn_blocking(move || format!("{:x}", md5::compute(&hash_bytes)))
+        .await
+        .map_err(|_| WeiboError::internal("视频校验计算失败。"))?;
     let mut params = init_params(&upload, &hash, "dm_attachment_video");
     params.push(("mediaprops", format!(
         "{{\"raw_md5\":\"{hash}\",\"video_type\":\"dm_video\",\"screenshot\":0,\"width\":{width},\"height\":{height},\"duration\":{duration},\"dm_video_props\":{{\"togid\":{gid},\"touid\":0,\"gid\":0}}}}"
@@ -1144,17 +1241,19 @@ struct VideoProbe {
 }
 
 async fn probe_video(ffmpeg: &Path, data: &[u8]) -> ApiResult<VideoProbe> {
-    if !process_output(ffmpeg, &["-version"], 5)
-        .await
-        .is_ok_and(|output| output.status.success())
-    {
+    if !is_ffmpeg_available(ffmpeg).await {
         return Err(WeiboError::upstream(
             "未检测到 ffmpeg，无法发送视频。请安装 ffmpeg 并加入 PATH。",
         ));
     }
     let dir = temporary_dir()?;
     let path = dir.path().join("input.mp4");
-    std::fs::write(&path, data).map_err(|_| WeiboError::upstream("视频属性探测失败。"))?;
+    let write_path = path.clone();
+    let write_bytes = data.to_vec();
+    tokio::task::spawn_blocking(move || std::fs::write(&write_path, &write_bytes))
+        .await
+        .map_err(|_| WeiboError::upstream("视频属性探测失败。"))?
+        .map_err(|_| WeiboError::upstream("视频属性探测失败。"))?;
     let path = path.to_string_lossy();
     let ffprobe = if ffmpeg == Path::new("ffmpeg") {
         PathBuf::from("ffprobe")

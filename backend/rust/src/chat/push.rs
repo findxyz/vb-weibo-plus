@@ -108,7 +108,7 @@ async fn scheduled_capture(state: &AppState, captures: &CaptureQueue) -> Result<
 async fn enabled_gids(state: &AppState) -> Result<Vec<i64>, WeiboError> {
     state
         .db
-        .run(|connection| store::enabled_auto_capture_gids(connection))
+        .read(store::enabled_auto_capture_gids)
         .await
         .map_err(|error| WeiboError::internal(format!("读取自动同步群列表失败：{error}")))
 }
@@ -116,7 +116,7 @@ async fn enabled_gids(state: &AppState) -> Result<Vec<i64>, WeiboError> {
 async fn is_group_enabled(state: &AppState, gid: i64) -> Result<bool, WeiboError> {
     state
         .db
-        .run(move |connection| store::is_auto_capture_enabled(connection, gid))
+        .read(move |connection| store::is_auto_capture_enabled(connection, gid))
         .await
         .map_err(|error| WeiboError::internal(format!("检查群自动同步状态失败：{error}")))
 }
@@ -147,8 +147,11 @@ fn current_credential(state: &AppState) -> Option<String> {
 }
 
 async fn credential_changed(state: &AppState, previous: Option<&str>) {
+    let mut subscription = state.credential.subscribe();
     while current_credential(state).as_deref() == previous {
-        sleep(Duration::from_secs(1)).await;
+        if subscription.changed().await.is_err() {
+            sleep(Duration::from_secs(60)).await;
+        }
     }
 }
 

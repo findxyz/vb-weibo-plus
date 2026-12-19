@@ -89,10 +89,14 @@ struct SendText {
 
 pub(super) async fn sync_group_route(
     State(state): State<AppState>,
-) -> Result<Json<Value>, WeiboError> {
+) -> Result<Json<Vec<store::GroupView>>, WeiboError> {
     weibo::sync_groups(&state).await?;
-    let records = state.db.run(store::group_records).await.map_err(database)?;
-    Ok(Json(Value::Array(records)))
+    let records = state
+        .db
+        .read(store::group_records)
+        .await
+        .map_err(database)?;
+    Ok(Json(records))
 }
 
 pub(super) async fn raw_group_list(
@@ -535,7 +539,9 @@ pub async fn save_incremental(state: &AppState, gid: i64) -> Result<SaveResult, 
         }
         cursor = next;
     }
-    refresh_group_range(state, gid).await?;
+    if total.inserted > 0 || boundary == 0 {
+        refresh_group_range(state, gid).await?;
+    }
     Ok(total)
 }
 
@@ -570,25 +576,47 @@ async fn save_history(
 }
 
 async fn group_bounds(state: &AppState, gid: i64, saved_at: i64) -> Result<(i64, i64), WeiboError> {
+    if let Some(bounds) = state
+        .db
+        .read(move |db| {
+            db.prepare_cached(
+                "SELECT COALESCE(min_mid,0), COALESCE(max_mid,0) FROM groups WHERE gid=?",
+            )?
+            .query_row([gid], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+        })
+        .await
+        .map_err(database)?
+    {
+        return Ok(bounds);
+    }
     state
         .db
         .run(move |db| {
-            db.execute(
+            db.prepare_cached(
                 "INSERT OR IGNORE INTO groups (gid, created_at, updated_at) VALUES (?1, ?2, ?2)",
-                params![gid, saved_at],
-            )?;
-            db.query_row(
+            )?
+            .execute(params![gid, saved_at])?;
+            db.prepare_cached(
                 "SELECT COALESCE(min_mid,0), COALESCE(max_mid,0) FROM groups WHERE gid=?",
-                [gid],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            )?
+            .query_row([gid], |row| Ok((row.get(0)?, row.get(1)?)))
         })
         .await
         .map_err(database)
 }
 
 async fn refresh_group_range(state: &AppState, gid: i64) -> Result<(), WeiboError> {
-    state.db.run(move |db| db.execute("UPDATE groups SET min_mid=COALESCE((SELECT MIN(mid) FROM messages WHERE gid=?1), 0), max_mid=COALESCE((SELECT MAX(mid) FROM messages WHERE gid=?1), 0) WHERE gid=?1", [gid])).await.map_err(database)?;
+    state
+        .db
+        .run(move |db| {
+            db.prepare_cached(
+                "UPDATE groups SET min_mid=COALESCE((SELECT MIN(mid) FROM messages WHERE gid=?1), 0), max_mid=COALESCE((SELECT MAX(mid) FROM messages WHERE gid=?1), 0) WHERE gid=?1",
+            )?
+            .execute([gid])
+        })
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -610,11 +638,21 @@ async fn capture_page(
             records.push(CapturedMessage::new(message, gid, mid, time));
         }
     }
+    if records.is_empty() {
+        return Ok((
+            SaveResult {
+                fetched: messages.len(),
+                inserted: 0,
+                ignored: messages.len(),
+            },
+            reached,
+        ));
+    }
     let inserted = state.db.run(move |db| {
         let transaction = db.transaction()?;
         let mut inserted = 0;
         {
-            let mut statement = transaction.prepare("INSERT OR IGNORE INTO messages (mid,gid,msg_type,msg_type_name,media_type,sender_id,sender_name,sender_avatar,text,fid,video_cover_fid,media_orig_url,url_objects,pic_infos,template,template_data,recall_mids,recall_by,created_at,saved_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)")?;
+            let mut statement = transaction.prepare_cached("INSERT OR IGNORE INTO messages (mid,gid,msg_type,msg_type_name,media_type,sender_id,sender_name,sender_avatar,text,fid,video_cover_fid,media_orig_url,url_objects,pic_infos,template,template_data,recall_mids,recall_by,created_at,saved_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)")?;
             for record in records {
                 inserted += statement.execute(params![record.mid,record.gid,record.kind,message_type_name(record.kind),record.media_type,record.sender_id,record.sender_name,record.sender_avatar,record.text,record.fid,record.video_cover,record.media_url,record.urls,record.pics,record.template,record.template_data,record.recall_mids,record.recall_by,record.created_at,saved_at])?;
             }

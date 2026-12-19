@@ -19,6 +19,7 @@ pub use credential::Credential;
 pub use db::{Db, DbError};
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::{Router, extract::DefaultBodyLimit};
 
@@ -67,17 +68,21 @@ impl AppState {
         let credential =
             tokio::task::spawn_blocking(move || Credential::load(&cookie_path)).await?;
         let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(16)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
         let ai_http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
         let release_http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(5))
-            .timeout(std::time::Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(5))
             .build()?;
         Ok(Self {
             config,
