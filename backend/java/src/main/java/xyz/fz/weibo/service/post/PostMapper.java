@@ -3,6 +3,7 @@ package xyz.fz.weibo.service.post;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -12,10 +13,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 import xyz.fz.weibo.domain.Blogger;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.MediaSize;
@@ -41,6 +43,7 @@ public class PostMapper {
 
     private static final DateTimeFormatter CREATED_AT_FORMAT =
             DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss Z yyyy", Locale.ENGLISH);
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]*>");
     private static final TypeReference<List<PicInfo>> PICS_TYPE = new TypeReference<>() {};
 
     private final ObjectMapper objectMapper;
@@ -132,7 +135,10 @@ public class PostMapper {
     }
 
     public List<PostView> toPostViews(List<PostEntity> posts, List<BloggerEntity> bloggers) {
-        Map<Long, Blogger> bloggerByUid = new HashMap<>();
+        if (posts.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Blogger> bloggerByUid = HashMap.newHashMap(bloggers.size());
         for (BloggerEntity blogger : bloggers) {
             bloggerByUid.put(blogger.getUid(), toBloggerRecord(blogger));
         }
@@ -278,30 +284,37 @@ public class PostMapper {
     }
 
     private List<PostImageView> toImageViews(String mblogId, List<PicInfo> pics) {
-        return pics.stream()
-                .map(pic ->
-                        new PostImageView(
-                                pic.pid(),
-                                pic.thumbnail().width(),
-                                pic.thumbnail().height(),
-                                pic.original().width(),
-                                pic.original().height(),
-                                imageUrl(pic.thumbnail().url(), mblogId, pic.pid(), "thumbnail"),
-                                imageUrl(pic.original().url(), mblogId, pic.pid(), "original")))
-                .toList();
+        if (pics.isEmpty()) {
+            return List.of();
+        }
+        String encodedMblogId = encodeQueryParam(mblogId);
+        List<PostImageView> views = new ArrayList<>(pics.size());
+        for (PicInfo pic : pics) {
+            String encodedPid = encodeQueryParam(pic.pid());
+            views.add(
+                    new PostImageView(
+                            pic.pid(),
+                            pic.thumbnail().width(),
+                            pic.thumbnail().height(),
+                            pic.original().width(),
+                            pic.original().height(),
+                            imageUrl(
+                                    pic.thumbnail().url(), encodedMblogId, encodedPid, "thumbnail"),
+                            imageUrl(
+                                    pic.original().url(), encodedMblogId, encodedPid, "original")));
+        }
+        return List.copyOf(views);
     }
 
     private PostVideoView toVideoView(String mblogId, VideoInfo video, boolean retweeted) {
         if (video.coverUrl().isBlank()) {
             return new PostVideoView("", video.pageUrl());
         }
-        UriComponentsBuilder builder =
-                UriComponentsBuilder.fromPath("/post/videoCover")
-                        .queryParam("mblogId", "{mblogId}");
-        if (retweeted) {
-            builder.queryParam("retweeted", "true");
-        }
-        String coverUrl = builder.encode().buildAndExpand(Map.of("mblogId", mblogId)).toUriString();
+        String encodedMblogId = encodeQueryParam(mblogId);
+        String coverUrl =
+                retweeted
+                        ? "/post/videoCover?mblogId=" + encodedMblogId + "&retweeted=true"
+                        : "/post/videoCover?mblogId=" + encodedMblogId;
         return new PostVideoView(coverUrl, video.pageUrl());
     }
 
@@ -324,17 +337,38 @@ public class PostMapper {
                         true));
     }
 
-    private String imageUrl(String reference, String mblogId, String pid, String variant) {
+    private String imageUrl(
+            String reference, String encodedMblogId, String encodedPid, String variant) {
         if (reference == null || reference.isBlank()) {
             return "";
         }
-        return UriComponentsBuilder.fromPath("/post/image")
-                .queryParam("mblogId", "{mblogId}")
-                .queryParam("pid", "{pid}")
-                .queryParam("variant", "{variant}")
-                .encode()
-                .buildAndExpand(Map.of("mblogId", mblogId, "pid", pid, "variant", variant))
-                .toUriString();
+        return "/post/image?mblogId="
+                + encodedMblogId
+                + "&pid="
+                + encodedPid
+                + "&variant="
+                + variant;
+    }
+
+    private static String encodeQueryParam(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            boolean safe =
+                    (ch >= 'a' && ch <= 'z')
+                            || (ch >= 'A' && ch <= 'Z')
+                            || (ch >= '0' && ch <= '9')
+                            || ch == '-'
+                            || ch == '_'
+                            || ch == '.'
+                            || ch == '~';
+            if (!safe) {
+                return UriUtils.encode(value, StandardCharsets.UTF_8);
+            }
+        }
+        return value;
     }
 
     public long parseCreatedAt(String value) {
@@ -346,7 +380,7 @@ public class PostMapper {
     }
 
     private String stripHtml(String source) {
-        return emptyIfNull(source).replaceAll("<[^>]*>", "");
+        return HTML_TAG_PATTERN.matcher(emptyIfNull(source)).replaceAll("");
     }
 
     private String write(Object value) {
@@ -358,7 +392,7 @@ public class PostMapper {
     }
 
     private List<PicInfo> readPics(String value) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank() || "[]".equals(value)) {
             return List.of();
         }
         try {

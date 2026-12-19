@@ -31,6 +31,8 @@ import xyz.fz.weibo.client.exception.WeiboUriTooLongException;
 public class WeiboHttpClient {
 
     private static final Logger log = LoggerFactory.getLogger(WeiboHttpClient.class);
+    private static final Pattern LOGIN_DOMAIN_PATTERN =
+            Pattern.compile(WeiboConstants.LOGIN_DOMAIN_REGEX);
 
     private final RestTemplate restTemplate;
     private final WeiboCookieHolder cookieHolder;
@@ -292,10 +294,7 @@ public class WeiboHttpClient {
         }
         if (statusCode == 302) {
             String location = responseHeaders.getFirst(HttpHeaders.LOCATION);
-            if (location != null
-                    && Pattern.compile(WeiboConstants.LOGIN_DOMAIN_REGEX)
-                            .matcher(location)
-                            .find()) {
+            if (location != null && LOGIN_DOMAIN_PATTERN.matcher(location).find()) {
                 throw new WeiboCookieExpiredException("Credential 失效，302 跳转登录：" + location);
             }
             throw new WeiboException("非预期的 302 重定向：" + location);
@@ -341,7 +340,9 @@ public class WeiboHttpClient {
     }
 
     private void checkCookieExpiredByBody(String body) {
-        if (body == null || body.isEmpty()) {
+        if (body == null
+                || body.isEmpty()
+                || (!body.contains("21301") && !body.contains("relogin!"))) {
             return;
         }
         try {

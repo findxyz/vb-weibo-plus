@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,7 +13,6 @@ import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.UriComponentsBuilder;
 import xyz.fz.weibo.domain.Group;
 import xyz.fz.weibo.domain.MediaBinary;
 import xyz.fz.weibo.domain.Message;
@@ -189,7 +189,14 @@ public class MessageMapper {
     }
 
     public List<MessageView> toMessageViews(List<MessageEntity> entities) {
-        return entities.stream().map(this::toMessageRecord).map(this::toMessageView).toList();
+        if (entities.isEmpty()) {
+            return List.of();
+        }
+        List<MessageView> views = new ArrayList<>(entities.size());
+        for (MessageEntity entity : entities) {
+            views.add(toMessageView(toMessageRecord(entity)));
+        }
+        return List.copyOf(views);
     }
 
     public boolean isVideo(Message record) {
@@ -268,13 +275,7 @@ public class MessageMapper {
     }
 
     private String mediaUrl(long gid, long mid, String variant) {
-        return UriComponentsBuilder.fromPath("/chat/media")
-                .queryParam("gid", "{gid}")
-                .queryParam("mid", "{mid}")
-                .queryParam("variant", "{variant}")
-                .encode()
-                .buildAndExpand(Map.of("gid", gid, "mid", mid, "variant", variant))
-                .toUriString();
+        return "/chat/media?gid=" + gid + "&mid=" + mid + "&variant=" + variant;
     }
 
     private String firstFid(GroupMessagesResponse.Message message) {
@@ -346,7 +347,7 @@ public class MessageMapper {
     }
 
     private <T> T readJson(String value, TypeReference<T> type, T defaultValue) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank() || "[]".equals(value) || "{}".equals(value)) {
             return defaultValue;
         }
         try {
@@ -365,7 +366,7 @@ public class MessageMapper {
     }
 
     private List<Long> readAdmins(String value) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank() || "[]".equals(value)) {
             return List.of();
         }
         try {

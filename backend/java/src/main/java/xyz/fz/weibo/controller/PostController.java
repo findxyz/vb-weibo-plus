@@ -194,6 +194,7 @@ public class PostController {
 
     private ResponseEntity<byte[]> mediaResponse(MediaBinary media) {
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "max-age=86400, private")
                 .header(HttpHeaders.CONTENT_TYPE, media.contentType())
                 .body(media.content());
     }

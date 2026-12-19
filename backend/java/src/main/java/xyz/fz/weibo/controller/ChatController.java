@@ -50,6 +50,7 @@ public class ChatController {
             Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
     private static final Pattern UNSATISFIED_CONTENT_RANGE_PATTERN =
             Pattern.compile("bytes \\*/(\\d+)");
+    private static final Pattern SUFFIX_RANGE_PATTERN = Pattern.compile("bytes=-\\d+");
 
     private final ChatService chatService;
     private final ImageProxyService imageProxyService;
@@ -274,7 +275,7 @@ public class ChatController {
             throw new InvalidRequestException("仅支持单个 Range 请求。");
         }
         HttpRange requestedRange = ranges.getFirst();
-        if (rangeHeader.trim().matches("bytes=-\\d+")) {
+        if (SUFFIX_RANGE_PATTERN.matcher(rangeHeader.trim()).matches()) {
             long completeLength = probeVideoLength(gid, mid);
             requestedRange =
                     HttpRange.createByteRange(
@@ -347,7 +348,7 @@ public class ChatController {
     }
 
     private void streamUntilClientDisconnects(InputStream input, OutputStream output) {
-        byte[] buffer = new byte[8192];
+        byte[] buffer = new byte[65536];
         int read;
         try {
             while ((read = input.read(buffer)) != -1) {
@@ -384,6 +385,7 @@ public class ChatController {
     public ResponseEntity<byte[]> proxyImage(@RequestParam String url) {
         MediaBinary image = imageProxyService.fetch(url);
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "max-age=86400, private")
                 .header(HttpHeaders.CONTENT_TYPE, image.contentType())
                 .body(image.content());
     }

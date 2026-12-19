@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import xyz.fz.weibo.client.exception.WeiboException;
 
@@ -35,14 +36,14 @@ final class JsonRpcStdioTransport {
     private final Consumer<JsonNode> requestHandler;
     private final Runnable onClose;
     private final BufferedWriter stdinWriter;
-    private final Object writeLock = new Object();
+    private final ReentrantLock writeLock = new ReentrantLock();
     private final AtomicLong nextId = new AtomicLong(1L);
     private final ConcurrentMap<Long, CompletableFuture<JsonNode>> pendingRequests =
             new ConcurrentHashMap<>();
     private final ExecutorService incomingExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final List<String> stderrLines = new ArrayList<>();
     private int stderrLength;
-    private final Object stderrLock = new Object();
+    private final ReentrantLock stderrLock = new ReentrantLock();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     JsonRpcStdioTransport(
@@ -217,11 +218,14 @@ final class JsonRpcStdioTransport {
                         new InputStreamReader(process.stderr(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                synchronized (stderrLock) {
+                stderrLock.lock();
+                try {
                     if (stderrLength < MAX_STDERR_CHARS) {
                         stderrLines.add(line);
                         stderrLength += line.length() + 1;
                     }
+                } finally {
+                    stderrLock.unlock();
                 }
             }
         } catch (IOException ignored) {
@@ -251,13 +255,16 @@ final class JsonRpcStdioTransport {
 
     private void writeJsonLine(ObjectNode payload) throws IOException {
         String serialized = objectMapper.writeValueAsString(payload);
-        synchronized (writeLock) {
+        writeLock.lock();
+        try {
             if (closed.get()) {
                 throw new IOException("ACP 连接已关闭。");
             }
             stdinWriter.write(serialized);
             stdinWriter.newLine();
             stdinWriter.flush();
+        } finally {
+            writeLock.unlock();
         }
     }
 
@@ -279,8 +286,11 @@ final class JsonRpcStdioTransport {
     }
 
     private String stderrSnapshot() {
-        synchronized (stderrLock) {
+        stderrLock.lock();
+        try {
             return String.join("\n", stderrLines).trim();
+        } finally {
+            stderrLock.unlock();
         }
     }
 }

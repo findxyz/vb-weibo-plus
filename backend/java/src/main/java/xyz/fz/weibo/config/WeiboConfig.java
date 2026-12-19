@@ -7,6 +7,7 @@ import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -19,7 +20,26 @@ public class WeiboConfig {
 
     @Bean
     public CloseableHttpClient httpClient() {
+        ConnectionConfig connectionConfig =
+                ConnectionConfig.custom()
+                        .setConnectTimeout(Timeout.ofSeconds(10))
+                        .setSocketTimeout(Timeout.ofSeconds(60))
+                        .build();
+        PoolingHttpClientConnectionManager connectionManager =
+                new PoolingHttpClientConnectionManager();
+        connectionManager.setMaxTotal(100);
+        connectionManager.setDefaultMaxPerRoute(30);
+        connectionManager.setDefaultConnectionConfig(connectionConfig);
+        RequestConfig requestConfig =
+                RequestConfig.custom()
+                        .setConnectionRequestTimeout(Timeout.ofSeconds(10))
+                        .setResponseTimeout(Timeout.ofSeconds(60))
+                        .build();
         return HttpClientBuilder.create()
+                .setConnectionManager(connectionManager)
+                .setDefaultRequestConfig(requestConfig)
+                .evictExpiredConnections()
+                .evictIdleConnections(TimeValue.ofSeconds(60))
                 .disableRedirectHandling()
                 .disableAutomaticRetries()
                 .disableCookieManagement()
@@ -41,6 +61,8 @@ public class WeiboConfig {
                 ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(10)).build();
         PoolingHttpClientConnectionManager connectionManager =
                 new PoolingHttpClientConnectionManager();
+        connectionManager.setMaxTotal(32);
+        connectionManager.setDefaultMaxPerRoute(16);
         connectionManager.setDefaultConnectionConfig(connectionConfig);
         RequestConfig requestConfig =
                 RequestConfig.custom()
@@ -50,6 +72,8 @@ public class WeiboConfig {
                 HttpClientBuilder.create()
                         .setConnectionManager(connectionManager)
                         .setDefaultRequestConfig(requestConfig)
+                        .evictExpiredConnections()
+                        .evictIdleConnections(TimeValue.ofSeconds(60))
                         .build();
         RestTemplate restTemplate =
                 new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClient));
@@ -70,6 +94,8 @@ public class WeiboConfig {
                 HttpClientBuilder.create()
                         .setConnectionManager(connectionManager)
                         .setDefaultRequestConfig(requestConfig)
+                        .evictExpiredConnections()
+                        .evictIdleConnections(TimeValue.ofSeconds(60))
                         .build();
         RestTemplate restTemplate =
                 new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClient));

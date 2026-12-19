@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS idx_posts_uid_ctime_post ON posts(uid, created_at DESC, post_id DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_ctime_post ON posts(created_at DESC, post_id DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_post_id ON posts(post_id);
+CREATE INDEX IF NOT EXISTS idx_posts_uid_post_id ON posts(uid, post_id DESC);
 
 CREATE TABLE IF NOT EXISTS groups (
     gid           BIGINT PRIMARY KEY,
@@ -78,6 +79,9 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_msg_gid_ctime ON messages(gid, created_at);
 CREATE INDEX IF NOT EXISTS idx_msg_gid_ctime_cover ON messages(gid, created_at, mid, sender_name, text);
+CREATE INDEX IF NOT EXISTS idx_msg_gid_mid ON messages(gid, mid);
+CREATE INDEX IF NOT EXISTS idx_msg_gid_ctime_mid ON messages(gid, created_at DESC, mid DESC);
+CREATE INDEX IF NOT EXISTS idx_msg_gid_sender_ctime_mid ON messages(gid, sender_name, created_at DESC, mid DESC);
 
 CREATE TABLE IF NOT EXISTS analyses (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,6 +122,8 @@ CREATE TABLE IF NOT EXISTS group_qa_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_group_qa_sessions_gid_updated
     ON group_qa_sessions(gid, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_group_qa_sessions_gid_updated_id
+    ON group_qa_sessions(gid, updated_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS group_qa_turns (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -24,23 +24,36 @@ public interface MessageRepository
             """
             select m from MessageEntity m
             where m.gid = :gid
-              and (:beforeCreatedAt is null
-                or m.createdAt < :beforeCreatedAt
-                or (m.createdAt = :beforeCreatedAt and m.mid < :beforeMid))
             order by m.createdAt desc, m.mid desc
             """)
-    List<MessageEntity> findCursorPage(
-            @Param("gid") long gid,
-            @Param("beforeCreatedAt") Long beforeCreatedAt,
-            @Param("beforeMid") Long beforeMid,
-            Pageable pageable);
+    List<MessageEntity> findLatestCursorPage(@Param("gid") long gid, Pageable pageable);
 
     @Query(
             """
             select m from MessageEntity m
             where m.gid = :gid
-              and (m.createdAt > :afterCreatedAt
-                or (m.createdAt = :afterCreatedAt and m.mid > :afterMid))
+              and (m.createdAt, m.mid) < (:beforeCreatedAt, :beforeMid)
+            order by m.createdAt desc, m.mid desc
+            """)
+    List<MessageEntity> findBeforeCursorPage(
+            @Param("gid") long gid,
+            @Param("beforeCreatedAt") long beforeCreatedAt,
+            @Param("beforeMid") long beforeMid,
+            Pageable pageable);
+
+    default List<MessageEntity> findCursorPage(
+            long gid, Long beforeCreatedAt, Long beforeMid, Pageable pageable) {
+        if (beforeCreatedAt == null) {
+            return findLatestCursorPage(gid, pageable);
+        }
+        return findBeforeCursorPage(gid, beforeCreatedAt, beforeMid, pageable);
+    }
+
+    @Query(
+            """
+            select m from MessageEntity m
+            where m.gid = :gid
+              and (m.createdAt, m.mid) > (:afterCreatedAt, :afterMid)
             order by m.createdAt asc, m.mid asc
             """)
     List<MessageEntity> findAfterCursorPage(

@@ -26,6 +26,7 @@ public class AnalysisService {
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final MessageRepository messageRepository;
     private final AnalysisRepository analysisRepository;
@@ -122,7 +123,7 @@ public class AnalysisService {
                     Instant.ofEpochMilli(msg.getCreatedAt())
                             .atZone(ZONE)
                             .toLocalTime()
-                            .format(DateTimeFormatter.ofPattern("HH:mm"));
+                            .format(TIME_FMT);
             String sender = msg.getSenderName() != null ? msg.getSenderName() : "未知";
             String text = msg.getText();
             if (text == null || text.isBlank()) {

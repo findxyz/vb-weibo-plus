@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -33,7 +34,7 @@ public class AcpAgentClient implements QaAgentClient {
     private final Path workingDirectory;
     private final long idleTimeoutMillis;
     private final ConcurrentMap<String, AcpConnection> connections = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Object> connectionLocks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, ReentrantLock> connectionLocks = new ConcurrentHashMap<>();
     private final ScheduledExecutorService reaper;
 
     @Autowired
@@ -161,8 +162,9 @@ public class AcpAgentClient implements QaAgentClient {
             existing.touch();
             return existing;
         }
-        Object lock = connectionLocks.computeIfAbsent(key, ignored -> new Object());
-        synchronized (lock) {
+        ReentrantLock lock = connectionLocks.computeIfAbsent(key, ignored -> new ReentrantLock());
+        lock.lock();
+        try {
             AcpConnection current = connections.get(key);
             if (current != null && current.isAlive()) {
                 current.touch();
@@ -175,6 +177,8 @@ public class AcpAgentClient implements QaAgentClient {
             AcpConnection started = startConnection(config);
             connections.put(key, started);
             return started;
+        } finally {
+            lock.unlock();
         }
     }
 

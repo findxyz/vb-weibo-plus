@@ -31,13 +31,24 @@ weibo:
     idle-timeout-seconds: ${WEIBO_QA_IDLE_TIMEOUT:900}
 
 spring:
+  threads:
+    virtual:
+      enabled: true
+  task:
+    scheduling:
+      pool:
+        size: 4
   servlet:
     multipart:
       max-file-size: 20MB
       max-request-size: 21MB
   datasource:
-    url: jdbc:sqlite:${weibo.database-path}?busy_timeout=10000&journal_mode=WAL&transaction_mode=IMMEDIATE
+    url: jdbc:sqlite:${weibo.database-path}?busy_timeout=10000&journal_mode=WAL&synchronous=NORMAL&cache_size=-65536&temp_store=MEMORY&mmap_size=268435456
     driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 2
+      pool-name: weibo-sqlite
   jpa:
     database-platform: org.hibernate.community.dialect.SQLiteDialect
     hibernate:

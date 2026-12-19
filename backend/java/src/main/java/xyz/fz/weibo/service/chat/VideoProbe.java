@@ -51,10 +51,10 @@ public class VideoProbe {
         try {
             input = Files.createTempFile("weibo-video-", ".mp4");
             Files.write(input, videoBytes);
-            int[] dims = probeDimensions(input);
-            int width = dims[0];
-            int height = dims[1];
-            int duration = probeDuration(input);
+            int[] metadata = probeMetadata(input);
+            int width = metadata[0];
+            int height = metadata[1];
+            int duration = metadata[2];
             if (width <= 0 || height <= 0) {
                 throw new MediaProcessingException("视频属性探测失败：宽高非法。");
             }
@@ -76,9 +76,9 @@ public class VideoProbe {
         }
     }
 
-    private int[] probeDimensions(Path input) throws IOException, InterruptedException {
+    private int[] probeMetadata(Path input) throws IOException, InterruptedException {
         Process process =
-                new ProcessBuilder(ffprobeCommand(input, "stream=width,height"))
+                new ProcessBuilder(ffprobeCommand(input, "stream=width,height:format=duration"))
                         .redirectErrorStream(true)
                         .start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -96,38 +96,19 @@ public class VideoProbe {
             if (stream == null) {
                 throw new MediaProcessingException("视频属性探测失败：无流信息。");
             }
-            return new int[] {stream.path("width").asInt(0), stream.path("height").asInt(0)};
+            JsonNode format = root.has("format") ? root.get("format") : null;
+            if (format == null) {
+                throw new MediaProcessingException("视频时长探测失败：无 format 信息。");
+            }
+            return new int[] {
+                stream.path("width").asInt(0),
+                stream.path("height").asInt(0),
+                (int) Math.round(format.path("duration").asDouble(0))
+            };
         } catch (MediaProcessingException e) {
             throw e;
         } catch (Exception e) {
             throw new MediaProcessingException("视频属性探测失败：解析 ffprobe 输出失败。", e);
-        }
-    }
-
-    private int probeDuration(Path input) throws IOException, InterruptedException {
-        Process process =
-                new ProcessBuilder(ffprobeCommand(input, "format=duration"))
-                        .redirectErrorStream(true)
-                        .start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
-            throw new MediaProcessingException("视频时长探测超时。");
-        }
-        if (process.exitValue() != 0) {
-            throw new MediaProcessingException("视频时长探测失败：ffprobe 退出码 " + process.exitValue() + "。");
-        }
-        try {
-            JsonNode root = objectMapper.readTree(output);
-            JsonNode format = root != null && root.has("format") ? root.get("format") : null;
-            if (format == null) {
-                throw new MediaProcessingException("视频时长探测失败：无 format 信息。");
-            }
-            return (int) Math.round(format.path("duration").asDouble(0));
-        } catch (MediaProcessingException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new MediaProcessingException("视频时长探测失败：解析 ffprobe 输出失败。", e);
         }
     }
 
@@ -149,7 +130,7 @@ public class VideoProbe {
                                         "-vcodec",
                                         "png",
                                         "-"))
-                        .redirectErrorStream(false)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
         byte[] cover = process.getInputStream().readAllBytes();
         if (!process.waitFor(30, TimeUnit.SECONDS)) {

@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -83,6 +84,8 @@ public class ChatService {
     private static final ZoneId REQUEST_TIME_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter LOG_TIMESTAMP_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Pattern BR_TAG_PATTERN = Pattern.compile("(?i)<br\\s*/?>");
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
     private static final long MAX_IMAGE_SIZE = 20L * 1024 * 1024;
     private static final long MAX_VIDEO_SIZE = 100L * 1024 * 1024;
 
@@ -610,8 +613,9 @@ public class ChatService {
                     html == null
                             ? ""
                             : HtmlUtils.htmlUnescape(
-                                    html.replaceAll("(?i)<br\\s*/?>", "\n")
-                                            .replaceAll("<[^>]+>", ""));
+                                    HTML_TAG_PATTERN
+                                            .matcher(BR_TAG_PATTERN.matcher(html).replaceAll("\n"))
+                                            .replaceAll(""));
         }
         if (text.isBlank()) {
             throw new WeiboException("微博全文暂不可用。", -1);

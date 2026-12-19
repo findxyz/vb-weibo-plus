@@ -28,12 +28,28 @@ public interface PostRepository
                     select strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', '+8 hours') as date,
                            count(*) as count
                     from posts
-                    where (:uid is null or uid = :uid)
                     group by date
                     order by date desc
                     """,
             nativeQuery = true)
-    List<DailyPostCount> findDailyCounts(@Param("uid") Long uid);
+    List<DailyPostCount> findAllDailyCounts();
+
+    @Query(
+            value =
+                    """
+                    select strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', '+8 hours') as date,
+                           count(*) as count
+                    from posts
+                    where uid = :uid
+                    group by date
+                    order by date desc
+                    """,
+            nativeQuery = true)
+    List<DailyPostCount> findDailyCountsByUid(@Param("uid") long uid);
+
+    default List<DailyPostCount> findDailyCounts(Long uid) {
+        return uid == null ? findAllDailyCounts() : findDailyCountsByUid(uid);
+    }
 
     @SuppressWarnings("DuplicatedCode")
     default Page<PostEntity> findPage(

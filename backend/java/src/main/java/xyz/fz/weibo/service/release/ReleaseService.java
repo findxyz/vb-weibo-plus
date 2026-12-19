@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,7 @@ public class ReleaseService {
     private final String currentVersion;
     private final String latestUrl;
     private final Clock clock;
+    private final ReentrantLock queryLock = new ReentrantLock();
     private ReleaseStatus cachedStatus;
     private Instant cacheExpiresAt;
 
@@ -75,19 +77,24 @@ public class ReleaseService {
         return currentVersion;
     }
 
-    public synchronized ReleaseStatus queryLatest(boolean refresh) {
-        Instant now = clock.instant();
-        if (!refresh
-                && cachedStatus != null
-                && cacheExpiresAt != null
-                && now.isBefore(cacheExpiresAt)) {
-            return cachedStatus;
+    public ReleaseStatus queryLatest(boolean refresh) {
+        queryLock.lock();
+        try {
+            Instant now = clock.instant();
+            if (!refresh
+                    && cachedStatus != null
+                    && cacheExpiresAt != null
+                    && now.isBefore(cacheExpiresAt)) {
+                return cachedStatus;
+            }
+            ReleaseStatus fetched = fetchLatest();
+            Duration ttl = fetched.latestVersion() != null ? SUCCESS_TTL : FAILURE_TTL;
+            cachedStatus = fetched;
+            cacheExpiresAt = now.plus(ttl);
+            return fetched;
+        } finally {
+            queryLock.unlock();
         }
-        ReleaseStatus fetched = fetchLatest();
-        Duration ttl = fetched.latestVersion() != null ? SUCCESS_TTL : FAILURE_TTL;
-        cachedStatus = fetched;
-        cacheExpiresAt = now.plus(ttl);
-        return fetched;
     }
 
     static boolean isNewer(String latestVersion, String currentVersion) {
