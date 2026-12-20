@@ -185,6 +185,73 @@ class AcpProtocolTest {
                                         }
                                         """)))
                 .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "name": "mcp_weibo_group_qa_query_group_messages",
+                                          "title": "Run mcp_weibo_group_qa_query_group_messages",
+                                          "kind": "other",
+                                          "rawInput": {
+                                            "page": 1,
+                                            "size": 50,
+                                            "toolSummary": "Query recent group messages"
+                                          }
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+                                          "rawInput": {
+                                            "toolName": "mcp__weibo_group_qa__query_group_messages",
+                                            "params": {"start": "2026-12-20 00:00:00", "page": 1}
+                                          }
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "_meta": {"codebuddy.ai/toolName": "ToolSearch"},
+                                          "rawInput": {
+                                            "tool_names": ["mcp__weibo_group_qa__query_group_messages"]
+                                          }
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+                                          "rawInput": {
+                                            "toolName": "Bash",
+                                            "params": {"command": "whoami"}
+                                          }
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+                                          "rawInput": {
+                                            "toolName": "mcp__weibo_group_qa__query_group_messages",
+                                            "params": {"gid": 200}
+                                          }
+                                        }
+                                        """)))
+                .isFalse();
 
         assertThat(
                         AcpProtocol.isAllowedReadOnlyMcpToolCall(

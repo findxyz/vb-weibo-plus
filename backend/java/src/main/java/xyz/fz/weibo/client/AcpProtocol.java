@@ -14,11 +14,16 @@ final class AcpProtocol {
     private static final Set<String> DISALLOWED_TOOL_KINDS =
             Set.of("execute", "edit", "delete", "move");
     private static final Set<String> ALLOWED_MCP_INPUT_KEYS =
-            Set.of("start", "end", "senderName", "keyword", "page", "size");
+            Set.of("start", "end", "senderName", "keyword", "page", "size", "toolSummary");
+    private static final Set<String> ALLOWED_DEFERRED_EXEC_KEYS =
+            Set.of("toolName", "params", "arguments", "input");
+    private static final Set<String> ALLOWED_TOOL_SEARCH_KEYS = Set.of("tool_names", "toolNames");
     private static final List<String> ALLOWED_MCP_TOOL_PREFIXES =
             List.of(
                     "mcp__weibo_group_qa__",
+                    "mcp_weibo_group_qa_",
                     "weibo_group_qa__",
+                    "weibo_group_qa_",
                     "weibo_group_qa/",
                     "weibo_group_qa:",
                     "weibo_group_qa.");
@@ -177,25 +182,83 @@ final class AcpProtocol {
         if (DISALLOWED_TOOL_KINDS.contains(kind)) {
             return false;
         }
-        JsonNode rawInput = toolCall.get("rawInput");
-        if (rawInput != null && !rawInput.isNull()) {
-            if (!rawInput.isObject()) {
-                return false;
-            }
-            Iterator<String> names = rawInput.fieldNames();
-            while (names.hasNext()) {
-                if (!ALLOWED_MCP_INPUT_KEYS.contains(names.next())) {
-                    return false;
-                }
-            }
-        }
         String candidate =
                 firstNonBlank(
                         toolCall.path("_meta").path("claudeCode").path("toolName").asText(""),
                         toolCall.path("_meta").path("toolName").asText(""),
+                        toolCall.path("_meta").path("codebuddy.ai/toolName").asText(""),
                         toolCall.path("name").asText(""),
                         toolCall.path("title").asText(""));
-        return matchesReadOnlyMcpToolName(candidate);
+        String normalized = candidate.trim().toLowerCase(Locale.ROOT);
+        if ("deferexecutetool".equals(normalized)) {
+            return isAllowedDeferredMcpExecution(toolCall.get("rawInput"));
+        }
+        if ("toolsearch".equals(normalized)) {
+            return isAllowedMcpToolSearch(toolCall.get("rawInput"));
+        }
+        return matchesReadOnlyMcpToolName(candidate)
+                && hasOnlyAllowedQueryInputKeys(toolCall.get("rawInput"));
+    }
+
+    private static boolean isAllowedDeferredMcpExecution(JsonNode rawInput) {
+        if (rawInput == null || !rawInput.isObject()) {
+            return false;
+        }
+        Iterator<String> names = rawInput.fieldNames();
+        while (names.hasNext()) {
+            if (!ALLOWED_DEFERRED_EXEC_KEYS.contains(names.next())) {
+                return false;
+            }
+        }
+        JsonNode targetName = rawInput.get("toolName");
+        if (targetName == null || !targetName.isTextual()) {
+            return false;
+        }
+        if (!matchesReadOnlyMcpToolName(targetName.asText(""))) {
+            return false;
+        }
+        return hasOnlyAllowedQueryInputKeys(rawInput.get("params"))
+                && hasOnlyAllowedQueryInputKeys(rawInput.get("arguments"))
+                && hasOnlyAllowedQueryInputKeys(rawInput.get("input"));
+    }
+
+    private static boolean isAllowedMcpToolSearch(JsonNode rawInput) {
+        if (rawInput == null || !rawInput.isObject()) {
+            return false;
+        }
+        Iterator<String> names = rawInput.fieldNames();
+        while (names.hasNext()) {
+            if (!ALLOWED_TOOL_SEARCH_KEYS.contains(names.next())) {
+                return false;
+            }
+        }
+        JsonNode toolNames =
+                rawInput.has("tool_names") ? rawInput.get("tool_names") : rawInput.get("toolNames");
+        if (toolNames == null || !toolNames.isArray() || toolNames.isEmpty()) {
+            return false;
+        }
+        for (JsonNode item : toolNames) {
+            if (!item.isTextual() || !matchesReadOnlyMcpToolName(item.asText(""))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasOnlyAllowedQueryInputKeys(JsonNode rawInput) {
+        if (rawInput == null || rawInput.isNull()) {
+            return true;
+        }
+        if (!rawInput.isObject()) {
+            return false;
+        }
+        Iterator<String> names = rawInput.fieldNames();
+        while (names.hasNext()) {
+            if (!ALLOWED_MCP_INPUT_KEYS.contains(names.next())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static boolean matchesReadOnlyMcpToolName(String raw) {

@@ -1383,26 +1383,79 @@ fn is_allowed_read_only_mcp_tool_call(tool_call: &Value) -> bool {
     if matches!(kind.as_str(), "execute" | "edit" | "delete" | "move") {
         return false;
     }
-    if let Some(raw_input) = tool_call.get("rawInput").filter(|node| !node.is_null()) {
-        let Some(input_map) = raw_input.as_object() else {
-            return false;
-        };
-        for key in input_map.keys() {
-            if !matches!(
-                key.as_str(),
-                "start" | "end" | "senderName" | "keyword" | "page" | "size"
-            ) {
-                return false;
-            }
-        }
-    }
     let candidate = tool_call["_meta"]["claudeCode"]["toolName"]
         .as_str()
         .or_else(|| tool_call["_meta"]["toolName"].as_str())
+        .or_else(|| tool_call["_meta"]["codebuddy.ai/toolName"].as_str())
         .or_else(|| tool_call["name"].as_str())
         .or_else(|| tool_call["title"].as_str())
         .unwrap_or_default();
+    let normalized = candidate.trim().to_ascii_lowercase();
+    if normalized == "deferexecutetool" {
+        return is_allowed_deferred_mcp_execution(tool_call.get("rawInput"));
+    }
+    if normalized == "toolsearch" {
+        return is_allowed_mcp_tool_search(tool_call.get("rawInput"));
+    }
     matches_read_only_mcp_tool_name(candidate)
+        && has_only_allowed_query_input_keys(tool_call.get("rawInput"))
+}
+
+fn is_allowed_deferred_mcp_execution(raw_input: Option<&Value>) -> bool {
+    let Some(input_map) = raw_input.and_then(Value::as_object) else {
+        return false;
+    };
+    for key in input_map.keys() {
+        if !matches!(key.as_str(), "toolName" | "params" | "arguments" | "input") {
+            return false;
+        }
+    }
+    let Some(target_name) = input_map.get("toolName").and_then(Value::as_str) else {
+        return false;
+    };
+    if !matches_read_only_mcp_tool_name(target_name) {
+        return false;
+    }
+    has_only_allowed_query_input_keys(input_map.get("params"))
+        && has_only_allowed_query_input_keys(input_map.get("arguments"))
+        && has_only_allowed_query_input_keys(input_map.get("input"))
+}
+
+fn is_allowed_mcp_tool_search(raw_input: Option<&Value>) -> bool {
+    let Some(input_map) = raw_input.and_then(Value::as_object) else {
+        return false;
+    };
+    for key in input_map.keys() {
+        if !matches!(key.as_str(), "tool_names" | "toolNames") {
+            return false;
+        }
+    }
+    let Some(names) = input_map
+        .get("tool_names")
+        .or_else(|| input_map.get("toolNames"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    !names.is_empty()
+        && names
+            .iter()
+            .all(|item| item.as_str().is_some_and(matches_read_only_mcp_tool_name))
+}
+
+fn has_only_allowed_query_input_keys(raw_input: Option<&Value>) -> bool {
+    let Some(node) = raw_input.filter(|value| !value.is_null()) else {
+        return true;
+    };
+    let Some(input_map) = node.as_object() else {
+        return false;
+    };
+    input_map.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "start" | "end" | "senderName" | "keyword" | "page" | "size" | "toolSummary"
+        )
+    })
 }
 
 fn matches_read_only_mcp_tool_name(raw: &str) -> bool {
@@ -1412,7 +1465,9 @@ fn matches_read_only_mcp_tool_name(raw: &str) -> bool {
     }
     for prefix in [
         "mcp__weibo_group_qa__",
+        "mcp_weibo_group_qa_",
         "weibo_group_qa__",
+        "weibo_group_qa_",
         "weibo_group_qa/",
         "weibo_group_qa:",
         "weibo_group_qa.",
@@ -1709,6 +1764,42 @@ mod tests {
             "kind": "fetch",
             "_meta": {"claudeCode": {"toolName": "mcp__weibo_group_qa__query_group_messages"}},
             "rawInput": {"start": "2026-12-01 00:00:00"}
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "name": "mcp_weibo_group_qa_query_group_messages",
+            "title": "Run mcp_weibo_group_qa_query_group_messages",
+            "kind": "other",
+            "rawInput": {"page": 1, "size": 50, "toolSummary": "Query recent group messages"}
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "toolCallId": "chatcmpl-tool-1",
+            "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+            "rawInput": {
+                "toolName": "mcp__weibo_group_qa__query_group_messages",
+                "params": {"start": "2026-12-20 00:00:00", "page": 1}
+            }
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "_meta": {"codebuddy.ai/toolName": "ToolSearch"},
+            "rawInput": {"tool_names": ["mcp__weibo_group_qa__query_group_messages"]}
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+            "rawInput": {
+                "toolName": "Bash",
+                "params": {"command": "whoami"}
+            }
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "_meta": {"codebuddy.ai/toolName": "DeferExecuteTool"},
+            "rawInput": {
+                "toolName": "mcp__weibo_group_qa__query_group_messages",
+                "params": {"gid": 200}
+            }
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "_meta": {"codebuddy.ai/toolName": "ToolSearch"},
+            "rawInput": {"tool_names": ["mcp__weibo_group_qa__query_group_messages", "Bash"]}
         })));
         assert!(!is_allowed_read_only_mcp_tool_call(&json!({
             "title": "query_group_messages",
