@@ -75,25 +75,52 @@ public class PostLikeApi {
         headers.put(HttpHeaders.COOKIE, current);
         ResponseEntity<String> page =
                 client.getForString("https://weibo.com/", null, headers, false);
-        Map<String, String> cookies = new LinkedHashMap<>();
+        Map<String, String> cookies = parseCookiePairs(current);
         for (String value : page.getHeaders().getOrEmpty(HttpHeaders.SET_COOKIE)) {
             for (HttpCookie cookie : HttpCookie.parse(value)) {
-                if ("XSRF-TOKEN".equals(cookie.getName()) || "WBPSESS".equals(cookie.getName())) {
-                    cookies.put(cookie.getName(), cookie.getValue());
+                String name = cookie.getName();
+                String cookieValue = cookie.getValue();
+                if (("XSRF-TOKEN".equals(name) || "WBPSESS".equals(name))
+                        && cookieValue != null
+                        && !cookieValue.isBlank()) {
+                    cookies.put(name, cookieValue.trim());
                 }
             }
         }
-        if (page.getStatusCode().value() != 200 || !cookies.containsKey("XSRF-TOKEN")) {
+        String rawXsrf = cookies.get("XSRF-TOKEN");
+        if (page.getStatusCode().value() != 200 || rawXsrf == null || rawXsrf.isBlank()) {
             throw new WeiboException("无法获取微博点赞验证信息，请重新登录后重试。", -1);
         }
-        StringBuilder cookieHeader = new StringBuilder(current);
-        cookies.forEach(
-                (name, value) -> cookieHeader.append("; ").append(name).append('=').append(value));
-        headers.put(HttpHeaders.COOKIE, cookieHeader.toString());
+        headers.put(HttpHeaders.COOKIE, formatCookiePairs(cookies));
         headers.put(HttpHeaders.ORIGIN, "https://weibo.com");
-        headers.put(
-                "X-XSRF-TOKEN", UriUtils.decode(cookies.get("XSRF-TOKEN"), StandardCharsets.UTF_8));
+        headers.put("X-XSRF-TOKEN", UriUtils.decode(rawXsrf, StandardCharsets.UTF_8));
         requireSuccess(client.postFormOnce(url, form, headers, false));
+    }
+
+    private Map<String, String> parseCookiePairs(String rawCookie) {
+        Map<String, String> pairs = new LinkedHashMap<>();
+        for (String segment : rawCookie.split(";")) {
+            int eq = segment.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String name = segment.substring(0, eq).trim();
+            if (!name.isEmpty()) {
+                pairs.put(name, segment.substring(eq + 1).trim());
+            }
+        }
+        return pairs;
+    }
+
+    private String formatCookiePairs(Map<String, String> pairs) {
+        StringBuilder cookieHeader = new StringBuilder();
+        pairs.forEach((name, value) -> {
+            if (!cookieHeader.isEmpty()) {
+                cookieHeader.append("; ");
+            }
+            cookieHeader.append(name).append('=').append(value);
+        });
+        return cookieHeader.toString();
     }
 
     private Integer optionalNonNegativeInt(JsonNode node) {

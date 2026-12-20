@@ -43,6 +43,7 @@ class PostLikeIntegrationTest {
 
     private MockRestServiceServer upstream;
     private MockMvc mvc;
+    private WeiboCookieHolder credential;
 
     @BeforeEach
     void set_up() {
@@ -50,7 +51,7 @@ class PostLikeIntegrationTest {
         RestTemplate restTemplate = new RestTemplate();
         restTemplate.setErrorHandler(new NoOpResponseErrorHandler());
         upstream = MockRestServiceServer.bindTo(restTemplate).build();
-        WeiboCookieHolder credential = mock(WeiboCookieHolder.class);
+        credential = mock(WeiboCookieHolder.class);
         when(credential.get()).thenReturn("SUB=test-credential; SUBP=test-profile");
         WeiboHttpClient client = new WeiboHttpClient(restTemplate, credential, mapper);
         PostRepository posts = mock(PostRepository.class);
@@ -209,6 +210,42 @@ class PostLikeIntegrationTest {
                 .andRespond(withSuccess("<html></html>", MediaType.TEXT_HTML));
         mvc.perform(post("/post/like").param("mblogId", "local-repost").param("liked", "true"))
                 .andExpect(status().isBadGateway());
+        upstream.verify();
+    }
+
+    @Test
+    void reuses_existing_xsrf_token_when_homepage_returns_ok_without_set_cookie() throws Exception {
+        String expectedCookie =
+                "SUB=test-credential; XSRF-TOKEN=saved%2Ftok+1; WBPSESS=saved-session";
+        when(credential.get()).thenReturn(expectedCookie);
+        upstream.expect(requestTo("https://weibo.com/"))
+                .andRespond(withSuccess("<html></html>", MediaType.TEXT_HTML));
+        upstream.expect(requestTo("https://weibo.com/ajax/statuses/setLike"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-XSRF-TOKEN", "saved/tok+1"))
+                .andExpect(header(HttpHeaders.COOKIE, expectedCookie))
+                .andRespond(withSuccess("{\"ok\":1}", MediaType.APPLICATION_JSON));
+
+        mvc.perform(post("/post/like").param("mblogId", "local-repost").param("liked", "true"))
+                .andExpect(status().isNoContent());
+        upstream.verify();
+    }
+
+    @Test
+    void overrides_existing_xsrf_and_wbpsess_cookies_without_duplicating() throws Exception {
+        String expectedCookie =
+                "SUB=test-credential; XSRF-TOKEN=xsrf%2Ftest+value; WBPSESS=web-session";
+        when(credential.get())
+                .thenReturn("SUB=test-credential; XSRF-TOKEN=old-tok; WBPSESS=old-session");
+        expectBootstrap();
+        upstream.expect(requestTo("https://weibo.com/ajax/statuses/setLike"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-XSRF-TOKEN", "xsrf/test+value"))
+                .andExpect(header(HttpHeaders.COOKIE, expectedCookie))
+                .andRespond(withSuccess("{\"ok\":1}", MediaType.APPLICATION_JSON));
+
+        mvc.perform(post("/post/like").param("mblogId", "local-repost").param("liked", "true"))
+                .andExpect(status().isNoContent());
         upstream.verify();
     }
 

@@ -149,6 +149,120 @@ async fn captured_long_text_and_like_use_java_requests_without_replaying_writes(
 }
 
 #[tokio::test]
+async fn post_like_reuses_existing_xsrf_and_overrides_cookie_without_duplicating() {
+    use axum::http::HeaderMap;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let home_calls = Arc::new(AtomicUsize::new(0));
+    let seen_headers: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let upstream = Router::new()
+        .route(
+            "/ajax/statuses/mymblog",
+            get(|| async {
+                Json(json!({"ok":1,"data":{"list":[{
+                    "id": 512, "mblogid":"long", "user":{"id":6, "screen_name":"示例"},
+                    "created_at":"Mon Aug 17 00:00:00 +0800 2026", "text":"简短", "isLongText":false
+                }]}}))
+            }),
+        )
+        .route(
+            "/",
+            get({
+                let home_calls = home_calls.clone();
+                move || async move {
+                    if home_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        (HeaderMap::new(), "home")
+                    } else {
+                        let mut headers = HeaderMap::new();
+                        headers.append(
+                            "set-cookie",
+                            "XSRF-TOKEN=fresh%2Ftok+1; Path=/".parse().unwrap(),
+                        );
+                        headers.append("set-cookie", "WBPSESS=fresh-sess; Path=/".parse().unwrap());
+                        (headers, "home")
+                    }
+                }
+            }),
+        )
+        .route(
+            "/ajax/statuses/setLike",
+            post({
+                let seen_headers = seen_headers.clone();
+                move |headers: HeaderMap, body: String| async move {
+                    assert_eq!(body, "id=512");
+                    seen_headers.lock().unwrap().push((
+                        headers["x-xsrf-token"].to_str().unwrap().to_owned(),
+                        headers["cookie"].to_str().unwrap().to_owned(),
+                    ));
+                    Json(json!({"ok": 1}))
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = AppState::new(Config {
+        database_path: temp.path().join("xsrf.db"),
+        cookie_file: temp.path().join(".weibo_cookie.txt"),
+        weibo_origin: Some(origin),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    state
+        .credential
+        .set(Some(
+            "SUB=fixture; XSRF-TOKEN=saved%2Btok; WBPSESS=old-sess".into(),
+        ))
+        .unwrap();
+    let app = app(state);
+    let post_form = |uri: &str, form: &'static str| {
+        Request::post(uri)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap()
+    };
+    let created = app
+        .clone()
+        .oneshot(post_form("/post/bloggers", "uid=6"))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+
+    let reused = app
+        .clone()
+        .oneshot(post_form("/post/like", "mblogId=long&liked=true"))
+        .await
+        .unwrap();
+    assert_eq!(reused.status(), StatusCode::NO_CONTENT);
+
+    let overridden = app
+        .oneshot(post_form("/post/like", "mblogId=long&liked=true"))
+        .await
+        .unwrap();
+    assert_eq!(overridden.status(), StatusCode::NO_CONTENT);
+
+    let recorded = seen_headers.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].0, "saved+tok");
+    assert_eq!(
+        recorded[0].1,
+        "SUB=fixture; XSRF-TOKEN=saved%2Btok; WBPSESS=old-sess"
+    );
+    assert_eq!(recorded[1].0, "fresh/tok+1");
+    assert_eq!(
+        recorded[1].1,
+        "SUB=fixture; XSRF-TOKEN=fresh%2Ftok+1; WBPSESS=fresh-sess"
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn history_range_reports_progress_conflict_partial_failure_and_zero_success() {
     use std::{collections::HashMap, sync::Arc, time::Duration};
     use tokio::sync::Notify;

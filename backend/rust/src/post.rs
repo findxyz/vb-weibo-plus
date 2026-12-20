@@ -1595,8 +1595,7 @@ async fn post_with_xsrf(
         |request| request.header(header::COOKIE, &current),
     )
     .await?;
-    let mut cookie = current;
-    let mut token = None;
+    let mut cookies = parse_cookie_pairs(&current);
     let status = response.status();
     for value in response.headers().get_all(header::SET_COOKIE) {
         if let Some((name, value)) = value
@@ -1605,24 +1604,23 @@ async fn post_with_xsrf(
             .and_then(|header| header.split(';').next())
             .and_then(|pair| pair.split_once('='))
         {
-            if matches!(name, "XSRF-TOKEN" | "WBPSESS") {
-                cookie.push_str(&format!("; {name}={value}"));
-            }
-            if name == "XSRF-TOKEN" {
-                let escaped = value
-                    .replace('+', "%2B")
-                    .replace('&', "%26")
-                    .replace('#', "%23");
-                token = query_pairs(Some(&format!("token={escaped}")))
-                    .into_iter()
-                    .next()
-                    .map(|(_, value)| value);
+            let name = name.trim();
+            let value = value.trim();
+            if matches!(name, "XSRF-TOKEN" | "WBPSESS") && !value.is_empty() {
+                upsert_cookie_pair(&mut cookies, name, value);
             }
         }
     }
-    let token = token
+    let raw_token = cookies
+        .iter()
+        .find(|(name, _)| name == "XSRF-TOKEN")
+        .map(|(_, value)| value.as_str())
+        .filter(|value| !value.is_empty());
+    let token = raw_token
         .filter(|_| status == StatusCode::OK)
+        .and_then(decode_xsrf_token)
         .ok_or_else(|| upstream_error("无法获取微博点赞验证信息，请重新登录后重试。"))?;
+    let cookie = format_cookie_pairs(&cookies);
     like_success(
         weibo::request(
             state,
@@ -1643,6 +1641,47 @@ async fn post_with_xsrf(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn parse_cookie_pairs(raw: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for segment in raw.split(';') {
+        if let Some((name, value)) = segment.split_once('=') {
+            let name = name.trim();
+            if !name.is_empty() {
+                upsert_cookie_pair(&mut pairs, name, value.trim());
+            }
+        }
+    }
+    pairs
+}
+
+fn upsert_cookie_pair(pairs: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some((_, existing)) = pairs.iter_mut().find(|(key, _)| key == name) {
+        *existing = value.to_owned();
+    } else {
+        pairs.push((name.to_owned(), value.to_owned()));
+    }
+}
+
+fn format_cookie_pairs(pairs: &[(String, String)]) -> String {
+    pairs
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn decode_xsrf_token(value: &str) -> Option<String> {
+    let escaped = value
+        .replace('+', "%2B")
+        .replace('&', "%26")
+        .replace('#', "%23");
+    query_pairs(Some(&format!("token={escaped}")))
+        .into_iter()
+        .next()
+        .map(|(_, decoded)| decoded)
+        .filter(|decoded| !decoded.is_empty())
 }
 
 fn positive_comment_id(value: &str) -> ApiResult<String> {
