@@ -45,25 +45,27 @@ pub enum StartupError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     CredentialTask(#[from] tokio::task::JoinError),
+    #[error("{0}")]
+    QaMcp(String),
 }
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self, StartupError> {
-        let qa_runtime = Arc::new(qa::QaRuntime::new(&config));
-        Self::with_qa_runtime(config, qa_runtime).await
+        let backend = Arc::new(qa::AcpAgentClient::new(config.qa_idle_timeout));
+        Self::with_qa_backend(config, backend).await
     }
 
     pub async fn with_qa_backend(
         config: Config,
         backend: Arc<dyn qa::QaAgentBackend>,
     ) -> Result<Self, StartupError> {
-        let qa_runtime = Arc::new(qa::QaRuntime::with_backend(backend));
-        Self::with_qa_runtime(config, qa_runtime).await
-    }
-
-    async fn with_qa_runtime(config: Config, qa: Arc<qa::QaRuntime>) -> Result<Self, StartupError> {
         let db = Db::open(&config.database_path).await?;
         qa::recover_interrupted_turns(&db).await;
+        let qa = Arc::new(
+            qa::QaRuntime::start_with_backend(backend, db.clone())
+                .await
+                .map_err(StartupError::QaMcp)?,
+        );
         let cookie_path = config.cookie_file.clone();
         let credential =
             tokio::task::spawn_blocking(move || Credential::load(&cookie_path)).await?;

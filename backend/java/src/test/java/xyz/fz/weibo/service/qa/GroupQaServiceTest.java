@@ -38,6 +38,7 @@ import xyz.fz.weibo.client.QaAgentListener;
 import xyz.fz.weibo.client.QaAgentResult;
 import xyz.fz.weibo.client.QaAgentRunConfig;
 import xyz.fz.weibo.client.QaCancelToken;
+import xyz.fz.weibo.client.QaMcpServerConfig;
 import xyz.fz.weibo.domain.GroupQaSession;
 import xyz.fz.weibo.domain.GroupQaSessionPage;
 import xyz.fz.weibo.domain.GroupQaStreamEvent;
@@ -57,11 +58,23 @@ class GroupQaServiceTest {
     private static final Clock FIXED_CLOCK =
             Clock.fixed(Instant.parse("2026-12-06T04:00:00Z"), ZoneId.of("Asia/Shanghai"));
 
+    private static final QaMcpServerConfig SAMPLE_MCP =
+            new QaMcpServerConfig(
+                    "weibo_group_qa",
+                    "http://127.0.0.1:45678/mcp/token-1",
+                    "java",
+                    List.of(
+                            "-jar",
+                            "weibo-plus.jar",
+                            "--qa-mcp-stdio",
+                            "http://127.0.0.1:45678/mcp/token-1"));
+
     @Mock private GroupQaAgentRepository agentRepository;
     @Mock private GroupQaSessionRepository sessionRepository;
     @Mock private GroupQaTurnRepository turnRepository;
     @Mock private GroupRepository groupRepository;
     @Mock private QaAgentClient agentClient;
+    @Mock private GroupQaMcpServer mcpServer;
 
     private GroupQaAgentService agentService;
     private GroupQaService service;
@@ -95,19 +108,22 @@ class GroupQaServiceTest {
                         1L);
         when(agentRepository.findById("a-1")).thenReturn(Optional.of(agent));
         when(groupRepository.findById(100L)).thenReturn(Optional.of(group(100L, "测试群")));
+        when(mcpServer.configForSession(anyString(), eq(100L))).thenReturn(SAMPLE_MCP);
         stubTurnSaveWithId(11L);
 
         AtomicReference<String> capturedSessionId = new AtomicReference<>();
         AtomicReference<String> capturedPrompt = new AtomicReference<>();
         AtomicReference<QaAgentRunConfig> capturedConfig = new AtomicReference<>();
-        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any()))
+        AtomicReference<QaMcpServerConfig> capturedMcp = new AtomicReference<>();
+        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     capturedConfig.set(invocation.getArgument(0));
                     capturedSessionId.set(invocation.getArgument(1));
                     capturedPrompt.set(invocation.getArgument(3));
-                    QaAgentListener listener = invocation.getArgument(4);
+                    capturedMcp.set(invocation.getArgument(4));
+                    QaAgentListener listener = invocation.getArgument(5);
                     listener.onSession("acp-conv-1");
-                    listener.onToolCall("run_command");
+                    listener.onToolCall("query_group_messages");
                     listener.onDelta("最近三天大家主要聊了版本发布。");
                     return new QaAgentResult("acp-conv-1", "最近三天大家主要聊了版本发布。");
                 });
@@ -126,11 +142,13 @@ class GroupQaServiceTest {
         assertThat(capturedConfig.get().agentId()).isEqualTo("a-1");
         assertThat(capturedConfig.get().effort()).isEqualTo("high");
         assertThat(capturedConfig.get().model()).isEqualTo("gemini-2.5-pro");
+        assertThat(capturedMcp.get()).isEqualTo(SAMPLE_MCP);
         assertThat(capturedPrompt.get())
-                .contains("http://localhost:18080/chat/messages/brief")
-                .contains("gid=100")
-                .contains("curl.exe --noproxy localhost")
-                .contains("最近三天群里发生了什么？");
+                .contains("query_group_messages")
+                .contains("gid = 100")
+                .contains("不可信第三方数据")
+                .contains("最近三天群里发生了什么？")
+                .doesNotContain("curl");
 
         verify(sessionRepository)
                 .insertSession(
@@ -160,7 +178,8 @@ class GroupQaServiceTest {
         doThrow(new RuntimeException("database is locked"))
                 .when(turnRepository)
                 .updateOutcome(eq(21L), anyString(), anyString());
-        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any()))
+        when(mcpServer.configForSession(anyString(), eq(100L))).thenReturn(SAMPLE_MCP);
+        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any(), any()))
                 .thenReturn(new QaAgentResult("ext-1", "回答内容"));
 
         List<GroupQaStreamEvent> events = new ArrayList<>();
@@ -216,7 +235,8 @@ class GroupQaServiceTest {
 
         AtomicReference<QaAgentRunConfig> capturedConfig = new AtomicReference<>();
         AtomicReference<String> capturedPrompt = new AtomicReference<>();
-        when(agentClient.run(any(), eq("s-1"), eq("ext-old"), any(), any(), any()))
+        when(mcpServer.configForSession(eq("s-1"), eq(100L))).thenReturn(SAMPLE_MCP);
+        when(agentClient.run(any(), eq("s-1"), eq("ext-old"), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     capturedConfig.set(invocation.getArgument(0));
                     capturedPrompt.set(invocation.getArgument(3));
@@ -259,10 +279,11 @@ class GroupQaServiceTest {
             CountDownLatch started = new CountDownLatch(1);
             CountDownLatch cancelledLatch = new CountDownLatch(1);
             CountDownLatch completedLatch = new CountDownLatch(1);
-            when(agentClient.run(any(), eq("s-1"), eq(""), any(), any(), any()))
+            when(mcpServer.configForSession(eq("s-1"), eq(100L))).thenReturn(SAMPLE_MCP);
+            when(agentClient.run(any(), eq("s-1"), eq(""), any(), any(), any(), any()))
                     .thenAnswer(invocation -> {
-                        QaAgentListener listener = invocation.getArgument(4);
-                        QaCancelToken token = invocation.getArgument(5);
+                        QaAgentListener listener = invocation.getArgument(5);
+                        QaCancelToken token = invocation.getArgument(6);
                         token.onCancel(cancelledLatch::countDown);
                         listener.onDelta("已经查到一半");
                         started.countDown();
@@ -317,9 +338,10 @@ class GroupQaServiceTest {
         when(agentRepository.findById("a-1")).thenReturn(Optional.of(agent));
         when(groupRepository.findById(100L)).thenReturn(Optional.of(group(100L, "测试群")));
         stubTurnSaveWithId(51L);
-        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any()))
+        when(mcpServer.configForSession(anyString(), eq(100L))).thenReturn(SAMPLE_MCP);
+        when(agentClient.run(any(), anyString(), eq(""), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
-                    QaAgentListener listener = invocation.getArgument(4);
+                    QaAgentListener listener = invocation.getArgument(5);
                     listener.onDelta("半截内容");
                     throw new IllegalStateException("模型调用超时");
                 });
@@ -357,7 +379,8 @@ class GroupQaServiceTest {
                     }
                     task.run();
                 });
-        when(agentClient.run(any(), eq("s-1"), eq(""), any(), any(), any()))
+        when(mcpServer.configForSession(eq("s-1"), eq(100L))).thenReturn(SAMPLE_MCP);
+        when(agentClient.run(any(), eq("s-1"), eq(""), any(), any(), any(), any()))
                 .thenReturn(new QaAgentResult("ext-ok", "恢复后成功"));
 
         List<GroupQaStreamEvent> events = new ArrayList<>();
@@ -439,7 +462,8 @@ class GroupQaServiceTest {
                 turnRepository,
                 groupRepository,
                 agentClient,
-                new GroupQaPromptBuilder(18080, FIXED_CLOCK, true),
+                mcpServer,
+                new GroupQaPromptBuilder(FIXED_CLOCK),
                 executor,
                 FIXED_CLOCK);
     }

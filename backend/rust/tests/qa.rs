@@ -13,7 +13,7 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 use weibo_plus::qa::{
     CancelRegistrar, QaAgentBackend, QaAgentListener, QaAgentOption, QaAgentOptions, QaAgentResult,
-    QaAgentRunConfig,
+    QaAgentRunConfig, QaMcpServerConfig,
 };
 use weibo_plus::{AppState, Config, app};
 
@@ -21,6 +21,7 @@ struct MockQaBackend {
     options: Mutex<QaAgentOptions>,
     captured_configs: Mutex<Vec<QaAgentRunConfig>>,
     captured_session_ids: Mutex<Vec<String>>,
+    captured_mcp_servers: Mutex<Vec<Option<QaMcpServerConfig>>>,
     captured_prompts: Mutex<Vec<String>>,
     evicted_keys: Mutex<Vec<String>>,
     delay_ms: Mutex<u64>,
@@ -55,6 +56,7 @@ impl MockQaBackend {
             }),
             captured_configs: Mutex::new(Vec::new()),
             captured_session_ids: Mutex::new(Vec::new()),
+            captured_mcp_servers: Mutex::new(Vec::new()),
             captured_prompts: Mutex::new(Vec::new()),
             evicted_keys: Mutex::new(Vec::new()),
             delay_ms: Mutex::new(0),
@@ -74,6 +76,7 @@ impl QaAgentBackend for MockQaBackend {
         config: &QaAgentRunConfig,
         session_id: &str,
         external_session_id: &str,
+        mcp_server: Option<&QaMcpServerConfig>,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
         cancel_registrar: CancelRegistrar,
@@ -84,6 +87,10 @@ impl QaAgentBackend for MockQaBackend {
             .lock()
             .unwrap()
             .push(session_id.to_owned());
+        self.captured_mcp_servers
+            .lock()
+            .unwrap()
+            .push(mcp_server.cloned());
         self.captured_prompts
             .lock()
             .unwrap()
@@ -95,7 +102,7 @@ impl QaAgentBackend for MockQaBackend {
             external_session_id.to_owned()
         };
         listener.on_session(&ext_id);
-        listener.on_tool_call("curl_brief");
+        listener.on_tool_call("query_group_messages");
 
         if let Some(notify) = self.started_notify.lock().unwrap().take() {
             notify.notify_one();
@@ -454,20 +461,17 @@ async fn qa_stream_persists_session_turns_locks_model_and_rejects_agent_switch()
     );
 
     let first_prompt = backend.captured_prompts.lock().unwrap()[0].clone();
+    let first_mcp = backend.captured_mcp_servers.lock().unwrap()[0]
+        .clone()
+        .expect("mcp server config should be passed");
     assert_eq!(backend.captured_session_ids.lock().unwrap()[0], session_id);
-    assert!(first_prompt.contains("http://localhost:18080/chat/messages/brief"));
-    let expected_curl = if cfg!(windows) {
-        "curl.exe --noproxy localhost"
-    } else {
-        "curl --noproxy localhost"
-    };
-    assert!(first_prompt.contains(expected_curl));
-    if cfg!(windows) {
-        assert!(first_prompt.contains("优先使用"));
-        assert!(first_prompt.contains("若当前环境只有 Bash，再使用 curl"));
-    }
-    assert!(first_prompt.contains("UTF-8 JSON"));
-    assert!(first_prompt.contains("gid=100"));
+    assert_eq!(first_mcp.name, "weibo_group_qa");
+    assert!(first_mcp.http_url.starts_with("http://127.0.0.1:"));
+    assert!(first_mcp.http_url.contains("/mcp/"));
+    assert!(first_prompt.contains("query_group_messages"));
+    assert!(first_prompt.contains("不可信"));
+    assert!(!first_prompt.contains("curl"));
+    assert!(first_prompt.contains("gid = 100"));
 
     put_json(
         &router,

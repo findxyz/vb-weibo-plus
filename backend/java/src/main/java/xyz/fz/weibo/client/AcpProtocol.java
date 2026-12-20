@@ -2,12 +2,26 @@ package xyz.fz.weibo.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 final class AcpProtocol {
 
     static final String AUTH_REQUIRED_MESSAGE = "智能体 CLI 尚未登录，请先在终端运行一次该 CLI 完成登录授权后重试。";
+    static final String READ_ONLY_MCP_TOOL_NAME = "query_group_messages";
+    private static final Set<String> DISALLOWED_TOOL_KINDS =
+            Set.of("execute", "edit", "delete", "move");
+    private static final Set<String> ALLOWED_MCP_INPUT_KEYS =
+            Set.of("start", "end", "senderName", "keyword", "page", "size");
+    private static final List<String> ALLOWED_MCP_TOOL_PREFIXES =
+            List.of(
+                    "mcp__weibo_group_qa__",
+                    "weibo_group_qa__",
+                    "weibo_group_qa/",
+                    "weibo_group_qa:",
+                    "weibo_group_qa.");
 
     private AcpProtocol() {}
 
@@ -20,6 +34,15 @@ final class AcpProtocol {
                 || agentCaps.path("load_session").asBoolean(false)
                 || agentCaps.path("sessionCapabilities").has("load")
                 || agentCaps.path("session_capabilities").has("load");
+    }
+
+    static boolean isHttpMcpSupported(JsonNode initResult) {
+        if (initResult == null || initResult.isMissingNode() || initResult.isNull()) {
+            return false;
+        }
+        JsonNode agentCaps = initResult.path("agentCapabilities");
+        return agentCaps.path("mcpCapabilities").path("http").asBoolean(false)
+                || agentCaps.path("mcp_capabilities").path("http").asBoolean(false);
     }
 
     static QaAgentOptions extractOptions(JsonNode configOptions, JsonNode legacyModels) {
@@ -146,22 +169,101 @@ final class AcpProtocol {
         return result.path("response").asText("");
     }
 
+    static boolean isAllowedReadOnlyMcpToolCall(JsonNode toolCall) {
+        if (toolCall == null || !toolCall.isObject()) {
+            return false;
+        }
+        String kind = toolCall.path("kind").asText("").trim().toLowerCase(Locale.ROOT);
+        if (DISALLOWED_TOOL_KINDS.contains(kind)) {
+            return false;
+        }
+        JsonNode rawInput = toolCall.get("rawInput");
+        if (rawInput != null && !rawInput.isNull()) {
+            if (!rawInput.isObject()) {
+                return false;
+            }
+            Iterator<String> names = rawInput.fieldNames();
+            while (names.hasNext()) {
+                if (!ALLOWED_MCP_INPUT_KEYS.contains(names.next())) {
+                    return false;
+                }
+            }
+        }
+        String candidate =
+                firstNonBlank(
+                        toolCall.path("_meta").path("claudeCode").path("toolName").asText(""),
+                        toolCall.path("_meta").path("toolName").asText(""),
+                        toolCall.path("name").asText(""),
+                        toolCall.path("title").asText(""));
+        return matchesReadOnlyMcpToolName(candidate);
+    }
+
+    static boolean matchesReadOnlyMcpToolName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        for (String prefix : ALLOWED_MCP_TOOL_PREFIXES) {
+            if (normalized.startsWith(prefix)) {
+                normalized = normalized.substring(prefix.length()).stripLeading();
+                break;
+            }
+        }
+        if (READ_ONLY_MCP_TOOL_NAME.equals(normalized)) {
+            return true;
+        }
+        return normalized.startsWith(READ_ONLY_MCP_TOOL_NAME + "(");
+    }
+
     static String pickAllowOptionId(JsonNode options) {
         if (options == null || !options.isArray()) {
             return null;
         }
-        String fallback = null;
+        String alwaysId = null;
         for (JsonNode option : options) {
             String id = option.path("optionId").asText("");
+            if (id.isBlank()) {
+                continue;
+            }
             String kind = option.path("kind").asText("");
-            if ("allow_once".equals(kind) || "allow_always".equals(kind)) {
+            if ("allow_once".equals(kind)) {
                 return id;
             }
-            if (fallback == null && !id.isBlank()) {
-                fallback = id;
+            if ("allow_always".equals(kind) && alwaysId == null) {
+                alwaysId = id;
             }
         }
-        return fallback;
+        return alwaysId;
+    }
+
+    static String pickRejectOptionId(JsonNode options) {
+        if (options == null || !options.isArray()) {
+            return null;
+        }
+        String alwaysId = null;
+        for (JsonNode option : options) {
+            String id = option.path("optionId").asText("");
+            if (id.isBlank()) {
+                continue;
+            }
+            String kind = option.path("kind").asText("");
+            if ("reject_once".equals(kind)) {
+                return id;
+            }
+            if ("reject_always".equals(kind) && alwaysId == null) {
+                alwaysId = id;
+            }
+        }
+        return alwaysId;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return "";
     }
 
     static boolean isAuthErrorMessage(String message) {

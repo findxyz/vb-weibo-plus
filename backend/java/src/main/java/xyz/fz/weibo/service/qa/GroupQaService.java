@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import xyz.fz.weibo.client.QaAgentClient;
@@ -22,6 +21,7 @@ import xyz.fz.weibo.client.QaAgentListener;
 import xyz.fz.weibo.client.QaAgentResult;
 import xyz.fz.weibo.client.QaAgentRunConfig;
 import xyz.fz.weibo.client.QaCancelToken;
+import xyz.fz.weibo.client.QaMcpServerConfig;
 import xyz.fz.weibo.domain.GroupQaSession;
 import xyz.fz.weibo.domain.GroupQaSessionPage;
 import xyz.fz.weibo.domain.GroupQaSessionSummary;
@@ -52,6 +52,7 @@ public class GroupQaService {
     private final GroupQaTurnRepository turnRepository;
     private final GroupRepository groupRepository;
     private final QaAgentClient agentClient;
+    private final GroupQaMcpServer mcpServer;
     private final GroupQaPromptBuilder promptBuilder;
     private final Executor taskExecutor;
     private final ExecutorService ownedExecutor;
@@ -65,14 +66,15 @@ public class GroupQaService {
             GroupQaTurnRepository turnRepository,
             GroupRepository groupRepository,
             QaAgentClient agentClient,
-            @Value("${server.port:18080}") int serverPort) {
+            GroupQaMcpServer mcpServer) {
         this(
                 agentService,
                 sessionRepository,
                 turnRepository,
                 groupRepository,
                 agentClient,
-                new GroupQaPromptBuilder(serverPort),
+                mcpServer,
+                new GroupQaPromptBuilder(),
                 Executors.newVirtualThreadPerTaskExecutor(),
                 Clock.systemUTC());
     }
@@ -83,6 +85,7 @@ public class GroupQaService {
             GroupQaTurnRepository turnRepository,
             GroupRepository groupRepository,
             QaAgentClient agentClient,
+            GroupQaMcpServer mcpServer,
             GroupQaPromptBuilder promptBuilder,
             Executor taskExecutor,
             Clock clock) {
@@ -92,6 +95,7 @@ public class GroupQaService {
                 turnRepository,
                 groupRepository,
                 agentClient,
+                mcpServer,
                 promptBuilder,
                 taskExecutor,
                 null,
@@ -104,6 +108,7 @@ public class GroupQaService {
             GroupQaTurnRepository turnRepository,
             GroupRepository groupRepository,
             QaAgentClient agentClient,
+            GroupQaMcpServer mcpServer,
             GroupQaPromptBuilder promptBuilder,
             ExecutorService ownedExecutor,
             Clock clock) {
@@ -113,6 +118,7 @@ public class GroupQaService {
                 turnRepository,
                 groupRepository,
                 agentClient,
+                mcpServer,
                 promptBuilder,
                 ownedExecutor,
                 ownedExecutor,
@@ -125,6 +131,7 @@ public class GroupQaService {
             GroupQaTurnRepository turnRepository,
             GroupRepository groupRepository,
             QaAgentClient agentClient,
+            GroupQaMcpServer mcpServer,
             GroupQaPromptBuilder promptBuilder,
             Executor taskExecutor,
             ExecutorService ownedExecutor,
@@ -134,6 +141,7 @@ public class GroupQaService {
         this.turnRepository = turnRepository;
         this.groupRepository = groupRepository;
         this.agentClient = agentClient;
+        this.mcpServer = mcpServer;
         this.promptBuilder = promptBuilder;
         this.taskExecutor = taskExecutor;
         this.ownedExecutor = ownedExecutor;
@@ -300,12 +308,15 @@ public class GroupQaService {
                         }
                     };
 
+            QaMcpServerConfig mcpConfig =
+                    mcpServer.configForSession(session.getId(), session.getGid());
             QaAgentResult result =
                     agentClient.run(
                             runConfig,
                             session.getId(),
                             session.getExternalSessionId(),
                             prompt,
+                            mcpConfig,
                             listener,
                             cancelToken);
 

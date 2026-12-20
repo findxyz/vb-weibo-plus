@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, params, params_from_iter, types::Value as SqlValue,
+};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -282,6 +284,82 @@ pub(super) fn update_turn_outcome(
         "UPDATE group_qa_turns SET answer = ?2, status = ?3 WHERE id = ?1",
         params![turn_id, answer, status],
     )
+}
+
+pub(super) struct BriefMessageQuery {
+    pub(super) gid: i64,
+    pub(super) start: Option<i64>,
+    pub(super) end: Option<i64>,
+    pub(super) sender_name: Option<String>,
+    pub(super) keyword: Option<String>,
+    pub(super) page: i64,
+    pub(super) size: i64,
+}
+
+pub(super) struct BriefMessageRow {
+    pub(super) mid: i64,
+    pub(super) sender_name: String,
+    pub(super) text: String,
+    pub(super) created_at: i64,
+}
+
+pub(super) fn query_messages_brief(
+    connection: &Connection,
+    query: &BriefMessageQuery,
+) -> rusqlite::Result<(i64, Vec<BriefMessageRow>)> {
+    let mut clause = String::from("gid = ?");
+    let mut args = Vec::with_capacity(7);
+    args.push(SqlValue::Integer(query.gid));
+    if let Some(sender) = query
+        .sender_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        clause.push_str(" AND sender_name = ?");
+        args.push(SqlValue::Text(sender.to_owned()));
+    }
+    if let Some(start_ms) = query.start {
+        clause.push_str(" AND created_at >= ?");
+        args.push(SqlValue::Integer(start_ms));
+    }
+    if let Some(end_ms) = query.end {
+        clause.push_str(" AND created_at <= ?");
+        args.push(SqlValue::Integer(end_ms));
+    }
+    if let Some(word) = query
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let escaped = word
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        clause.push_str(r" AND text LIKE ? ESCAPE '\'");
+        args.push(SqlValue::Text(format!("%{escaped}%")));
+    }
+    let total: i64 = connection
+        .prepare_cached(&format!("SELECT COUNT(*) FROM messages WHERE {clause}"))?
+        .query_row(params_from_iter(&args), |row| row.get(0))?;
+    let offset = (query.page - 1).saturating_mul(query.size);
+    args.push(SqlValue::Integer(query.size));
+    args.push(SqlValue::Integer(offset));
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT mid, sender_name, text, created_at FROM messages WHERE {clause} ORDER BY created_at DESC, mid DESC LIMIT ? OFFSET ?"
+    ))?;
+    let rows = statement
+        .query_map(params_from_iter(&args), |row| {
+            Ok(BriefMessageRow {
+                mid: row.get(0)?,
+                sender_name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                text: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                created_at: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((total, rows))
 }
 
 pub(super) fn group_name(connection: &Connection, gid: i64) -> rusqlite::Result<String> {

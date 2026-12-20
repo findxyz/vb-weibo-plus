@@ -37,6 +37,23 @@ class AcpProtocolTest {
                                         {"agentCapabilities":{"session_capabilities":{"load":true}}}
                                         """)))
                 .isTrue();
+
+        assertThat(AcpProtocol.isHttpMcpSupported(null)).isFalse();
+        assertThat(AcpProtocol.isHttpMcpSupported(json("{\"agentCapabilities\":{}}"))).isFalse();
+        assertThat(
+                        AcpProtocol.isHttpMcpSupported(
+                                json(
+                                        """
+                                        {"agentCapabilities":{"mcpCapabilities":{"http":true}}}
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isHttpMcpSupported(
+                                json(
+                                        """
+                                        {"agentCapabilities":{"mcp_capabilities":{"http":true}}}
+                                        """)))
+                .isTrue();
     }
 
     @Test
@@ -135,19 +152,99 @@ class AcpProtocolTest {
     }
 
     @Test
-    void pick_allow_option_auth_detection_and_rpc_error_formatting_work() throws Exception {
-        JsonNode preferred =
+    void permission_policy_allows_only_read_only_mcp_tool_and_rejects_everything_else()
+            throws Exception {
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "read",
+                                          "title": "mcp__weibo_group_qa__query_group_messages",
+                                          "rawInput": {"start": "2026-12-01 00:00:00", "page": 1, "size": 50}
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "other",
+                                          "title": "weibo_group_qa/query_group_messages(keyword=发布)"
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "_meta": {"claudeCode": {"toolName": "weibo_group_qa:query_group_messages"}},
+                                          "rawInput": {"senderName": "张三"}
+                                        }
+                                        """)))
+                .isTrue();
+
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "execute",
+                                          "title": "query_group_messages",
+                                          "rawInput": {"command": "whoami"}
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "read",
+                                          "title": "bash -c echo query_group_messages"
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "read",
+                                          "title": "query_group_messages",
+                                          "rawInput": {"gid": 200}
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "edit",
+                                          "title": "write_file"
+                                        }
+                                        """)))
+                .isFalse();
+
+        JsonNode mixedOptions =
                 json(
                         """
                         [
-                          {"optionId": "deny", "kind": "reject_once"},
-                          {"optionId": "allow-1", "kind": "allow_once"}
+                          {"optionId": "deny-always", "kind": "reject_always"},
+                          {"optionId": "deny-once", "kind": "reject_once"},
+                          {"optionId": "allow-always", "kind": "allow_always"},
+                          {"optionId": "allow-once", "kind": "allow_once"}
                         ]
                         """);
-        assertThat(AcpProtocol.pickAllowOptionId(preferred)).isEqualTo("allow-1");
+        assertThat(AcpProtocol.pickAllowOptionId(mixedOptions)).isEqualTo("allow-once");
+        assertThat(AcpProtocol.pickRejectOptionId(mixedOptions)).isEqualTo("deny-once");
 
-        JsonNode fallback = json("[{\"optionId\":\"first\",\"kind\":\"custom\"}]");
-        assertThat(AcpProtocol.pickAllowOptionId(fallback)).isEqualTo("first");
+        JsonNode unknownOnly = json("[{\"optionId\":\"first\",\"kind\":\"custom\"}]");
+        assertThat(AcpProtocol.pickAllowOptionId(unknownOnly)).isNull();
+        assertThat(AcpProtocol.pickRejectOptionId(unknownOnly)).isNull();
         assertThat(AcpProtocol.pickAllowOptionId(json("{}"))).isNull();
 
         assertThat(AcpProtocol.isAuthErrorMessage("Authentication required for CLI")).isTrue();

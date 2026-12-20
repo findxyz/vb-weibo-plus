@@ -7,6 +7,7 @@ public interface QaAgentClient {
             String sessionId,
             String externalSessionId,
             String prompt,
+            QaMcpServerConfig mcpServer,
             QaAgentListener listener,
             QaCancelToken cancelToken);
 

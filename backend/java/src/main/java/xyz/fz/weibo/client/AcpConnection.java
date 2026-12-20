@@ -25,7 +25,6 @@ final class AcpConnection {
 
     private final ObjectMapper objectMapper;
     private final Path workingDirectory;
-    private final AcpTerminalManager terminalManager;
     private final JsonRpcStdioTransport transport;
     private final ConcurrentMap<String, TurnContext> activeTurns = new ConcurrentHashMap<>();
     private final Set<String> liveSessions = ConcurrentHashMap.newKeySet();
@@ -34,15 +33,11 @@ final class AcpConnection {
     private final AtomicLong lastUsedMillis = new AtomicLong(System.currentTimeMillis());
 
     private volatile boolean loadSessionSupported;
+    private volatile boolean httpMcpSupported;
 
-    private AcpConnection(
-            ObjectMapper objectMapper,
-            HiddenProcess process,
-            Path workingDirectory,
-            AcpTerminalManager terminalManager) {
+    private AcpConnection(ObjectMapper objectMapper, HiddenProcess process, Path workingDirectory) {
         this.objectMapper = objectMapper;
         this.workingDirectory = workingDirectory;
-        this.terminalManager = terminalManager;
         this.transport =
                 new JsonRpcStdioTransport(
                         objectMapper,
@@ -57,16 +52,11 @@ final class AcpConnection {
             ObjectMapper objectMapper,
             List<String> command,
             Path workingDirectory,
-            Map<String, String> env,
-            String loopbackNoProxy)
+            Map<String, String> env)
             throws IOException {
         Files.createDirectories(workingDirectory);
         HiddenProcess process = processStarter.start(command, workingDirectory, env);
-        AcpTerminalManager terminals =
-                new AcpTerminalManager(
-                        processStarter, objectMapper, workingDirectory, loopbackNoProxy);
-        AcpConnection connection =
-                new AcpConnection(objectMapper, process, workingDirectory, terminals);
+        AcpConnection connection = new AcpConnection(objectMapper, process, workingDirectory);
         connection.transport.start();
         try {
             connection.initialize();
@@ -95,7 +85,7 @@ final class AcpConnection {
 
     QaAgentOptions discoverOptions() {
         touch();
-        SessionInitResult init = createSession(workingDirectory);
+        SessionInitResult init = createSession(workingDirectory, null);
         return AcpProtocol.extractOptions(init.configOptions(), init.legacyModels());
     }
 
@@ -104,6 +94,7 @@ final class AcpConnection {
             String localSessionId,
             String externalSessionId,
             String prompt,
+            QaMcpServerConfig mcpServer,
             QaAgentListener listener,
             QaCancelToken cancelToken) {
         touch();
@@ -113,7 +104,8 @@ final class AcpConnection {
 
         Path sessionWorkingDirectory = prepareSessionDirectory(localSessionId);
         SessionInitResult sessionInit =
-                openOrResumeSession(externalSessionId, sessionWorkingDirectory, cancelToken);
+                openOrResumeSession(
+                        externalSessionId, sessionWorkingDirectory, mcpServer, cancelToken);
         if (sessionInit == null) {
             return new QaAgentResult(externalSessionId == null ? "" : externalSessionId, "");
         }
@@ -170,7 +162,6 @@ final class AcpConnection {
         } finally {
             cancelToken.clearCancelAction();
             activeTurns.remove(sessionId, turn);
-            terminalManager.releaseSession(sessionId);
             touch();
         }
     }
@@ -181,20 +172,45 @@ final class AcpConnection {
 
     private void onTransportClosed() {
         liveSessions.clear();
-        terminalManager.closeAll();
     }
 
     private void initialize() {
         ObjectNode params = objectMapper.createObjectNode();
         params.put("protocolVersion", 1);
-        ObjectNode capabilities = params.putObject("clientCapabilities");
-        capabilities.put("terminal", true);
+        params.putObject("clientCapabilities");
         ObjectNode clientInfo = params.putObject("clientInfo");
         clientInfo.put("name", "vb-weibo-plus");
         clientInfo.put("version", "1.0");
 
         JsonNode result = transport.sendRequest("initialize", params, HANDSHAKE_TIMEOUT_SECONDS);
         this.loadSessionSupported = AcpProtocol.isLoadSessionSupported(result);
+        this.httpMcpSupported = AcpProtocol.isHttpMcpSupported(result);
+    }
+
+    private ArrayNode buildMcpServers(QaMcpServerConfig mcpServer) {
+        ArrayNode servers = objectMapper.createArrayNode();
+        if (mcpServer == null) {
+            return servers;
+        }
+        if (httpMcpSupported && mcpServer.httpUrl() != null && !mcpServer.httpUrl().isBlank()) {
+            ObjectNode http = servers.addObject();
+            http.put("type", "http");
+            http.put("name", mcpServer.name());
+            http.put("url", mcpServer.httpUrl());
+            http.putArray("headers");
+            return servers;
+        }
+        if (mcpServer.stdioCommand() != null && !mcpServer.stdioCommand().isBlank()) {
+            ObjectNode stdio = servers.addObject();
+            stdio.put("name", mcpServer.name());
+            stdio.put("command", mcpServer.stdioCommand());
+            ArrayNode args = stdio.putArray("args");
+            for (String arg : mcpServer.stdioArgs()) {
+                args.add(arg);
+            }
+            stdio.putArray("env");
+        }
+        return servers;
     }
 
     private Path prepareSessionDirectory(String localSessionId) {
@@ -227,11 +243,13 @@ final class AcpConnection {
     }
 
     private SessionInitResult openOrResumeSession(
-            String externalSessionId, Path sessionWorkingDirectory, QaCancelToken cancelToken) {
+            String externalSessionId,
+            Path sessionWorkingDirectory,
+            QaMcpServerConfig mcpServer,
+            QaCancelToken cancelToken) {
         if (externalSessionId != null && !externalSessionId.isBlank()) {
             String candidateId = externalSessionId.trim();
             if (liveSessions.contains(candidateId)) {
-                terminalManager.bindSessionWorkingDirectory(candidateId, sessionWorkingDirectory);
                 return new SessionInitResult(
                         candidateId, sessionConfigCache.get(candidateId), null);
             }
@@ -241,7 +259,7 @@ final class AcpConnection {
                     ObjectNode params = objectMapper.createObjectNode();
                     params.put("sessionId", candidateId);
                     params.put("cwd", sessionWorkingDirectory.toAbsolutePath().toString());
-                    params.putArray("mcpServers");
+                    params.set("mcpServers", buildMcpServers(mcpServer));
                     JsonNode result =
                             transport.sendRequest("session/load", params, SESSION_TIMEOUT_SECONDS);
                     JsonNode configOptions = result.path("configOptions");
@@ -249,8 +267,6 @@ final class AcpConnection {
                         sessionConfigCache.put(candidateId, configOptions);
                     }
                     liveSessions.add(candidateId);
-                    terminalManager.bindSessionWorkingDirectory(
-                            candidateId, sessionWorkingDirectory);
                     return new SessionInitResult(candidateId, configOptions, result.path("models"));
                 } catch (WeiboException e) {
                     if (AcpProtocol.isAuthErrorMessage(e.getMessage())) {
@@ -264,13 +280,14 @@ final class AcpConnection {
         if (cancelToken.isCancelled()) {
             return null;
         }
-        return createSession(sessionWorkingDirectory);
+        return createSession(sessionWorkingDirectory, mcpServer);
     }
 
-    private SessionInitResult createSession(Path sessionWorkingDirectory) {
+    private SessionInitResult createSession(
+            Path sessionWorkingDirectory, QaMcpServerConfig mcpServer) {
         ObjectNode params = objectMapper.createObjectNode();
         params.put("cwd", sessionWorkingDirectory.toAbsolutePath().toString());
-        params.putArray("mcpServers");
+        params.set("mcpServers", buildMcpServers(mcpServer));
         JsonNode result = transport.sendRequest("session/new", params, SESSION_TIMEOUT_SECONDS);
         String sessionId = result.path("sessionId").asText("");
         if (sessionId.isBlank()) {
@@ -281,7 +298,6 @@ final class AcpConnection {
             sessionConfigCache.put(sessionId, configOptions);
         }
         liveSessions.add(sessionId);
-        terminalManager.bindSessionWorkingDirectory(sessionId, sessionWorkingDirectory);
         return new SessionInitResult(sessionId, configOptions, result.path("models"));
     }
 
@@ -360,7 +376,6 @@ final class AcpConnection {
         if (activeTurns.get(sessionId) != turn) {
             return;
         }
-        terminalManager.releaseSession(sessionId);
         ObjectNode params = objectMapper.createObjectNode();
         params.put("sessionId", sessionId);
         transport.sendNotification("session/cancel", params);
@@ -403,15 +418,9 @@ final class AcpConnection {
         JsonNode params = message.path("params");
         try {
             ObjectNode result =
-                    switch (method) {
-                        case "session/request_permission" -> handlePermissionRequest(params);
-                        case "terminal/create" -> terminalManager.create(params);
-                        case "terminal/output" -> terminalManager.output(params);
-                        case "terminal/wait_for_exit" -> terminalManager.waitForExit(params);
-                        case "terminal/kill" -> terminalManager.kill(params);
-                        case "terminal/release" -> terminalManager.release(params);
-                        default -> null;
-                    };
+                    "session/request_permission".equals(method)
+                            ? handlePermissionRequest(params)
+                            : null;
             if (result == null) {
                 transport.sendErrorResponse(idNode, -32601, "Method not found: " + method);
                 return;
@@ -434,7 +443,12 @@ final class AcpConnection {
             outcome.put("outcome", "cancelled");
             return result;
         }
-        String selectedOptionId = AcpProtocol.pickAllowOptionId(params.path("options"));
+        JsonNode options = params.path("options");
+        boolean allowed = AcpProtocol.isAllowedReadOnlyMcpToolCall(params.path("toolCall"));
+        String selectedOptionId =
+                allowed
+                        ? AcpProtocol.pickAllowOptionId(options)
+                        : AcpProtocol.pickRejectOptionId(options);
         if (selectedOptionId == null) {
             outcome.put("outcome", "cancelled");
         } else {

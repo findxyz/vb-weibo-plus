@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::Duration;
 
 #[cfg(windows)]
@@ -117,6 +118,7 @@ impl HiddenProcess {
         }
     }
 
+    #[cfg(test)]
     pub fn wait_for(&self, timeout: Duration) -> bool {
         match &self.inner {
             #[cfg(windows)]
@@ -126,6 +128,7 @@ impl HiddenProcess {
         }
     }
 
+    #[cfg(test)]
     pub fn exit_code(&self) -> Option<i32> {
         match &self.inner {
             #[cfg(windows)]
@@ -185,6 +188,7 @@ impl StandardProcessInner {
         self.poll_exit().is_none()
     }
 
+    #[cfg(test)]
     fn wait_for(&self, timeout: Duration) -> bool {
         let deadline = std::time::Instant::now() + timeout;
         loop {
@@ -199,6 +203,7 @@ impl StandardProcessInner {
         }
     }
 
+    #[cfg(test)]
     fn exit_code(&self) -> Option<i32> {
         self.poll_exit()
     }
@@ -505,6 +510,7 @@ impl WindowsProcessInner {
         unsafe { win32::WaitForSingleObject(self.process.raw(), 0) == win32::WAIT_TIMEOUT }
     }
 
+    #[cfg(test)]
     fn wait_for(&self, timeout: Duration) -> bool {
         let deadline = std::time::Instant::now() + timeout;
         loop {
@@ -523,6 +529,7 @@ impl WindowsProcessInner {
         }
     }
 
+    #[cfg(test)]
     fn exit_code(&self) -> Option<i32> {
         if self.process.is_closed() {
             return None;
@@ -825,9 +832,11 @@ mod win32 {
     pub const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     pub const DESKTOP_ACCESS: u32 = 0x01FF;
+    #[cfg(test)]
     pub const WAIT_OBJECT_0: u32 = 0x0000_0000;
     pub const WAIT_TIMEOUT: u32 = 0x0000_0102;
     pub const ERROR_BROKEN_PIPE: u32 = 109;
+    #[cfg(test)]
     pub const STILL_ACTIVE: u32 = 259;
     pub const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     pub const INVALID_HANDLE_VALUE: isize = -1;
@@ -925,6 +934,7 @@ mod win32 {
         ) -> i32;
 
         pub fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
+        #[cfg(test)]
         pub fn GetExitCodeProcess(process: isize, exit_code: *mut u32) -> i32;
         pub fn TerminateProcess(process: isize, exit_code: u32) -> i32;
         pub fn CloseHandle(object: isize) -> i32;

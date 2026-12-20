@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.stereotype.Component;
+import xyz.fz.weibo.VisibleForTesting;
 
 @Component
 public class HiddenProcessLauncher implements HiddenProcessStarter {
@@ -53,6 +54,29 @@ public class HiddenProcessLauncher implements HiddenProcessStarter {
                 hiddenDesktopHandle = null;
             }
         }
+    }
+
+    @VisibleForTesting
+    static boolean waitFor(HiddenProcess process, long timeout, TimeUnit unit)
+            throws InterruptedException {
+        if (process instanceof JdkHiddenProcess jdk) {
+            return jdk.waitFor(timeout, unit);
+        }
+        if (process instanceof WindowsHiddenProcess win) {
+            return win.waitFor(timeout, unit);
+        }
+        throw new IllegalArgumentException("不支持的 HiddenProcess 实现。");
+    }
+
+    @VisibleForTesting
+    static int exitValue(HiddenProcess process) {
+        if (process instanceof JdkHiddenProcess jdk) {
+            return jdk.exitValue();
+        }
+        if (process instanceof WindowsHiddenProcess win) {
+            return win.exitValue();
+        }
+        throw new IllegalArgumentException("不支持的 HiddenProcess 实现。");
     }
 
     private HiddenProcess startStandard(
@@ -288,13 +312,11 @@ public class HiddenProcessLauncher implements HiddenProcessStarter {
             return delegate.isAlive();
         }
 
-        @Override
-        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+        private boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
             return delegate.waitFor(timeout, unit);
         }
 
-        @Override
-        public int exitValue() {
+        private int exitValue() {
             return delegate.exitValue();
         }
 
@@ -361,8 +383,7 @@ public class HiddenProcessLauncher implements HiddenProcessStarter {
                     == Win32Native.WAIT_TIMEOUT;
         }
 
-        @Override
-        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+        private boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
             long remainingMs = Math.max(0L, unit.toMillis(timeout));
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remainingMs);
             while (true) {
@@ -386,8 +407,7 @@ public class HiddenProcessLauncher implements HiddenProcessStarter {
             }
         }
 
-        @Override
-        public int exitValue() {
+        private int exitValue() {
             IntByReference code = new IntByReference();
             if (!Win32Native.Kernel32.INSTANCE.getExitCodeProcess(processHandle, code)) {
                 return -1;

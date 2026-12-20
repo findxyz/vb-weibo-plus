@@ -27,8 +27,8 @@ class HiddenProcessLauncherTest {
                 proc.stdin().write("hello-hidden".getBytes(StandardCharsets.UTF_8));
                 proc.stdin().close();
                 String out = new String(proc.stdout().readAllBytes(), StandardCharsets.UTF_8);
-                assertThat(proc.waitFor(10, TimeUnit.SECONDS)).isTrue();
-                assertThat(proc.exitValue()).isZero();
+                assertThat(HiddenProcessLauncher.waitFor(proc, 10, TimeUnit.SECONDS)).isTrue();
+                assertThat(HiddenProcessLauncher.exitValue(proc)).isZero();
                 assertThat(out).isEqualTo("hello-hidden");
                 proc.destroyTree();
                 return;
@@ -63,8 +63,8 @@ class HiddenProcessLauncherTest {
                         new String(proc.stdout().readAllBytes(), StandardCharsets.UTF_8).trim();
                 String err =
                         new String(proc.stderr().readAllBytes(), StandardCharsets.UTF_8).trim();
-                assertThat(proc.waitFor(15, TimeUnit.SECONDS)).isTrue();
-                assertThat(proc.exitValue()).as("stderr=" + err).isZero();
+                assertThat(HiddenProcessLauncher.waitFor(proc, 15, TimeUnit.SECONDS)).isTrue();
+                assertThat(HiddenProcessLauncher.exitValue(proc)).as("stderr=" + err).isZero();
                 assertThat(out)
                         .contains("DESKTOP=" + HiddenProcessLauncher.HIDDEN_DESKTOP_NAME)
                         .contains("VISIBLE=False")

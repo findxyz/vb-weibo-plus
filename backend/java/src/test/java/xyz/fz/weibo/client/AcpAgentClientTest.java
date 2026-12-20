@@ -8,8 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -31,6 +29,17 @@ import org.junit.jupiter.api.io.TempDir;
 import xyz.fz.weibo.client.exception.WeiboException;
 
 class AcpAgentClientTest {
+
+    private static final QaMcpServerConfig SAMPLE_MCP =
+            new QaMcpServerConfig(
+                    "weibo_group_qa",
+                    "http://127.0.0.1:45678/mcp/token-abc",
+                    "java",
+                    List.of(
+                            "-jar",
+                            "weibo-plus.jar",
+                            "--qa-mcp-stdio",
+                            "http://127.0.0.1:45678/mcp/token-abc"));
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -84,17 +93,17 @@ class AcpAgentClientTest {
     }
 
     @Test
-    void run_reuses_persistent_process_streams_chunks_executes_terminal_and_discovers_models(
+    void run_reuses_persistent_process_attaches_mcp_denies_terminals_and_enforces_permissions(
             @TempDir Path tempDir) {
         AtomicInteger agentBoots = new AtomicInteger(0);
+        List<ScriptedAcpBehavior> behaviors = new ArrayList<>();
         HiddenProcessStarter starter =
                 (command, cwd, env) -> {
-                    if ("fake-acp".equals(command.get(0))) {
-                        agentBoots.incrementAndGet();
-                        return InMemoryAcpProcess.start(
-                                objectMapper, new ScriptedAcpBehavior(true, false, false));
-                    }
-                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                    agentBoots.incrementAndGet();
+                    ScriptedAcpBehavior behavior =
+                            new ScriptedAcpBehavior(true, true, false, false);
+                    behaviors.add(behavior);
+                    return InMemoryAcpProcess.start(objectMapper, behavior);
                 };
 
         AcpAgentClient client =
@@ -124,12 +133,25 @@ class AcpAgentClientTest {
 
             RecordingListener listener = new RecordingListener();
             QaCancelToken firstToken = new QaCancelToken();
-            QaAgentResult first = client.run(config, "local-1", "", "第一轮测试", listener, firstToken);
+            QaAgentResult first =
+                    client.run(config, "local-1", "", "第一轮测试", SAMPLE_MCP, listener, firstToken);
             assertThat(first.externalSessionId()).isEqualTo("acp-sess-2");
-            assertThat(first.answer()).contains("模型=neon-medium").contains("终端=TERM_OK");
+            assertThat(first.answer())
+                    .contains("模型=neon-medium")
+                    .contains("MCP=ALLOW")
+                    .contains("SHELL=DENY")
+                    .contains("TERM=-32601");
             assertThat(listener.sessions).containsExactly("acp-sess-2");
-            assertThat(listener.tools).contains("查询本地消息");
+            assertThat(listener.tools).contains("query_group_messages");
             assertThat(listener.deltas).isNotEmpty();
+
+            ScriptedAcpBehavior mainBehavior = behaviors.get(0);
+            assertThat(mainBehavior.clientCapabilities.path("terminal").asBoolean(false)).isFalse();
+            JsonNode attachedMcp = mainBehavior.newSessionMcpServers.get(1);
+            assertThat(attachedMcp).hasSize(1);
+            assertThat(attachedMcp.get(0).path("type").asText()).isEqualTo("http");
+            assertThat(attachedMcp.get(0).path("name").asText()).isEqualTo("weibo_group_qa");
+            assertThat(attachedMcp.get(0).path("url").asText()).isEqualTo(SAMPLE_MCP.httpUrl());
 
             firstToken.cancel();
             QaAgentResult second =
@@ -138,6 +160,7 @@ class AcpAgentClientTest {
                             "local-1",
                             first.externalSessionId(),
                             "第二轮续聊",
+                            SAMPLE_MCP,
                             listener,
                             new QaCancelToken());
             assertThat(second.externalSessionId()).isEqualTo("acp-sess-2");
@@ -152,6 +175,7 @@ class AcpAgentClientTest {
                                     "local-unknown",
                                     "",
                                     "测试未知模型",
+                                    SAMPLE_MCP,
                                     listener,
                                     new QaCancelToken()))
                     .isInstanceOf(WeiboException.class)
@@ -172,16 +196,14 @@ class AcpAgentClientTest {
     }
 
     @Test
-    void run_reuses_live_session_without_load_session_capability(@TempDir Path tempDir) {
+    void run_falls_back_to_stdio_mcp_and_reuses_live_session_without_load_session_capability(
+            @TempDir Path tempDir) {
         AtomicInteger agentBoots = new AtomicInteger(0);
+        ScriptedAcpBehavior behavior = new ScriptedAcpBehavior(false, false, false, false);
         HiddenProcessStarter starter =
                 (command, cwd, env) -> {
-                    if ("fake-acp".equals(command.get(0))) {
-                        agentBoots.incrementAndGet();
-                        return InMemoryAcpProcess.start(
-                                objectMapper, new ScriptedAcpBehavior(false, false, false));
-                    }
-                    return new StaticTerminalProcess("TERM_OK\n", 0);
+                    agentBoots.incrementAndGet();
+                    return InMemoryAcpProcess.start(objectMapper, behavior);
                 };
 
         AcpAgentClient client =
@@ -192,19 +214,35 @@ class AcpAgentClientTest {
             RecordingListener listener = new RecordingListener();
 
             QaAgentResult first =
-                    client.run(config, "local-no-load", "", "第一轮", listener, new QaCancelToken());
+                    client.run(
+                            config,
+                            "local-no-load",
+                            "",
+                            "第一轮",
+                            SAMPLE_MCP,
+                            listener,
+                            new QaCancelToken());
             QaAgentResult second =
                     client.run(
                             config,
                             "local-no-load",
                             first.externalSessionId(),
                             "第二轮",
+                            SAMPLE_MCP,
                             listener,
                             new QaCancelToken());
 
             assertThat(second.externalSessionId()).isEqualTo(first.externalSessionId());
             assertThat(second.answer()).contains("续聊=第二轮");
             assertThat(agentBoots.get()).isEqualTo(1);
+
+            JsonNode attachedMcp = behavior.newSessionMcpServers.get(0);
+            assertThat(attachedMcp).hasSize(1);
+            assertThat(attachedMcp.get(0).has("type")).isFalse();
+            assertThat(attachedMcp.get(0).path("name").asText()).isEqualTo("weibo_group_qa");
+            assertThat(attachedMcp.get(0).path("command").asText()).isEqualTo("java");
+            assertThat(attachedMcp.get(0).path("args").get(2).asText()).isEqualTo("--qa-mcp-stdio");
+            assertThat(attachedMcp.get(0).path("env").isArray()).isTrue();
         } finally {
             client.shutdown();
         }
@@ -214,13 +252,9 @@ class AcpAgentClientTest {
     void run_suppresses_replay_on_session_load_and_falls_back_when_load_fails(
             @TempDir Path tempDir) {
         HiddenProcessStarter starter =
-                (command, cwd, env) -> {
-                    if ("fake-acp".equals(command.get(0))) {
-                        return InMemoryAcpProcess.start(
-                                objectMapper, new ScriptedAcpBehavior(true, false, false));
-                    }
-                    return new StaticTerminalProcess("TERM_OK\n", 0);
-                };
+                (command, cwd, env) ->
+                        InMemoryAcpProcess.start(
+                                objectMapper, new ScriptedAcpBehavior(true, true, false, false));
 
         AcpAgentClient client =
                 new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
@@ -235,6 +269,7 @@ class AcpAgentClientTest {
                             "local-load-1",
                             "persisted-ok",
                             "追问",
+                            SAMPLE_MCP,
                             loadedListener,
                             new QaCancelToken());
             assertThat(resumed.externalSessionId()).isEqualTo("persisted-ok");
@@ -248,10 +283,11 @@ class AcpAgentClientTest {
                             "local-load-2",
                             "missing-session",
                             "新问",
+                            SAMPLE_MCP,
                             fallbackListener,
                             new QaCancelToken());
             assertThat(fellBack.externalSessionId()).isEqualTo("acp-sess-1");
-            assertThat(fellBack.answer()).contains("模型=neon-high").contains("终端=TERM_OK");
+            assertThat(fellBack.answer()).contains("模型=neon-high").contains("TERM=-32601");
         } finally {
             client.shutdown();
         }
@@ -263,7 +299,7 @@ class AcpAgentClientTest {
         HiddenProcessStarter starter =
                 (command, cwd, env) ->
                         InMemoryAcpProcess.start(
-                                objectMapper, new ScriptedAcpBehavior(true, true, false));
+                                objectMapper, new ScriptedAcpBehavior(true, false, true, false));
 
         AcpAgentClient client =
                 new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
@@ -279,6 +315,7 @@ class AcpAgentClientTest {
                             "local-legacy",
                             "",
                             "FALLBACK_ONLY",
+                            SAMPLE_MCP,
                             listener,
                             new QaCancelToken());
             assertThat(result.answer()).isEqualTo("兜底回答:legacy-2");
@@ -290,6 +327,7 @@ class AcpAgentClientTest {
                                     "local-auth-fail",
                                     "auth-fail-session",
                                     "问",
+                                    SAMPLE_MCP,
                                     listener,
                                     new QaCancelToken()))
                     .isInstanceOf(WeiboException.class)
@@ -307,7 +345,7 @@ class AcpAgentClientTest {
                 (command, cwd, env) -> {
                     boots.incrementAndGet();
                     return InMemoryAcpProcess.start(
-                            objectMapper, new ScriptedAcpBehavior(true, false, false));
+                            objectMapper, new ScriptedAcpBehavior(true, false, false, false));
                 };
 
         AcpAgentClient client =
@@ -324,6 +362,7 @@ class AcpAgentClientTest {
                             "local-pre",
                             "ext-pre",
                             "跳过",
+                            SAMPLE_MCP,
                             new RecordingListener(),
                             preCancelled);
             assertThat(skipped.externalSessionId()).isEqualTo("ext-pre");
@@ -346,7 +385,14 @@ class AcpAgentClientTest {
                     };
 
             QaAgentResult cancelled =
-                    client.run(config, "local-cancel", "", "CANCEL_ME", listener, liveToken);
+                    client.run(
+                            config,
+                            "local-cancel",
+                            "",
+                            "CANCEL_ME",
+                            SAMPLE_MCP,
+                            listener,
+                            liveToken);
             assertThat(liveToken.isCancelled()).isTrue();
             assertThat(cancelled.answer()).contains("正在思考");
             assertThat(client.activeConnectionCount()).isEqualTo(1);
@@ -363,7 +409,7 @@ class AcpAgentClientTest {
                 (command, cwd, env) ->
                         InMemoryAcpProcess.start(
                                 objectMapper,
-                                new ScriptedAcpBehavior(true, false, crashOnPrompt.get()));
+                                new ScriptedAcpBehavior(true, false, false, crashOnPrompt.get()));
 
         AcpAgentClient client =
                 new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 30);
@@ -377,6 +423,7 @@ class AcpAgentClientTest {
                                     "local-crash",
                                     "",
                                     "CRASH_NOW",
+                                    SAMPLE_MCP,
                                     new RecordingListener(),
                                     new QaCancelToken()))
                     .isInstanceOf(WeiboException.class)
@@ -396,19 +443,11 @@ class AcpAgentClientTest {
     }
 
     @Test
-    void run_isolates_working_directory_per_session_for_new_load_and_terminal(
-            @TempDir Path tempDir) {
+    void run_isolates_working_directory_per_session_for_new_and_load(@TempDir Path tempDir) {
         Path baseWs = tempDir.resolve("ws");
-        ScriptedAcpBehavior behavior = new ScriptedAcpBehavior(true, false, false);
-        List<Path> terminalCwds = new ArrayList<>();
+        ScriptedAcpBehavior behavior = new ScriptedAcpBehavior(true, true, false, false);
         HiddenProcessStarter starter =
-                (command, cwd, env) -> {
-                    if ("fake-acp".equals(command.get(0))) {
-                        return InMemoryAcpProcess.start(objectMapper, behavior);
-                    }
-                    terminalCwds.add(cwd);
-                    return new StaticTerminalProcess("TERM_OK\n", 0);
-                };
+                (command, cwd, env) -> InMemoryAcpProcess.start(objectMapper, behavior);
 
         AcpAgentClient client = new AcpAgentClient(starter, objectMapper, baseWs, 900);
         try {
@@ -417,14 +456,27 @@ class AcpAgentClientTest {
 
             client.discoverOptions(config);
             client.run(
-                    config, "sess-alpha", "", "第一会话", new RecordingListener(), new QaCancelToken());
+                    config,
+                    "sess-alpha",
+                    "",
+                    "第一会话",
+                    SAMPLE_MCP,
+                    new RecordingListener(),
+                    new QaCancelToken());
             client.run(
-                    config, "sess-beta", "", "第二会话", new RecordingListener(), new QaCancelToken());
+                    config,
+                    "sess-beta",
+                    "",
+                    "第二会话",
+                    SAMPLE_MCP,
+                    new RecordingListener(),
+                    new QaCancelToken());
             client.run(
                     config,
                     "sess-gamma",
                     "persisted-ok",
                     "恢复第三会话",
+                    SAMPLE_MCP,
                     new RecordingListener(),
                     new QaCancelToken());
 
@@ -438,7 +490,8 @@ class AcpAgentClientTest {
                             alphaDir.toString(),
                             betaDir.toString());
             assertThat(behavior.loadSessionCwds).containsExactly(gammaDir.toString());
-            assertThat(terminalCwds).containsExactly(alphaDir, betaDir);
+            assertThat(behavior.loadSessionMcpServers.get(0).get(0).path("url").asText())
+                    .isEqualTo(SAMPLE_MCP.httpUrl());
             assertThat(alphaDir).isDirectory();
             assertThat(betaDir).isDirectory();
             assertThat(gammaDir).isDirectory();
@@ -457,7 +510,7 @@ class AcpAgentClientTest {
         HiddenProcessStarter starter =
                 (command, cwd, env) ->
                         InMemoryAcpProcess.start(
-                                objectMapper, new ScriptedAcpBehavior(true, false, false));
+                                objectMapper, new ScriptedAcpBehavior(true, false, false, false));
 
         AcpAgentClient client =
                 new AcpAgentClient(starter, objectMapper, tempDir.resolve("ws"), 900);
@@ -472,6 +525,7 @@ class AcpAgentClientTest {
                             "local-break",
                             "",
                             "TOOL_BREAK_MARKDOWN",
+                            SAMPLE_MCP,
                             listener,
                             new QaCancelToken());
 
@@ -522,56 +576,6 @@ class AcpAgentClientTest {
         public void onDelta(String delta) {
             deltas.add(delta);
         }
-    }
-
-    private static final class StaticTerminalProcess implements HiddenProcess {
-
-        private final InputStream stdout;
-        private final OutputStream stdin = new ByteArrayOutputStream();
-        private final int exitCode;
-
-        private StaticTerminalProcess(String output, int exitCode) {
-            this.stdout = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
-            this.exitCode = exitCode;
-        }
-
-        @Override
-        public OutputStream stdin() {
-            return stdin;
-        }
-
-        @Override
-        public InputStream stdout() {
-            return stdout;
-        }
-
-        @Override
-        public InputStream stderr() {
-            return InputStream.nullInputStream();
-        }
-
-        @Override
-        public boolean isAlive() {
-            return false;
-        }
-
-        @Override
-        public boolean waitFor(long timeout, TimeUnit unit) {
-            return true;
-        }
-
-        @Override
-        public int exitValue() {
-            return exitCode;
-        }
-
-        @Override
-        public long pid() {
-            return 999L;
-        }
-
-        @Override
-        public void destroyTree() {}
     }
 
     private static final class BytePipe {
@@ -665,7 +669,6 @@ class AcpAgentClientTest {
         private final BytePipe serverToClient = new BytePipe();
         private final BytePipe serverErr = new BytePipe();
         private final AtomicBoolean alive = new AtomicBoolean(true);
-        private final CountDownLatch exited = new CountDownLatch(1);
 
         private InMemoryAcpProcess() {}
 
@@ -763,19 +766,6 @@ class AcpAgentClientTest {
         }
 
         @Override
-        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
-            return exited.await(timeout, unit);
-        }
-
-        @Override
-        public int exitValue() {
-            if (alive.get()) {
-                throw new IllegalThreadStateException();
-            }
-            return 0;
-        }
-
-        @Override
         public long pid() {
             return 42L;
         }
@@ -788,13 +778,13 @@ class AcpAgentClientTest {
             serverToClient.closePipe();
             serverErr.closePipe();
             clientToServer.closePipe();
-            exited.countDown();
         }
     }
 
     private static final class ScriptedAcpBehavior {
 
         private final boolean loadSessionSupported;
+        private final boolean httpMcpSupported;
         private final boolean legacyModelsMode;
         private final boolean crashOnPrompt;
         private final AtomicInteger sessionSeq = new AtomicInteger(0);
@@ -803,10 +793,17 @@ class AcpAgentClientTest {
         private final Map<String, Integer> sessionTurns = new HashMap<>();
         private final List<String> newSessionCwds = new ArrayList<>();
         private final List<String> loadSessionCwds = new ArrayList<>();
+        private final List<JsonNode> newSessionMcpServers = new ArrayList<>();
+        private final List<JsonNode> loadSessionMcpServers = new ArrayList<>();
+        private volatile JsonNode clientCapabilities;
 
         private ScriptedAcpBehavior(
-                boolean loadSessionSupported, boolean legacyModelsMode, boolean crashOnPrompt) {
+                boolean loadSessionSupported,
+                boolean httpMcpSupported,
+                boolean legacyModelsMode,
+                boolean crashOnPrompt) {
             this.loadSessionSupported = loadSessionSupported;
+            this.httpMcpSupported = httpMcpSupported;
             this.legacyModelsMode = legacyModelsMode;
             this.crashOnPrompt = crashOnPrompt;
         }
@@ -823,7 +820,7 @@ class AcpAgentClientTest {
             JsonNode params = msg.path("params");
             try {
                 switch (method) {
-                    case "initialize" -> handleInitialize(mapper, proc, id);
+                    case "initialize" -> handleInitialize(mapper, proc, id, params);
                     case "session/new" -> handleSessionNew(mapper, proc, id, params);
                     case "session/load" -> handleSessionLoad(mapper, proc, id, params);
                     case "session/set_config_option" -> handleSetConfig(mapper, proc, id, params);
@@ -838,11 +835,15 @@ class AcpAgentClientTest {
             }
         }
 
-        private void handleInitialize(ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id)
+        private void handleInitialize(
+                ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
                 throws IOException {
+            this.clientCapabilities = params.path("clientCapabilities");
             ObjectNode result = mapper.createObjectNode();
             result.put("protocolVersion", 1);
-            result.putObject("agentCapabilities").put("loadSession", loadSessionSupported);
+            ObjectNode agentCaps = result.putObject("agentCapabilities");
+            agentCaps.put("loadSession", loadSessionSupported);
+            agentCaps.putObject("mcpCapabilities").put("http", httpMcpSupported);
             sendResult(mapper, proc, id, result);
         }
 
@@ -850,6 +851,7 @@ class AcpAgentClientTest {
                 ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
                 throws IOException {
             newSessionCwds.add(params.path("cwd").asText(""));
+            newSessionMcpServers.add(params.path("mcpServers"));
             String sessionId = "acp-sess-" + sessionSeq.incrementAndGet();
             sessionModels.put(sessionId, legacyModelsMode ? "legacy-1" : "neon-high");
             sessionTurns.put(sessionId, 0);
@@ -871,6 +873,7 @@ class AcpAgentClientTest {
                 ObjectMapper mapper, InMemoryAcpProcess proc, JsonNode id, JsonNode params)
                 throws IOException {
             loadSessionCwds.add(params.path("cwd").asText(""));
+            loadSessionMcpServers.add(params.path("mcpServers"));
             String sessionId = params.path("sessionId").asText("");
             if ("auth-fail-session".equals(sessionId)) {
                 sendError(mapper, proc, id, -32001, "Authentication required");
@@ -962,33 +965,54 @@ class AcpAgentClientTest {
 
             int turn = sessionTurns.merge(sessionId, 1, Integer::sum);
             if (turn == 1) {
-                sendToolCall(mapper, proc, sessionId, "查询本地消息");
-                JsonNode permResp =
+                sendToolCall(mapper, proc, sessionId, "query_group_messages");
+                JsonNode mcpPermResp =
                         callClient(
                                 mapper,
                                 proc,
                                 responses,
                                 "session/request_permission",
-                                buildPermissionParams(mapper, sessionId));
-                if (!"selected"
-                        .equals(permResp.path("result").path("outcome").path("outcome").asText())) {
-                    sendError(mapper, proc, id, -32000, "permission denied");
-                    return;
-                }
+                                buildPermissionParams(
+                                        mapper,
+                                        sessionId,
+                                        "read",
+                                        "mcp__weibo_group_qa__query_group_messages"));
+                String mcpDecision =
+                        "allow-once"
+                                        .equals(
+                                                mcpPermResp
+                                                        .path("result")
+                                                        .path("outcome")
+                                                        .path("optionId")
+                                                        .asText())
+                                ? "ALLOW"
+                                : "DENY";
+
+                JsonNode shellPermResp =
+                        callClient(
+                                mapper,
+                                proc,
+                                responses,
+                                "session/request_permission",
+                                buildPermissionParams(
+                                        mapper, sessionId, "execute", "run_shell_command"));
+                String shellDecision =
+                        "reject-once"
+                                        .equals(
+                                                shellPermResp
+                                                        .path("result")
+                                                        .path("outcome")
+                                                        .path("optionId")
+                                                        .asText())
+                                ? "DENY"
+                                : "ALLOW";
 
                 ObjectNode createParams = mapper.createObjectNode();
                 createParams.put("sessionId", sessionId);
                 createParams.put("command", "curl.exe");
                 JsonNode createResp =
                         callClient(mapper, proc, responses, "terminal/create", createParams);
-                String termId = createResp.path("result").path("terminalId").asText();
-
-                ObjectNode termParams = mapper.createObjectNode().put("terminalId", termId);
-                callClient(mapper, proc, responses, "terminal/wait_for_exit", termParams);
-                JsonNode outResp =
-                        callClient(mapper, proc, responses, "terminal/output", termParams);
-                String termOutput = outResp.path("result").path("output").asText("").trim();
-                callClient(mapper, proc, responses, "terminal/release", termParams);
+                int termErrorCode = createResp.path("error").path("code").asInt(0);
 
                 sendTextChunk(
                         mapper,
@@ -996,8 +1020,12 @@ class AcpAgentClientTest {
                         sessionId,
                         "模型="
                                 + sessionModels.getOrDefault(sessionId, "neon-high")
-                                + "，终端="
-                                + termOutput);
+                                + "，MCP="
+                                + mcpDecision
+                                + "，SHELL="
+                                + shellDecision
+                                + "，TERM="
+                                + termErrorCode);
             } else {
                 sendTextChunk(mapper, proc, sessionId, "续聊=" + prompt);
             }
@@ -1023,13 +1051,16 @@ class AcpAgentClientTest {
             return responses.poll(5, TimeUnit.SECONDS);
         }
 
-        private ObjectNode buildPermissionParams(ObjectMapper mapper, String sessionId) {
+        private ObjectNode buildPermissionParams(
+                ObjectMapper mapper, String sessionId, String kind, String title) {
             ObjectNode params = mapper.createObjectNode();
             params.put("sessionId", sessionId);
-            params.putArray("options")
-                    .addObject()
-                    .put("optionId", "allow-once")
-                    .put("kind", "allow_once");
+            ObjectNode toolCall = params.putObject("toolCall");
+            toolCall.put("kind", kind);
+            toolCall.put("title", title);
+            ArrayNode options = params.putArray("options");
+            options.addObject().put("optionId", "allow-once").put("kind", "allow_once");
+            options.addObject().put("optionId", "reject-once").put("kind", "reject_once");
             return params;
         }
 

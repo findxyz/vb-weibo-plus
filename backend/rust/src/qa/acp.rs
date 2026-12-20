@@ -17,7 +17,14 @@ const SESSION_TIMEOUT_SECS: u64 = 60;
 const DEFAULT_TURN_TIMEOUT_SECS: u64 = 1800;
 const MAX_STDERR_CHARS: usize = 8192;
 const ERROR_DETAIL_LIMIT: usize = 400;
-const DEFAULT_OUTPUT_LIMIT: usize = 1_048_576;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QaMcpServerConfig {
+    pub name: String,
+    pub http_url: String,
+    pub stdio_command: String,
+    pub stdio_args: Vec<String>,
+}
 
 #[derive(Clone, Debug)]
 pub struct QaAgentRunConfig {
@@ -66,6 +73,7 @@ pub trait QaAgentBackend: Send + Sync {
         config: &QaAgentRunConfig,
         session_id: &str,
         external_session_id: &str,
+        mcp_server: Option<&QaMcpServerConfig>,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
         cancel_registrar: CancelRegistrar,
@@ -189,6 +197,7 @@ impl QaAgentBackend for AcpAgentClient {
         config: &QaAgentRunConfig,
         session_id: &str,
         external_session_id: &str,
+        mcp_server: Option<&QaMcpServerConfig>,
         prompt: &str,
         listener: Arc<dyn QaAgentListener>,
         cancel_registrar: CancelRegistrar,
@@ -198,6 +207,7 @@ impl QaAgentBackend for AcpAgentClient {
         let result = connection.run_turn(
             session_id,
             external_session_id,
+            mcp_server,
             &config.model,
             &config.effort,
             prompt,
@@ -358,7 +368,6 @@ pub(crate) fn parse_command_line(raw_command: &str) -> Vec<String> {
 struct AcpConnection {
     process: Arc<HiddenProcess>,
     working_directory: PathBuf,
-    terminal_manager: Arc<AcpTerminalManager>,
     stdin_writer: Mutex<Option<Box<dyn Write + Send>>>,
     next_id: AtomicU64,
     pending_requests: Mutex<HashMap<u64, mpsc::Sender<Result<Value, String>>>>,
@@ -370,6 +379,7 @@ struct AcpConnection {
     closed: AtomicBool,
     last_used_millis: AtomicU64,
     load_session_supported: AtomicBool,
+    http_mcp_supported: AtomicBool,
 }
 
 impl AcpConnection {
@@ -393,14 +403,9 @@ impl AcpConnection {
         let stderr = process
             .take_stderr()
             .ok_or_else(|| "启动 ACP 智能体失败：缺少标准错误管道。".to_owned())?;
-        let terminal_manager = Arc::new(AcpTerminalManager::new(
-            launcher,
-            working_directory.to_path_buf(),
-        ));
         let connection = Arc::new(Self {
             process,
             working_directory: working_directory.to_path_buf(),
-            terminal_manager,
             stdin_writer: Mutex::new(Some(stdin)),
             next_id: AtomicU64::new(1),
             pending_requests: Mutex::new(HashMap::new()),
@@ -412,6 +417,7 @@ impl AcpConnection {
             closed: AtomicBool::new(false),
             last_used_millis: AtomicU64::new(now_millis()),
             load_session_supported: AtomicBool::new(false),
+            http_mcp_supported: AtomicBool::new(false),
         });
         connection.start_reader_threads(stdout, stderr);
         if let Err(error) = connection.initialize() {
@@ -442,7 +448,7 @@ impl AcpConnection {
 
     fn discover_options(&self) -> Result<QaAgentOptions, String> {
         self.touch();
-        let init = self.create_session(&self.working_directory)?;
+        let init = self.create_session(&self.working_directory, None)?;
         Ok(extract_options(
             init.config_options.as_ref(),
             init.legacy_models.as_ref(),
@@ -454,6 +460,7 @@ impl AcpConnection {
         self: &Arc<Self>,
         local_session_id: &str,
         external_session_id: &str,
+        mcp_server: Option<&QaMcpServerConfig>,
         model: &str,
         effort: &str,
         prompt: &str,
@@ -464,8 +471,11 @@ impl AcpConnection {
     ) -> Result<QaAgentResult, String> {
         self.touch();
         let session_working_directory = self.prepare_session_directory(local_session_id)?;
-        let session_init =
-            self.open_or_resume_session(external_session_id, &session_working_directory)?;
+        let session_init = self.open_or_resume_session(
+            external_session_id,
+            &session_working_directory,
+            mcp_server,
+        )?;
         let session_id = session_init.session_id.clone();
         listener.on_session(&session_id);
 
@@ -538,7 +548,6 @@ impl AcpConnection {
         {
             turns.remove(session_id);
         }
-        self.terminal_manager.release_session(session_id);
         self.touch();
     }
 
@@ -549,7 +558,6 @@ impl AcpConnection {
         if let Ok(mut sessions) = self.live_sessions.lock() {
             sessions.clear();
         }
-        self.terminal_manager.close_all();
         if let Ok(mut writer) = self.stdin_writer.lock() {
             writer.take();
         }
@@ -560,7 +568,7 @@ impl AcpConnection {
     fn initialize(&self) -> Result<(), String> {
         let params = json!({
             "protocolVersion": 1,
-            "clientCapabilities": {"terminal": true},
+            "clientCapabilities": {},
             "clientInfo": {"name": "vb-weibo-plus", "version": "1.0"},
         });
         let result = self.send_request("initialize", params, HANDSHAKE_TIMEOUT_SECS)?;
@@ -571,7 +579,33 @@ impl AcpConnection {
             || !caps["session_capabilities"]["load"].is_null();
         self.load_session_supported
             .store(supported, Ordering::Release);
+        let http_mcp = caps["mcpCapabilities"]["http"].as_bool().unwrap_or(false)
+            || caps["mcp_capabilities"]["http"].as_bool().unwrap_or(false);
+        self.http_mcp_supported.store(http_mcp, Ordering::Release);
         Ok(())
+    }
+
+    fn build_mcp_servers(&self, mcp_server: Option<&QaMcpServerConfig>) -> Value {
+        let Some(cfg) = mcp_server else {
+            return json!([]);
+        };
+        if self.http_mcp_supported.load(Ordering::Acquire) && !cfg.http_url.trim().is_empty() {
+            return json!([{
+                "type": "http",
+                "name": cfg.name,
+                "url": cfg.http_url,
+                "headers": [],
+            }]);
+        }
+        if !cfg.stdio_command.trim().is_empty() {
+            return json!([{
+                "name": cfg.name,
+                "command": cfg.stdio_command,
+                "args": cfg.stdio_args,
+                "env": [],
+            }]);
+        }
+        json!([])
     }
 
     fn prepare_session_directory(&self, local_session_id: &str) -> Result<PathBuf, String> {
@@ -585,6 +619,7 @@ impl AcpConnection {
         &self,
         external_session_id: &str,
         session_working_directory: &Path,
+        mcp_server: Option<&QaMcpServerConfig>,
     ) -> Result<SessionInitResult, String> {
         let candidate = external_session_id.trim();
         if !candidate.is_empty() {
@@ -594,8 +629,6 @@ impl AcpConnection {
                 .map(|sessions| sessions.contains(candidate))
                 .unwrap_or(false);
             if is_live {
-                self.terminal_manager
-                    .bind_session_working_directory(candidate, session_working_directory);
                 let cached = self
                     .session_config_cache
                     .lock()
@@ -615,7 +648,7 @@ impl AcpConnection {
                 let params = json!({
                     "sessionId": candidate,
                     "cwd": cwd,
-                    "mcpServers": [],
+                    "mcpServers": self.build_mcp_servers(mcp_server),
                 });
                 let loaded = self.send_request("session/load", params, SESSION_TIMEOUT_SECS);
                 if let Ok(mut loading) = self.loading_sessions.lock() {
@@ -635,8 +668,6 @@ impl AcpConnection {
                         if let Ok(mut live) = self.live_sessions.lock() {
                             live.insert(candidate.to_owned());
                         }
-                        self.terminal_manager
-                            .bind_session_working_directory(candidate, session_working_directory);
                         return Ok(SessionInitResult {
                             session_id: candidate.to_owned(),
                             config_options,
@@ -651,17 +682,18 @@ impl AcpConnection {
                 }
             }
         }
-        self.create_session(session_working_directory)
+        self.create_session(session_working_directory, mcp_server)
     }
 
     fn create_session(
         &self,
         session_working_directory: &Path,
+        mcp_server: Option<&QaMcpServerConfig>,
     ) -> Result<SessionInitResult, String> {
         let cwd = session_working_directory.to_string_lossy().to_string();
         let params = json!({
             "cwd": cwd,
-            "mcpServers": [],
+            "mcpServers": self.build_mcp_servers(mcp_server),
         });
         let result = self.send_request("session/new", params, SESSION_TIMEOUT_SECS)?;
         let session_id = result["sessionId"].as_str().unwrap_or_default().to_owned();
@@ -680,8 +712,6 @@ impl AcpConnection {
         if let Ok(mut live) = self.live_sessions.lock() {
             live.insert(session_id.clone());
         }
-        self.terminal_manager
-            .bind_session_working_directory(&session_id, session_working_directory);
         Ok(SessionInitResult {
             session_id,
             config_options,
@@ -786,7 +816,6 @@ impl AcpConnection {
     }
 
     fn cancel_turn(&self, session_id: &str) {
-        self.terminal_manager.release_session(session_id);
         self.send_notification("session/cancel", json!({"sessionId": session_id}));
     }
 
@@ -830,7 +859,6 @@ impl AcpConnection {
         if let Ok(mut live) = self.live_sessions.lock() {
             live.clear();
         }
-        self.terminal_manager.close_all();
         let err = self.stderr_snapshot();
         let msg = if err.trim().is_empty() {
             "ACP 进程意外退出。".to_owned()
@@ -940,21 +968,13 @@ impl AcpConnection {
         let id_node = message.get("id").cloned().unwrap_or(Value::Null);
         let method = message["method"].as_str().unwrap_or_default();
         let params = &message["params"];
-        let response = match method {
-            "session/request_permission" => Ok(self.handle_permission_request(params)),
-            "terminal/create" => self.terminal_manager.create(params),
-            "terminal/output" => self.terminal_manager.output(params),
-            "terminal/wait_for_exit" => self.terminal_manager.wait_for_exit(params),
-            "terminal/kill" => self.terminal_manager.kill(params),
-            "terminal/release" => Ok(self.terminal_manager.release(params)),
+        match method {
+            "session/request_permission" => {
+                self.send_result_response(id_node, self.handle_permission_request(params));
+            }
             _ => {
                 self.send_error_response(id_node, -32601, &format!("Method not found: {method}"));
-                return;
             }
-        };
-        match response {
-            Ok(result) => self.send_result_response(id_node, result),
-            Err(error) => self.send_error_response(id_node, -32000, &error),
         }
     }
 
@@ -969,7 +989,15 @@ impl AcpConnection {
         if is_cancelled {
             return json!({"outcome": {"outcome": "cancelled"}});
         }
-        match pick_allow_option_id(&params["options"]) {
+        if is_allowed_read_only_mcp_tool_call(&params["toolCall"]) {
+            return match pick_allow_option_id(&params["options"]) {
+                Some(option_id) => {
+                    json!({"outcome": {"outcome": "selected", "optionId": option_id}})
+                }
+                None => json!({"outcome": {"outcome": "cancelled"}}),
+            };
+        }
+        match pick_reject_option_id(&params["options"]) {
             Some(option_id) => {
                 json!({"outcome": {"outcome": "selected", "optionId": option_id}})
             }
@@ -1233,290 +1261,6 @@ fn resolve_session_directory(base_working_directory: &Path, local_session_id: &s
     base_working_directory.join("sessions").join(sanitized)
 }
 
-struct AcpTerminalManager {
-    launcher: Arc<HiddenProcessLauncher>,
-    default_working_directory: PathBuf,
-    terminals: Mutex<HashMap<String, Arc<TerminalHandle>>>,
-    session_working_directories: Mutex<HashMap<String, PathBuf>>,
-    next_id: AtomicU64,
-}
-
-impl AcpTerminalManager {
-    fn new(launcher: Arc<HiddenProcessLauncher>, default_working_directory: PathBuf) -> Self {
-        Self {
-            launcher,
-            default_working_directory,
-            terminals: Mutex::new(HashMap::new()),
-            session_working_directories: Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
-        }
-    }
-
-    fn bind_session_working_directory(&self, session_id: &str, working_directory: &Path) {
-        let trimmed = session_id.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        if let Ok(mut map) = self.session_working_directories.lock() {
-            map.insert(trimmed.to_owned(), working_directory.to_path_buf());
-        }
-    }
-
-    fn create(&self, params: &Value) -> Result<Value, String> {
-        let command = params["command"].as_str().unwrap_or_default().trim();
-        if command.is_empty() {
-            return Err("terminal/create 缺少 command 参数。".to_owned());
-        }
-        let mut argv = vec![command.to_owned()];
-        if let Some(args) = params["args"].as_array() {
-            for arg in args {
-                argv.push(arg.as_str().unwrap_or_default().to_owned());
-            }
-        }
-        let mut env = HashMap::new();
-        if let Some(env_items) = params["env"].as_array() {
-            for item in env_items {
-                let name = item["name"].as_str().unwrap_or_default();
-                if !name.is_empty() {
-                    env.insert(
-                        name.to_owned(),
-                        item["value"].as_str().unwrap_or_default().to_owned(),
-                    );
-                }
-            }
-        }
-        env.entry("NO_PROXY".to_owned())
-            .or_insert_with(|| LOOPBACK_NO_PROXY.to_owned());
-        env.entry("no_proxy".to_owned())
-            .or_insert_with(|| LOOPBACK_NO_PROXY.to_owned());
-
-        let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
-        let cwd = self
-            .resolve_working_directory(&session_id, params["cwd"].as_str().unwrap_or_default())?;
-        let limit = params["outputByteLimit"]
-            .as_u64()
-            .filter(|value| *value > 0)
-            .map(|value| value as usize)
-            .unwrap_or(DEFAULT_OUTPUT_LIMIT);
-
-        let process = self
-            .launcher
-            .start(&argv, Some(&cwd), &env)
-            .map_err(|error| error.to_string())?;
-        let _ = process.take_stdin();
-
-        let terminal_id = format!("term-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
-        let handle = Arc::new(TerminalHandle::new(session_id, process, limit));
-        handle.start_readers();
-        if let Ok(mut terminals) = self.terminals.lock() {
-            terminals.insert(terminal_id.clone(), handle);
-        }
-        Ok(json!({"terminalId": terminal_id}))
-    }
-
-    fn output(&self, params: &Value) -> Result<Value, String> {
-        let handle = self.require_terminal(params)?;
-        Ok(handle.snapshot())
-    }
-
-    fn wait_for_exit(&self, params: &Value) -> Result<Value, String> {
-        let handle = self.require_terminal(params)?;
-        handle.await_exit();
-        Ok(json!({
-            "exitCode": handle.exit_code(),
-            "signal": Value::Null,
-        }))
-    }
-
-    fn kill(&self, params: &Value) -> Result<Value, String> {
-        let handle = self.require_terminal(params)?;
-        handle.kill();
-        Ok(json!({}))
-    }
-
-    fn release(&self, params: &Value) -> Value {
-        let terminal_id = params["terminalId"].as_str().unwrap_or_default();
-        let removed = self
-            .terminals
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(terminal_id));
-        if let Some(handle) = removed {
-            handle.kill();
-        }
-        json!({})
-    }
-
-    fn release_session(&self, session_id: &str) {
-        if session_id.trim().is_empty() {
-            return;
-        }
-        let handles: Vec<Arc<TerminalHandle>> = {
-            let Ok(mut map) = self.terminals.lock() else {
-                return;
-            };
-            let keys: Vec<String> = map
-                .iter()
-                .filter(|(_, handle)| handle.session_id == session_id)
-                .map(|(id, _)| id.clone())
-                .collect();
-            keys.into_iter()
-                .filter_map(|key| map.remove(&key))
-                .collect()
-        };
-        for handle in handles {
-            handle.kill();
-        }
-    }
-
-    fn close_all(&self) {
-        if let Ok(mut map) = self.session_working_directories.lock() {
-            map.clear();
-        }
-        let handles: Vec<Arc<TerminalHandle>> = {
-            let Ok(mut map) = self.terminals.lock() else {
-                return;
-            };
-            map.drain().map(|(_, handle)| handle).collect()
-        };
-        for handle in handles {
-            handle.kill();
-        }
-    }
-
-    fn require_terminal(&self, params: &Value) -> Result<Arc<TerminalHandle>, String> {
-        let terminal_id = params["terminalId"].as_str().unwrap_or_default();
-        self.terminals
-            .lock()
-            .ok()
-            .and_then(|map| map.get(terminal_id).cloned())
-            .ok_or_else(|| format!("终端不存在或已释放：{terminal_id}"))
-    }
-
-    fn resolve_working_directory(
-        &self,
-        session_id: &str,
-        raw_cwd: &str,
-    ) -> Result<PathBuf, String> {
-        let trimmed = raw_cwd.trim();
-        if !trimmed.is_empty() {
-            let candidate = PathBuf::from(trimmed);
-            if candidate.is_dir() {
-                return Ok(candidate);
-            }
-        }
-        let fallback = if !session_id.trim().is_empty() {
-            self.session_working_directories
-                .lock()
-                .ok()
-                .and_then(|map| map.get(session_id.trim()).cloned())
-                .unwrap_or_else(|| self.default_working_directory.clone())
-        } else {
-            self.default_working_directory.clone()
-        };
-        std::fs::create_dir_all(&fallback).map_err(|error| error.to_string())?;
-        Ok(fallback)
-    }
-}
-
-struct TerminalHandle {
-    session_id: String,
-    process: Arc<HiddenProcess>,
-    output_byte_limit: usize,
-    buffer: Mutex<(Vec<u8>, bool)>,
-    readers: Mutex<Vec<thread::JoinHandle<()>>>,
-}
-
-impl TerminalHandle {
-    fn new(session_id: String, process: Arc<HiddenProcess>, output_byte_limit: usize) -> Self {
-        Self {
-            session_id,
-            process,
-            output_byte_limit,
-            buffer: Mutex::new((Vec::new(), false)),
-            readers: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn start_readers(self: &Arc<Self>) {
-        let mut handles = Vec::new();
-        if let Some(stdout) = self.process.take_stdout() {
-            let me = Arc::clone(self);
-            handles.push(thread::spawn(move || me.drain(stdout)));
-        }
-        if let Some(stderr) = self.process.take_stderr() {
-            let me = Arc::clone(self);
-            handles.push(thread::spawn(move || me.drain(stderr)));
-        }
-        if let Ok(mut guard) = self.readers.lock() {
-            *guard = handles;
-        }
-    }
-
-    fn drain(&self, mut stream: Box<dyn Read + Send>) {
-        let mut buf = [0u8; 4096];
-        loop {
-            match stream.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(count) => self.append_bytes(&buf[..count]),
-            }
-        }
-    }
-
-    fn append_bytes(&self, data: &[u8]) {
-        if let Ok(mut guard) = self.buffer.lock() {
-            guard.0.extend_from_slice(data);
-            if guard.0.len() > self.output_byte_limit {
-                let mut start = guard.0.len() - self.output_byte_limit;
-                while start < guard.0.len() && (guard.0[start] & 0xC0) == 0x80 {
-                    start += 1;
-                }
-                guard.0.drain(..start);
-                guard.1 = true;
-            }
-        }
-    }
-
-    fn await_exit(&self) {
-        let _ = self.process.wait_for(Duration::from_secs(120));
-        let joins: Vec<thread::JoinHandle<()>> = self
-            .readers
-            .lock()
-            .map(|mut guard| std::mem::take(&mut *guard))
-            .unwrap_or_default();
-        for join in joins {
-            let _ = join.join();
-        }
-    }
-
-    fn exit_code(&self) -> Option<i32> {
-        if self.process.is_alive() {
-            return None;
-        }
-        self.process.exit_code()
-    }
-
-    fn snapshot(&self) -> Value {
-        let (text, truncated) = self
-            .buffer
-            .lock()
-            .map(|guard| (String::from_utf8_lossy(&guard.0).into_owned(), guard.1))
-            .unwrap_or_else(|_| (String::new(), false));
-        let mut result = json!({
-            "output": text,
-            "truncated": truncated,
-        });
-        if let Some(code) = self.exit_code() {
-            result["exitStatus"] = json!({"exitCode": code, "signal": Value::Null});
-        }
-        result
-    }
-
-    fn kill(&self) {
-        self.process.destroy_tree();
-    }
-}
-
 pub(crate) fn extract_options(
     config_options: Option<&Value>,
     legacy_models: Option<&Value>,
@@ -1627,20 +1371,97 @@ fn format_available_values(option_node: &Value) -> String {
         .join(" / ")
 }
 
-fn pick_allow_option_id(options: &Value) -> Option<String> {
-    let items = options.as_array()?;
-    let mut fallback: Option<String> = None;
-    for item in items {
-        let id = item["optionId"].as_str().unwrap_or_default();
-        let kind = item["kind"].as_str().unwrap_or_default();
-        if kind == "allow_once" || kind == "allow_always" {
-            return Some(id.to_owned());
-        }
-        if fallback.is_none() && !id.trim().is_empty() {
-            fallback = Some(id.to_owned());
+fn is_allowed_read_only_mcp_tool_call(tool_call: &Value) -> bool {
+    if !tool_call.is_object() {
+        return false;
+    }
+    let kind = tool_call["kind"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(kind.as_str(), "execute" | "edit" | "delete" | "move") {
+        return false;
+    }
+    if let Some(raw_input) = tool_call.get("rawInput").filter(|node| !node.is_null()) {
+        let Some(input_map) = raw_input.as_object() else {
+            return false;
+        };
+        for key in input_map.keys() {
+            if !matches!(
+                key.as_str(),
+                "start" | "end" | "senderName" | "keyword" | "page" | "size"
+            ) {
+                return false;
+            }
         }
     }
-    fallback
+    let candidate = tool_call["_meta"]["claudeCode"]["toolName"]
+        .as_str()
+        .or_else(|| tool_call["_meta"]["toolName"].as_str())
+        .or_else(|| tool_call["name"].as_str())
+        .or_else(|| tool_call["title"].as_str())
+        .unwrap_or_default();
+    matches_read_only_mcp_tool_name(candidate)
+}
+
+fn matches_read_only_mcp_tool_name(raw: &str) -> bool {
+    let mut normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    for prefix in [
+        "mcp__weibo_group_qa__",
+        "weibo_group_qa__",
+        "weibo_group_qa/",
+        "weibo_group_qa:",
+        "weibo_group_qa.",
+    ] {
+        if let Some(rest) = normalized.strip_prefix(prefix) {
+            normalized = rest.trim_start().to_owned();
+            break;
+        }
+    }
+    if normalized == super::mcp::QUERY_MESSAGES_TOOL_NAME {
+        return true;
+    }
+    normalized
+        .strip_prefix(super::mcp::QUERY_MESSAGES_TOOL_NAME)
+        .is_some_and(|rest| rest.starts_with('('))
+}
+
+fn pick_allow_option_id(options: &Value) -> Option<String> {
+    let items = options.as_array()?;
+    let mut always_id: Option<String> = None;
+    for item in items {
+        let id = item["optionId"].as_str().unwrap_or_default();
+        if id.trim().is_empty() {
+            continue;
+        }
+        match item["kind"].as_str().unwrap_or_default() {
+            "allow_once" => return Some(id.to_owned()),
+            "allow_always" if always_id.is_none() => always_id = Some(id.to_owned()),
+            _ => {}
+        }
+    }
+    always_id
+}
+
+fn pick_reject_option_id(options: &Value) -> Option<String> {
+    let items = options.as_array()?;
+    let mut always_id: Option<String> = None;
+    for item in items {
+        let id = item["optionId"].as_str().unwrap_or_default();
+        if id.trim().is_empty() {
+            continue;
+        }
+        match item["kind"].as_str().unwrap_or_default() {
+            "reject_once" => return Some(id.to_owned()),
+            "reject_always" if always_id.is_none() => always_id = Some(id.to_owned()),
+            _ => {}
+        }
+    }
+    always_id
 }
 
 fn extract_text_content(content: &Value) -> String {
@@ -1873,7 +1694,57 @@ mod tests {
     }
 
     #[test]
-    fn acp_client_runs_protocol_with_terminals_reuses_connection_and_cancels() {
+    fn permission_policy_allows_only_read_only_mcp_tool_and_rejects_everything_else() {
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "mcp__weibo_group_qa__query_group_messages",
+            "kind": "read",
+            "rawInput": {"keyword": "发布", "page": 1, "size": 50}
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "weibo_group_qa: query_group_messages",
+            "kind": "other"
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "查询消息",
+            "kind": "fetch",
+            "_meta": {"claudeCode": {"toolName": "mcp__weibo_group_qa__query_group_messages"}},
+            "rawInput": {"start": "2026-12-01 00:00:00"}
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "query_group_messages",
+            "kind": "execute",
+            "rawInput": {"command": "calc.exe"}
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "query_group_messages && rm -rf /",
+            "kind": "other"
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "bash -c query_group_messages",
+            "kind": "other"
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "mcp__weibo_group_qa__query_group_messages",
+            "kind": "read",
+            "rawInput": {"path": "C:/Users/secret.txt"}
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&Value::Null));
+
+        let opts = json!([
+            {"optionId": "deny-1", "kind": "reject_once"},
+            {"optionId": "allow-1", "kind": "allow_once"},
+            {"optionId": "allow-all", "kind": "allow_always"}
+        ]);
+        assert_eq!(pick_allow_option_id(&opts).as_deref(), Some("allow-1"));
+        assert_eq!(pick_reject_option_id(&opts).as_deref(), Some("deny-1"));
+        assert_eq!(
+            pick_allow_option_id(&json!([{"optionId": "custom", "kind": "custom"}])),
+            None
+        );
+    }
+
+    #[test]
+    fn acp_client_attaches_mcp_denies_terminals_and_enforces_permissions() {
         let node_available = std::process::Command::new("node")
             .arg("--version")
             .output()
@@ -1890,6 +1761,8 @@ let nextReqId = 100;
 const pending = new Map();
 let sessionSeq = 0;
 const sessionCwds = new Map();
+const sessionMcp = new Map();
+let clientCaps = null;
 let currentModel = 'gemini-4-neon';
 let currentEffort = 'low';
 let cancelledSessions = new Set();
@@ -1920,18 +1793,20 @@ rl.on('line', async (line) => {
     return;
   }
   if (msg.method === 'initialize') {
+    clientCaps = msg.params && msg.params.clientCapabilities ? msg.params.clientCapabilities : {};
     send({
       jsonrpc: '2.0',
       id: msg.id,
       result: {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true }
+        agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } }
       }
     });
   } else if (msg.method === 'session/new') {
     sessionSeq += 1;
     const newSid = 'acp-sess-' + sessionSeq;
     sessionCwds.set(newSid, msg.params && msg.params.cwd ? msg.params.cwd : '');
+    sessionMcp.set(newSid, msg.params && msg.params.mcpServers ? msg.params.mcpServers : []);
     send({
       jsonrpc: '2.0',
       id: msg.id,
@@ -2010,7 +1885,7 @@ rl.on('line', async (line) => {
         method: 'session/update',
         params: {
           sessionId: sid,
-          update: { sessionUpdate: 'tool_call', title: 'lookup_messages' }
+          update: { sessionUpdate: 'tool_call', title: 'query_group_messages' }
         }
       });
       send({
@@ -2018,7 +1893,7 @@ rl.on('line', async (line) => {
         method: 'session/update',
         params: {
           sessionId: sid,
-          update: { sessionUpdate: 'tool_call_update', title: 'lookup_messages' }
+          update: { sessionUpdate: 'tool_call_update', title: 'query_group_messages' }
         }
       });
       send({
@@ -2060,20 +1935,42 @@ rl.on('line', async (line) => {
       method: 'session/update',
       params: {
         sessionId: sid,
-        update: { sessionUpdate: 'tool_call', title: 'run_brief_lookup' }
+        update: { sessionUpdate: 'tool_call', title: 'query_group_messages' }
       }
     });
-    const perm = await callHost('session/request_permission', {
+    const allowedPerm = await callHost('session/request_permission', {
       sessionId: sid,
-      options: [{ optionId: 'allow-1', kind: 'allow_once' }]
+      toolCall: {
+        title: 'mcp__weibo_group_qa__query_group_messages',
+        kind: 'read',
+        rawInput: { page: 1, size: 50 }
+      },
+      options: [
+        { optionId: 'deny-1', kind: 'reject_once' },
+        { optionId: 'allow-1', kind: 'allow_once' }
+      ]
     });
-    const cmd = process.platform === 'win32' ? 'cmd.exe' : 'sh';
-    const args = process.platform === 'win32' ? ['/c', 'cd'] : ['-c', 'pwd'];
-    const created = await callHost('terminal/create', { sessionId: sid, command: cmd, args });
-    await callHost('terminal/wait_for_exit', { terminalId: created.terminalId });
-    const out = await callHost('terminal/output', { terminalId: created.terminalId });
-    await callHost('terminal/release', { terminalId: created.terminalId });
-    const text = `model=${currentModel},effort=${currentEffort},perm=${perm.outcome.optionId},cwd=${sessionCwds.get(sid) || ''},term=${out.output.trim()}`;
+    const deniedPerm = await callHost('session/request_permission', {
+      sessionId: sid,
+      toolCall: {
+        title: 'run_shell',
+        kind: 'execute',
+        rawInput: { command: 'whoami' }
+      },
+      options: [
+        { optionId: 'deny-1', kind: 'reject_once' },
+        { optionId: 'allow-1', kind: 'allow_once' }
+      ]
+    });
+    let termDenied = 'no';
+    try {
+      await callHost('terminal/create', { sessionId: sid, command: 'cmd.exe', args: ['/c', 'echo hi'] });
+    } catch (e) {
+      termDenied = 'rejected';
+    }
+    const mcpList = sessionMcp.get(sid) || [];
+    const mcpInfo = mcpList[0] ? `${mcpList[0].type}:${mcpList[0].name}:${mcpList[0].url}` : 'none';
+    const text = `model=${currentModel},effort=${currentEffort},capsTerminal=${Boolean(clientCaps && clientCaps.terminal)},allow=${allowedPerm.outcome.optionId},deny=${deniedPerm.outcome.optionId},term=${termDenied},mcp=${mcpInfo},cwd=${sessionCwds.get(sid) || ''}`;
     send({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -2103,6 +2000,15 @@ rl.on('line', async (line) => {
             effort: "high".to_owned(),
             timeout_seconds: 30,
         };
+        let mcp_cfg = QaMcpServerConfig {
+            name: "weibo_group_qa".to_owned(),
+            http_url: "http://127.0.0.1:19999/mcp/tok-alpha".to_owned(),
+            stdio_command: "weibo-plus".to_owned(),
+            stdio_args: vec![
+                "--qa-mcp-stdio".to_owned(),
+                "http://127.0.0.1:19999/mcp/tok-alpha".to_owned(),
+            ],
+        };
 
         let options = client.discover_options(&config).unwrap();
         assert_eq!(options.models.len(), 2);
@@ -2116,6 +2022,7 @@ rl.on('line', async (line) => {
                 &config,
                 "sess-alpha",
                 "",
+                Some(&mcp_cfg),
                 "first question",
                 Arc::clone(&listener) as Arc<dyn QaAgentListener>,
                 Box::new(|_| {}),
@@ -2128,12 +2035,19 @@ rl.on('line', async (line) => {
         assert!(alpha_dir.is_dir());
         assert!(result.answer.contains("model=gemini-pro"));
         assert!(result.answer.contains("effort=high"));
-        assert!(result.answer.contains("perm=allow-1"));
+        assert!(result.answer.contains("capsTerminal=false"));
+        assert!(result.answer.contains("allow=allow-1"));
+        assert!(result.answer.contains("deny=deny-1"));
+        assert!(result.answer.contains("term=rejected"));
+        assert!(
+            result
+                .answer
+                .contains("mcp=http:weibo_group_qa:http://127.0.0.1:19999/mcp/tok-alpha")
+        );
         assert!(result.answer.contains(&format!("cwd={alpha_dir_str}")));
-        assert!(result.answer.contains(&format!("term={alpha_dir_str}")));
         assert_eq!(
             listener.tools.lock().unwrap().as_slice(),
-            ["run_brief_lookup"]
+            ["query_group_messages"]
         );
 
         let second_result = client
@@ -2141,6 +2055,7 @@ rl.on('line', async (line) => {
                 &config,
                 "sess-beta",
                 "",
+                Some(&mcp_cfg),
                 "second session question",
                 Arc::new(RecordingListener::new()),
                 Box::new(|_| {}),
@@ -2155,11 +2070,6 @@ rl.on('line', async (line) => {
                 .answer
                 .contains(&format!("cwd={beta_dir_str}"))
         );
-        assert!(
-            second_result
-                .answer
-                .contains(&format!("term={beta_dir_str}"))
-        );
 
         let sanitized = resolve_session_directory(&base_workspace, "../escape/dir");
         assert_eq!(
@@ -2173,6 +2083,7 @@ rl.on('line', async (line) => {
                 &config,
                 "sess-alpha",
                 &result.external_session_id,
+                Some(&mcp_cfg),
                 "TOOL_BREAK_MARKDOWN",
                 Arc::clone(&break_listener) as Arc<dyn QaAgentListener>,
                 Box::new(|_| {}),
@@ -2216,6 +2127,7 @@ rl.on('line', async (line) => {
                 &config,
                 "sess-alpha",
                 &result.external_session_id,
+                Some(&mcp_cfg),
                 "SLOW_CANCEL",
                 Arc::new(CancelTriggerListener {
                     hits: delta_hits_ref,

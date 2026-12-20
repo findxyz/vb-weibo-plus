@@ -74,6 +74,7 @@ public class AcpAgentClient implements QaAgentClient {
             String sessionId,
             String externalSessionId,
             String prompt,
+            QaMcpServerConfig mcpServer,
             QaAgentListener listener,
             QaCancelToken cancelToken) {
         validateConfig(config);
@@ -84,7 +85,13 @@ public class AcpAgentClient implements QaAgentClient {
         AcpConnection connection = acquireConnection(config);
         try {
             return connection.runTurn(
-                    config, sessionId, externalSessionId, prompt, listener, effectiveToken);
+                    config,
+                    sessionId,
+                    externalSessionId,
+                    prompt,
+                    mcpServer,
+                    listener,
+                    effectiveToken);
         } catch (WeiboException e) {
             if (!connection.isAlive()) {
                 connections.remove(connectionKey(config), connection);
@@ -191,8 +198,7 @@ public class AcpAgentClient implements QaAgentClient {
                     objectMapper,
                     buildCommand(config),
                     workingDirectory,
-                    buildProxyEnvironment(config.proxy()),
-                    LOOPBACK_NO_PROXY);
+                    buildProxyEnvironment(config.proxy()));
         } catch (IOException e) {
             throw new WeiboException("启动 ACP 智能体失败：" + e.getMessage(), e);
         }

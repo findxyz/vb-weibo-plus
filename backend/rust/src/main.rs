@@ -6,10 +6,25 @@
 #[cfg(all(windows, feature = "desktop"))]
 mod desktop;
 
+use weibo_plus::qa::mcp::{STDIO_BRIDGE_FLAG, run_stdio_bridge};
 use weibo_plus::{AppState, Config, app, start_background};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    if let Some(first) = args.next()
+        && first == STDIO_BRIDGE_FLAG
+    {
+        let endpoint = args.next().ok_or("缺少 MCP 回环端点地址。")?;
+        run_stdio_bridge(&endpoint)?;
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
     #[cfg(all(windows, feature = "desktop"))]
     let show_error = config.as_ref().map_or(true, |config| config.open_browser);
