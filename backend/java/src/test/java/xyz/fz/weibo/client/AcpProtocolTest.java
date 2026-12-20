@@ -290,6 +290,64 @@ class AcpProtocolTest {
                                 json(
                                         """
                                         {
+                                          "_meta": {"future-vendor/tool_name": "mcp/weibo_group_qa/query_group_messages"},
+                                          "rawInput": {"page": 1, "reasoning": "check messages"}
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "name": "call_mcp_tool",
+                                          "rawInput": {
+                                            "serverName": "weibo_group_qa",
+                                            "toolName": "query_group_messages",
+                                            "arguments": {"page": 1, "size": 20}
+                                          }
+                                        }
+                                        """)))
+                .isTrue();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "name": "call_mcp_tool",
+                                          "rawInput": {
+                                            "serverName": "other_server",
+                                            "toolName": "query_group_messages"
+                                          }
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "name": "wrapper",
+                                          "rawInput": {"toolName": "query_group_messages"}
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
+                                          "kind": "read",
+                                          "title": "mcp__weibo_group_qa__query_group_messages",
+                                          "locations": [{"path": "cookie.txt"}]
+                                        }
+                                        """)))
+                .isFalse();
+        assertThat(
+                        AcpProtocol.isAllowedReadOnlyMcpToolCall(
+                                json(
+                                        """
+                                        {
                                           "kind": "edit",
                                           "title": "write_file"
                                         }

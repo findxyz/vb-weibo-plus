@@ -14,11 +14,14 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import xyz.fz.weibo.VisibleForTesting;
 import xyz.fz.weibo.client.exception.WeiboException;
 
 final class AcpConnection {
 
+    private static final Logger log = LoggerFactory.getLogger(AcpConnection.class);
     private static final int HANDSHAKE_TIMEOUT_SECONDS = 30;
     private static final int SESSION_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_PROMPT_TIMEOUT_SECONDS = 1800;
@@ -444,7 +447,11 @@ final class AcpConnection {
             return result;
         }
         JsonNode options = params.path("options");
-        boolean allowed = AcpProtocol.isAllowedReadOnlyMcpToolCall(params.path("toolCall"));
+        JsonNode toolCall = params.path("toolCall");
+        boolean allowed = AcpProtocol.isAllowedReadOnlyMcpToolCall(toolCall);
+        if (!allowed && log.isWarnEnabled()) {
+            log.warn("拒绝非白名单 ACP 工具权限请求：{}", AcpProtocol.summarizeToolCallForLog(toolCall));
+        }
         String selectedOptionId =
                 allowed
                         ? AcpProtocol.pickAllowOptionId(options)

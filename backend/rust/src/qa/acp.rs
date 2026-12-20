@@ -997,6 +997,10 @@ impl AcpConnection {
                 None => json!({"outcome": {"outcome": "cancelled"}}),
             };
         }
+        eprintln!(
+            "拒绝非白名单 ACP 工具权限请求：{}",
+            summarize_tool_call_for_log(&params["toolCall"])
+        );
         match pick_reject_option_id(&params["options"]) {
             Some(option_id) => {
                 json!({"outcome": {"outcome": "selected", "optionId": option_id}})
@@ -1383,106 +1387,250 @@ fn is_allowed_read_only_mcp_tool_call(tool_call: &Value) -> bool {
     if matches!(kind.as_str(), "execute" | "edit" | "delete" | "move") {
         return false;
     }
-    let candidate = tool_call["_meta"]["claudeCode"]["toolName"]
-        .as_str()
-        .or_else(|| tool_call["_meta"]["toolName"].as_str())
-        .or_else(|| tool_call["_meta"]["codebuddy.ai/toolName"].as_str())
-        .or_else(|| tool_call["name"].as_str())
-        .or_else(|| tool_call["title"].as_str())
-        .unwrap_or_default();
-    let normalized = candidate.trim().to_ascii_lowercase();
-    if normalized == "deferexecutetool" {
-        return is_allowed_deferred_mcp_execution(tool_call.get("rawInput"));
-    }
-    if normalized == "toolsearch" {
-        return is_allowed_mcp_tool_search(tool_call.get("rawInput"));
-    }
-    matches_read_only_mcp_tool_name(candidate)
-        && has_only_allowed_query_input_keys(tool_call.get("rawInput"))
-}
-
-fn is_allowed_deferred_mcp_execution(raw_input: Option<&Value>) -> bool {
-    let Some(input_map) = raw_input.and_then(Value::as_object) else {
-        return false;
-    };
-    for key in input_map.keys() {
-        if !matches!(key.as_str(), "toolName" | "params" | "arguments" | "input") {
-            return false;
-        }
-    }
-    let Some(target_name) = input_map.get("toolName").and_then(Value::as_str) else {
-        return false;
-    };
-    if !matches_read_only_mcp_tool_name(target_name) {
-        return false;
-    }
-    has_only_allowed_query_input_keys(input_map.get("params"))
-        && has_only_allowed_query_input_keys(input_map.get("arguments"))
-        && has_only_allowed_query_input_keys(input_map.get("input"))
-}
-
-fn is_allowed_mcp_tool_search(raw_input: Option<&Value>) -> bool {
-    let Some(input_map) = raw_input.and_then(Value::as_object) else {
-        return false;
-    };
-    for key in input_map.keys() {
-        if !matches!(key.as_str(), "tool_names" | "toolNames") {
-            return false;
-        }
-    }
-    let Some(names) = input_map
-        .get("tool_names")
-        .or_else(|| input_map.get("toolNames"))
+    if tool_call
+        .get("locations")
         .and_then(Value::as_array)
-    else {
+        .is_some_and(|items| !items.is_empty())
+    {
         return false;
-    };
-    !names.is_empty()
-        && names
-            .iter()
-            .all(|item| item.as_str().is_some_and(matches_read_only_mcp_tool_name))
+    }
+    let raw_input = tool_call.get("rawInput");
+    let candidates = extract_tool_name_candidates(tool_call);
+    if candidates
+        .iter()
+        .any(|name| matches_read_only_mcp_tool_name(name, false))
+        && has_safe_query_args(raw_input)
+    {
+        return true;
+    }
+    is_allowed_wrapped_mcp_call(raw_input)
 }
 
-fn has_only_allowed_query_input_keys(raw_input: Option<&Value>) -> bool {
+fn summarize_tool_call_for_log(tool_call: &Value) -> String {
+    let kind = tool_call["kind"].as_str().unwrap_or_default().trim();
+    let names = extract_tool_name_candidates(tool_call).join(", ");
+    let keys = tool_call
+        .get("rawInput")
+        .and_then(Value::as_object)
+        .map(|map| map.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+    format!("kind = {kind}，toolNames = [{names}]，inputKeys = [{keys}]")
+}
+
+fn extract_tool_name_candidates(tool_call: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(meta) = tool_call.get("_meta").and_then(Value::as_object) {
+        collect_meta_tool_names(meta, 0, &mut names);
+    }
+    if let Some(name) = tool_call["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        names.push(name.to_owned());
+    }
+    if names.is_empty()
+        && let Some(title) = tool_call["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    {
+        names.push(title.to_owned());
+    }
+    names
+}
+
+fn collect_meta_tool_names(
+    map: &serde_json::Map<String, Value>,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    for (key, value) in map {
+        if is_tool_name_meta_key(key)
+            && let Some(text) = value
+                .as_str()
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+        {
+            out.push(text.to_owned());
+        } else if depth == 0
+            && let Some(nested) = value.as_object()
+        {
+            collect_meta_tool_names(nested, depth + 1, out);
+        }
+    }
+}
+
+fn is_tool_name_meta_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    lower == "toolname"
+        || lower == "tool_name"
+        || lower.ends_with("/toolname")
+        || lower.ends_with("/tool_name")
+        || lower.ends_with(".toolname")
+        || lower.ends_with(".tool_name")
+        || lower.ends_with(":toolname")
+        || lower.ends_with(":tool_name")
+}
+
+fn is_allowed_wrapped_mcp_call(raw_input: Option<&Value>) -> bool {
+    let Some(input_map) = raw_input.and_then(Value::as_object) else {
+        return false;
+    };
+    let mut server_matched = false;
+    let mut has_server_field = false;
+    let mut single_target: Option<&str> = None;
+    let mut multi_targets: Option<&Vec<Value>> = None;
+
+    for (key, value) in input_map {
+        match normalize_key(key).as_str() {
+            "server" | "servername" => {
+                has_server_field = true;
+                let Some(server) = value.as_str() else {
+                    return false;
+                };
+                if !matches_mcp_server_name(server) {
+                    return false;
+                }
+                server_matched = true;
+            }
+            "tool" | "toolname" => {
+                let Some(target) = value.as_str() else {
+                    return false;
+                };
+                single_target = Some(target);
+            }
+            "tools" | "toolnames" => {
+                let Some(items) = value.as_array() else {
+                    return false;
+                };
+                if items.is_empty() {
+                    return false;
+                }
+                multi_targets = Some(items);
+            }
+            "params" | "arguments" | "input" => {
+                if !has_safe_query_args(Some(value)) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+
+    if single_target.is_none() && multi_targets.is_none() {
+        return false;
+    }
+    let require_server = !(has_server_field && server_matched);
+    if let Some(target) = single_target
+        && !matches_read_only_mcp_tool_name(target, require_server)
+    {
+        return false;
+    }
+    if let Some(items) = multi_targets
+        && !items.iter().all(|item| {
+            item.as_str()
+                .is_some_and(|name| matches_read_only_mcp_tool_name(name, require_server))
+        })
+    {
+        return false;
+    }
+    true
+}
+
+fn has_safe_query_args(raw_input: Option<&Value>) -> bool {
     let Some(node) = raw_input.filter(|value| !value.is_null()) else {
         return true;
     };
     let Some(input_map) = node.as_object() else {
         return false;
     };
-    input_map.keys().all(|key| {
-        matches!(
-            key.as_str(),
-            "start" | "end" | "senderName" | "keyword" | "page" | "size" | "toolSummary"
-        )
-    })
+    input_map.keys().all(|key| !is_disallowed_input_key(key))
 }
 
-fn matches_read_only_mcp_tool_name(raw: &str) -> bool {
-    let mut normalized = raw.trim().to_ascii_lowercase();
-    if normalized.is_empty() {
+fn is_disallowed_input_key(key: &str) -> bool {
+    matches!(
+        normalize_key(key).as_str(),
+        "gid"
+            | "groupid"
+            | "command"
+            | "commands"
+            | "cmd"
+            | "script"
+            | "code"
+            | "shell"
+            | "args"
+            | "argv"
+            | "cwd"
+            | "workdir"
+            | "workingdirectory"
+            | "env"
+            | "path"
+            | "filepath"
+            | "file"
+            | "files"
+            | "dir"
+            | "directory"
+            | "content"
+            | "contents"
+            | "patch"
+            | "diff"
+            | "url"
+            | "uri"
+            | "endpoint"
+            | "host"
+            | "hostname"
+            | "headers"
+            | "method"
+            | "body"
+    )
+}
+
+fn normalize_key(key: &str) -> String {
+    key.trim()
+        .chars()
+        .filter(|ch| *ch != '_' && *ch != '-')
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn strip_leading_separators(text: &str) -> Option<&str> {
+    let trimmed = text.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric());
+    (trimmed.len() < text.len()).then_some(trimmed)
+}
+
+fn matches_mcp_server_name(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    let stripped = lower
+        .strip_prefix("mcp")
+        .and_then(strip_leading_separators)
+        .unwrap_or(lower.as_str());
+    stripped == super::mcp::MCP_SERVER_NAME
+}
+
+fn matches_read_only_mcp_tool_name(raw: &str, require_server_qualifier: bool) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
         return false;
     }
-    for prefix in [
-        "mcp__weibo_group_qa__",
-        "mcp_weibo_group_qa_",
-        "weibo_group_qa__",
-        "weibo_group_qa_",
-        "weibo_group_qa/",
-        "weibo_group_qa:",
-        "weibo_group_qa.",
-    ] {
-        if let Some(rest) = normalized.strip_prefix(prefix) {
-            normalized = rest.trim_start().to_owned();
-            break;
-        }
+    let after_mcp = lower
+        .strip_prefix("mcp")
+        .and_then(strip_leading_separators)
+        .unwrap_or(lower.as_str());
+    let (has_server, tool_part) = match after_mcp
+        .strip_prefix(super::mcp::MCP_SERVER_NAME)
+        .and_then(strip_leading_separators)
+    {
+        Some(rest) => (true, rest),
+        None => (false, after_mcp),
+    };
+    if require_server_qualifier && !has_server {
+        return false;
     }
-    if normalized == super::mcp::QUERY_MESSAGES_TOOL_NAME {
-        return true;
-    }
-    normalized
-        .strip_prefix(super::mcp::QUERY_MESSAGES_TOOL_NAME)
-        .is_some_and(|rest| rest.starts_with('('))
+    tool_part == super::mcp::QUERY_MESSAGES_TOOL_NAME
+        || tool_part
+            .strip_prefix(super::mcp::QUERY_MESSAGES_TOOL_NAME)
+            .is_some_and(|rest| rest.starts_with('('))
 }
 
 fn pick_allow_option_id(options: &Value) -> Option<String> {
@@ -1813,6 +1961,36 @@ mod tests {
         assert!(!is_allowed_read_only_mcp_tool_call(&json!({
             "title": "bash -c query_group_messages",
             "kind": "other"
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "_meta": {"future-vendor/tool_name": "mcp/weibo_group_qa/query_group_messages"},
+            "rawInput": {"page": 1, "reasoning": "check messages"}
+        })));
+        assert!(is_allowed_read_only_mcp_tool_call(&json!({
+            "name": "call_mcp_tool",
+            "rawInput": {
+                "serverName": "weibo_group_qa",
+                "toolName": "query_group_messages",
+                "arguments": {"page": 1, "size": 20}
+            }
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "name": "call_mcp_tool",
+            "rawInput": {
+                "serverName": "other_server",
+                "toolName": "query_group_messages"
+            }
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "name": "wrapper",
+            "rawInput": {
+                "toolName": "query_group_messages"
+            }
+        })));
+        assert!(!is_allowed_read_only_mcp_tool_call(&json!({
+            "title": "mcp__weibo_group_qa__query_group_messages",
+            "kind": "read",
+            "locations": [{"path": "cookie.txt"}]
         })));
         assert!(!is_allowed_read_only_mcp_tool_call(&json!({
             "title": "mcp__weibo_group_qa__query_group_messages",
