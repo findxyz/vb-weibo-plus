@@ -253,21 +253,20 @@ select:focus-visible,
 }
 
 .desktop-titlebar-switch {
-  width: 28px;
-  height: 26px;
+  width: 36px;
+  height: 100%;
   padding: 0;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-secondary);
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
   text-decoration: none;
 }
 
 .desktop-titlebar-switch:hover {
   background: var(--surface-hover);
-  border-color: var(--border-strong);
   color: var(--text);
   text-decoration: none;
 }
@@ -281,7 +280,7 @@ select:focus-visible,
 .desktop-titlebar-divider {
   width: 1px;
   height: 16px;
-  margin: 0 5px;
+  margin: 0;
   flex: none;
   background: var(--border);
 }

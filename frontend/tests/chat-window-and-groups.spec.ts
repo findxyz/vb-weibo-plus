@@ -573,14 +573,39 @@ test('chat_desktop_titlebar_uses_36px_height_and_bridges_window_controls', async
   const titlebarBox = await page.locator('.titlebar').boundingBox();
   expect(titlebarBox?.height).toBe(36);
 
-  await expect(page.getByRole('link', { name: '切换到本地微博', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '最小化', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '还原', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '关闭', exact: true })).toBeVisible();
+  const immersiveButton = page.locator('.window-control.immersive');
+  const toggleLink = page.getByRole('link', { name: '切换到本地微博', exact: true });
+  const minimizeButton = page.getByRole('button', { name: '最小化', exact: true });
+  const restoreButton = page.getByRole('button', { name: '还原', exact: true });
+  const closeButton = page.getByRole('button', { name: '关闭', exact: true });
+  await expect(immersiveButton).toBeVisible();
+  await expect(toggleLink).toBeVisible();
+  await expect(minimizeButton).toBeVisible();
+  await expect(restoreButton).toBeVisible();
+  await expect(closeButton).toBeVisible();
 
-  await page.getByRole('button', { name: '最小化', exact: true }).click();
-  await page.getByRole('button', { name: '还原', exact: true }).click();
-  await page.getByRole('button', { name: '关闭', exact: true }).click();
+  const immersiveBox = await immersiveButton.boundingBox();
+  const toggleBox = await toggleLink.boundingBox();
+  const minimizeBox = await minimizeButton.boundingBox();
+  const restoreBox = await restoreButton.boundingBox();
+  const closeBox = await closeButton.boundingBox();
+  expect(
+    titlebarBox && immersiveBox && toggleBox && minimizeBox && restoreBox && closeBox,
+  ).toBeTruthy();
+  if (titlebarBox && immersiveBox && toggleBox && minimizeBox && restoreBox && closeBox) {
+    for (const box of [immersiveBox, toggleBox, minimizeBox, restoreBox, closeBox]) {
+      expect(box.y).toBe(titlebarBox.y);
+      expect(box.height).toBe(titlebarBox.height);
+    }
+    expect(toggleBox.x).toBe(immersiveBox.x + immersiveBox.width);
+    expect(restoreBox.x).toBe(minimizeBox.x + minimizeBox.width);
+    expect(closeBox.x).toBe(restoreBox.x + restoreBox.width);
+    expect(closeBox.x + closeBox.width).toBe(titlebarBox.x + titlebarBox.width);
+  }
+
+  await minimizeButton.click();
+  await restoreButton.click();
+  await closeButton.click();
 
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent('desktop-window-state', { detail: { maximized: false } }));

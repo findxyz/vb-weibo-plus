@@ -1044,11 +1044,28 @@ test('post_desktop_titlebar_uses_36px_height_moves_switch_and_follows_theme', as
   const titlebarBox = await titlebar.boundingBox();
   expect(titlebarBox?.height).toBe(36);
 
-  await expect(titlebar.getByRole('link', { name: '切换到微博群聊', exact: true })).toHaveAttribute(
-    'href',
-    '/chat/index.html',
-  );
+  const switchLink = titlebar.getByRole('link', { name: '切换到微博群聊', exact: true });
+  await expect(switchLink).toHaveAttribute('href', '/chat/index.html');
   await expect(page.locator('.feed-actions .window-control.toggle')).toHaveCount(0);
+
+  const minimizeButton = titlebar.getByRole('button', { name: '最小化', exact: true });
+  const restoreButton = titlebar.getByRole('button', { name: '还原', exact: true });
+  const closeButton = titlebar.getByRole('button', { name: '关闭', exact: true });
+  const switchBox = await switchLink.boundingBox();
+  const minimizeBox = await minimizeButton.boundingBox();
+  const restoreBox = await restoreButton.boundingBox();
+  const closeBox = await closeButton.boundingBox();
+  expect(titlebarBox && switchBox && minimizeBox && restoreBox && closeBox).toBeTruthy();
+  if (titlebarBox && switchBox && minimizeBox && restoreBox && closeBox) {
+    const innerHeight = titlebarBox.height - 1;
+    for (const box of [switchBox, minimizeBox, restoreBox, closeBox]) {
+      expect(box.y).toBe(titlebarBox.y);
+      expect(box.height).toBe(innerHeight);
+    }
+    expect(restoreBox.x).toBe(minimizeBox.x + minimizeBox.width);
+    expect(closeBox.x).toBe(restoreBox.x + restoreBox.width);
+    expect(closeBox.x + closeBox.width).toBe(titlebarBox.x + titlebarBox.width);
+  }
 
   const lightBg = await titlebar.evaluate((el) => getComputedStyle(el).backgroundColor);
   await page.getByRole('button', { name: '切换到深色主题', exact: true }).click();
