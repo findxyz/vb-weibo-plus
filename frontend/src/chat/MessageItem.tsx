@@ -90,14 +90,11 @@ function messageBody(
   if (hideText) return null;
   if (resolvedQuote) {
     return (
-      <div className="quote-timeline">
+      <div className="quote-stack">
         <QuoteBlock quote={resolvedQuote.quote} />
         {resolvedQuote.body && (
-          <div className="quote-reply-step">
-            <span className="quote-reply-dot" aria-hidden="true" />
-            <div className="bubble quote-reply-body">
-              <MessageText text={resolvedQuote.body} />
-            </div>
+          <div className="bubble quote-reply-body">
+            <MessageText text={resolvedQuote.body} />
           </div>
         )}
       </div>

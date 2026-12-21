@@ -163,9 +163,10 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
 
   const msg103 = page.locator('[data-mid="103"]');
   await expect(msg103).toBeVisible();
-  await expect(msg103.locator('.quote-timeline')).toHaveCount(1);
+  await expect(msg103.locator('.quote-stack')).toHaveCount(1);
   await expect(msg103.locator('.quote-block')).toHaveCount(2);
   await expect(msg103.locator('.quote-block .quote-block')).toHaveCount(0);
+  await expect(msg103.locator('.quote-timeline-dot, .quote-reply-dot')).toHaveCount(0);
   await expect(
     msg103.locator('.quote-block').nth(0).locator('.quote-header .quote-sender'),
   ).toHaveText('小大饼');
@@ -180,41 +181,61 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
     'src',
     /avatar-xingzheng\.jpg/,
   );
-  await expect(msg103.locator('.quote-reply-step > .bubble.quote-reply-body')).toHaveText(
+  await expect(msg103.locator('.quote-stack > .bubble.quote-reply-body')).toHaveText(
     '那就换个说法',
   );
 
-  await expect(msg103.locator('.quote-step')).toHaveCount(2);
-  await expect(msg103.locator('.quote-step').nth(0)).not.toHaveClass(/quote-step-admin/);
-  await expect(msg103.locator('.quote-step').nth(1)).toHaveClass(/quote-step-admin/);
-  await expect(msg103.locator('.quote-step').nth(1).locator('.quote-block')).toHaveCSS(
+  await expect(msg103.locator('.quote-block').nth(0)).not.toHaveClass(/quote-block-admin/);
+  await expect(msg103.locator('.quote-block').nth(1)).toHaveClass(/quote-block-admin/);
+  await expect(msg103.locator('.quote-block').nth(1)).toHaveCSS(
     'border-top-color',
-    'rgb(240, 199, 138)',
+    'rgb(229, 161, 27)',
   );
   await expect(page.locator('[data-mid="102"]')).toHaveClass(/admin-message/);
-  await expect(page.locator('[data-mid="102"] .quote-step')).not.toHaveClass(/quote-step-admin/);
+  await expect(page.locator('[data-mid="102"] .quote-block')).not.toHaveClass(/quote-block-admin/);
 
-  const quoteStyles = await msg103.locator('.quote-block').evaluateAll((elements) =>
+  const msg101BubbleBox = await page.locator('[data-mid="101"] .bubble').boundingBox();
+  const msg102ReplyBox = await page.locator('[data-mid="102"] .quote-reply-body').boundingBox();
+  expect(msg101BubbleBox).not.toBeNull();
+  expect(msg102ReplyBox).not.toBeNull();
+  if (msg101BubbleBox && msg102ReplyBox) {
+    expect(Math.abs(msg101BubbleBox.x - msg102ReplyBox.x)).toBeLessThanOrEqual(1);
+  }
+
+  const bubbleColor = await page
+    .locator('[data-mid="101"] .bubble')
+    .evaluate((element) => getComputedStyle(element).color);
+  const quoteStyles = await msg103.locator('.quote-block .quote-body').evaluateAll((elements) =>
     elements.map((element) => {
       const style = getComputedStyle(element);
       return {
         fontSize: style.fontSize,
+        color: style.color,
       };
     }),
   );
-  expect(quoteStyles[0].fontSize).toBe('14px');
-  expect(quoteStyles[1].fontSize).toBe('14px');
+  expect(quoteStyles[0].fontSize).toBe('15px');
+  expect(quoteStyles[1].fontSize).toBe('15px');
+  expect(quoteStyles[0].color).toBe(bubbleColor);
+  expect(quoteStyles[1].color).toBe(bubbleColor);
 
   const msg104 = page.locator('[data-mid="104"]');
   await expect(msg104.locator('.quote-block')).toHaveCount(1);
-  await expect(msg104.locator('.quote-block-placeholder .quote-sender')).toHaveText('小大饼');
-  await expect(msg104.locator('.quote-block-placeholder .quote-avatar img')).toHaveAttribute(
-    'src',
-    /avatar-xiaodabing\.jpg/,
+  await expect(msg104.locator('.quote-block-placeholder .quote-header .quote-sender')).toHaveText(
+    '小大饼',
   );
-  await expect(msg104.locator('.quote-block-placeholder')).toContainText('图片');
-  await expect(page.locator('[data-mid="105"] .quote-header')).toHaveCount(0);
-  await expect(page.locator('[data-mid="105"] .quote-avatar')).toHaveCount(0);
+  await expect(
+    msg104.locator('.quote-block-placeholder .quote-header .quote-avatar img'),
+  ).toHaveAttribute('src', /avatar-xiaodabing\.jpg/);
+  await expect(msg104.locator('.quote-block-placeholder .quote-body')).toHaveText('图片');
+  await expect(msg104.locator('.quote-block-placeholder .quote-body')).toHaveCSS(
+    'color',
+    bubbleColor,
+  );
+  await expect(page.locator('[data-mid="105"] .quote-header .quote-sender-unknown')).toHaveText(
+    '原消息',
+  );
+  await expect(page.locator('[data-mid="105"] .quote-header .quote-avatar-unknown')).toHaveCount(1);
   await expect(page.locator('.quote-jump-button')).toHaveCount(0);
 
   const msg105QuoteBox = await page.locator('[data-mid="105"] .quote-block').boundingBox();

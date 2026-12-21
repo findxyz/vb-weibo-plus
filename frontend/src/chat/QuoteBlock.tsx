@@ -23,50 +23,42 @@ export default function QuoteBlock({ quote }: Props) {
     <>
       {items.map((item, index) => {
         const key = `${index}:${item.sender ?? ''}:${item.text}`;
-        const stepClass = item.isAdmin ? 'quote-step quote-step-admin' : 'quote-step';
-        if (item.isPlaceholder) {
-          const label = item.text.trim();
-          return (
-            <div key={key} className={stepClass}>
-              <span className="quote-timeline-dot" aria-hidden="true" />
-              <div className="quote-block quote-block-placeholder">
-                <span className="quote-placeholder-mark" aria-hidden="true">
-                  ↩
-                </span>
-                {item.sender ? (
-                  <>
-                    <Avatar
-                      className="quote-avatar"
-                      name={item.sender}
-                      avatar={item.senderAvatar}
-                    />
-                    <span className="quote-sender">{item.sender}</span>
-                    <span className="quote-separator">：</span>
-                    <span className="quote-placeholder-text">{label}</span>
-                  </>
-                ) : (
-                  <span className="quote-placeholder-text">{`引用：${label}`}</span>
-                )}
-              </div>
-            </div>
-          );
-        }
+        const classes = ['quote-block'];
+        if (item.isPlaceholder) classes.push('quote-block-placeholder');
+        if (item.isAdmin) classes.push('quote-block-admin');
 
         return (
-          <div key={key} className={stepClass}>
-            <span className="quote-timeline-dot" aria-hidden="true" />
-            <div className="quote-block">
-              {item.sender && (
-                <div className="quote-header">
+          <div key={key} className={classes.join(' ')}>
+            <div className="quote-header">
+              {item.sender ? (
+                <>
                   <Avatar className="quote-avatar" name={item.sender} avatar={item.senderAvatar} />
                   <span className="quote-sender">{item.sender}</span>
-                </div>
+                </>
+              ) : (
+                <>
+                  <span className="quote-avatar quote-avatar-unknown" aria-hidden="true">
+                    <svg
+                      width="11"
+                      height="11"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      aria-hidden="true"
+                    >
+                      <path d="M1.5 2.5h9v6h-5l-2.5 2v-2h-1.5z" fill="var(--surface)" />
+                      <path d="M3.5 4.8h5M3.5 6.6h3.2" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                  <span className="quote-sender quote-sender-unknown">原消息</span>
+                </>
               )}
-              <div className="quote-line">
-                <span className="quote-body">
-                  <MessageText text={item.text} />
-                </span>
-              </div>
+            </div>
+            <div className="quote-line">
+              <span className="quote-body">
+                {item.isPlaceholder ? item.text.trim() : <MessageText text={item.text} />}
+              </span>
             </div>
           </div>
         );
