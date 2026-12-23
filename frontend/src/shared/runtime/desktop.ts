@@ -9,6 +9,7 @@ export interface DesktopBridge {
   close(): void;
   setTitle(title: string): void;
   syncState(): void;
+  revealDownload?(path: string): void;
 }
 
 declare global {

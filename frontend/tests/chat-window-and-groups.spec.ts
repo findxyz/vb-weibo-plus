@@ -622,3 +622,55 @@ test('chat_desktop_titlebar_uses_36px_height_and_bridges_window_controls', async
   expect(calls).toContain('close');
   expect(calls.some((entry) => entry === 'title:微博群聊 - 第一群')).toBe(true);
 });
+
+test('chat_download_notice_reveals_file_in_desktop_mode', async ({ page }) => {
+  chat.messagesByGid.set(1, makeMessages(1, 1, '消息'));
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    (window as unknown as { __desktopReveals: string[] }).__desktopReveals = calls;
+    (
+      window as unknown as {
+        __WEIBO_DESKTOP__: {
+          maximized: boolean;
+          drag: () => void;
+          resizeNorth: () => void;
+          minimize: () => void;
+          toggleMaximize: () => void;
+          close: () => void;
+          setTitle: (title: string) => void;
+          syncState: () => void;
+          revealDownload: (path: string) => void;
+        };
+      }
+    ).__WEIBO_DESKTOP__ = {
+      maximized: true,
+      drag() {},
+      resizeNorth() {},
+      minimize() {},
+      toggleMaximize() {},
+      close() {},
+      setTitle() {},
+      syncState() {},
+      revealDownload(path: string) {
+        calls.push(path);
+      },
+    };
+  });
+  await chat.openChat(page);
+
+  const samplePath = 'C:\\Users\\demo\\Downloads\\2026-12-23-群聊分析.md';
+  await page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('desktop-download-complete', { detail }));
+  }, samplePath);
+
+  const notice = page.locator('.download-notice');
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('.download-notice-name')).toHaveText('2026-12-23-群聊分析.md');
+  await expect(notice.locator('.download-notice-dir')).toHaveText('C:\\Users\\demo\\Downloads');
+
+  await notice.getByRole('button', { name: '定位文件' }).click();
+  const reveals = await page.evaluate(
+    () => (window as unknown as { __desktopReveals: string[] }).__desktopReveals,
+  );
+  expect(reveals).toEqual([samplePath]);
+});

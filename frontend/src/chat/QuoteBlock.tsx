@@ -39,12 +39,12 @@ export default function QuoteBlock({ quote }: Props) {
                 <>
                   <span className="quote-avatar quote-avatar-unknown" aria-hidden="true">
                     <svg
-                      width="11"
-                      height="11"
+                      width="15"
+                      height="15"
                       viewBox="0 0 12 12"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.3"
+                      strokeWidth="1.2"
                       aria-hidden="true"
                     >
                       <path d="M1.5 2.5h9v6h-5l-2.5 2v-2h-1.5z" fill="var(--surface)" />

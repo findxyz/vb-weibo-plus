@@ -1,4 +1,7 @@
-use std::{env, io, mem::size_of, path::PathBuf, ptr, thread};
+use std::{
+    collections::VecDeque, env, io, mem::size_of, os::windows::process::CommandExt, path::PathBuf,
+    process::Command, ptr, thread,
+};
 
 use reqwest::Url;
 use tao::{
@@ -30,6 +33,7 @@ const DEFAULT_INNER_WIDTH: u32 = 1280;
 const DEFAULT_INNER_HEIGHT: u32 = 800;
 const MIN_INNER_WIDTH: u32 = 900;
 const MIN_INNER_HEIGHT: u32 = 560;
+const MAX_REMEMBERED_DOWNLOADS: usize = 64;
 
 enum DesktopEvent {
     DownloadComplete(PathBuf),
@@ -44,11 +48,19 @@ enum WindowCommand {
     Close,
     SetTitle(String),
     SyncState,
+    RevealDownload(String),
 }
 
 fn parse_window_command(body: &str) -> Option<WindowCommand> {
     if let Some(title) = body.strip_prefix("title:") {
         return Some(WindowCommand::SetTitle(title.trim().to_owned()));
+    }
+    if let Some(path) = body.strip_prefix("revealDownload:") {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            return Some(WindowCommand::RevealDownload(trimmed.to_owned()));
+        }
+        return None;
     }
     match body {
         "drag" => Some(WindowCommand::Drag),
@@ -59,6 +71,22 @@ fn parse_window_command(body: &str) -> Option<WindowCommand> {
         "syncState" => Some(WindowCommand::SyncState),
         _ => None,
     }
+}
+
+fn remember_download(downloads: &mut VecDeque<PathBuf>, path: PathBuf) {
+    downloads.retain(|item| item != &path);
+    downloads.push_back(path);
+    while downloads.len() > MAX_REMEMBERED_DOWNLOADS {
+        downloads.pop_front();
+    }
+}
+
+fn find_remembered_download(downloads: &VecDeque<PathBuf>, raw: &str) -> Option<PathBuf> {
+    downloads
+        .iter()
+        .rev()
+        .find(|item| item.to_string_lossy() == raw)
+        .cloned()
 }
 
 fn push_window_state(webview: &wry::WebView, page_origin: &str, maximized: bool) {
@@ -116,6 +144,7 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
                 close() {{ window.ipc.postMessage('close'); }},
                 setTitle(title) {{ window.ipc.postMessage('title:' + String(title || '')); }},
                 syncState() {{ window.ipc.postMessage('syncState'); }},
+                revealDownload(path) {{ window.ipc.postMessage('revealDownload:' + String(path || '')); }},
             }};
         }})();"
     );
@@ -158,8 +187,10 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut minimized = false;
     let mut maximized = window.is_maximized();
     let mut centered_after_restore = false;
+    let mut completed_downloads: VecDeque<PathBuf> = VecDeque::new();
     event_loop.run_return(|event, _, control_flow| match event {
         Event::UserEvent(DesktopEvent::DownloadComplete(path)) => {
+            remember_download(&mut completed_downloads, path.clone());
             if let Ok(path) = serde_json::to_string(&path.to_string_lossy()) {
                 let _ = webview.evaluate_script(&format!(
                     "if (location.origin === {page_origin}) {{
@@ -201,6 +232,13 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
                     push_window_state(&webview, &page_origin, current);
                 }
             }
+            WindowCommand::RevealDownload(raw_path) => {
+                if let Some(path) = find_remembered_download(&completed_downloads, &raw_path)
+                    && path.exists()
+                {
+                    reveal_downloaded_file(path);
+                }
+            }
         },
         Event::WindowEvent {
             event: WindowEvent::CloseRequested,
@@ -226,6 +264,17 @@ pub fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     });
     Ok(())
+}
+
+fn reveal_downloaded_file(path: PathBuf) {
+    thread::spawn(move || {
+        let raw = path.to_string_lossy();
+        let display_path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        let arg = format!("/select,\"{display_path}\"");
+        if let Err(error) = Command::new("explorer.exe").raw_arg(&arg).spawn() {
+            eprintln!("定位下载文件失败：{error}");
+        }
+    });
 }
 
 fn open_external_url(url: Url) {
@@ -356,6 +405,30 @@ pub fn show_error(error: &str) {
 mod tests {
     use super::*;
     use tao::platform::windows::EventLoopBuilderExtWindows;
+
+    #[test]
+    fn parse_window_command_parses_reveal_download() {
+        assert!(matches!(
+            parse_window_command(r"revealDownload:C:\Users\demo\Downloads\report.md"),
+            Some(WindowCommand::RevealDownload(path)) if path == r"C:\Users\demo\Downloads\report.md"
+        ));
+        assert!(parse_window_command("revealDownload:   ").is_none());
+    }
+
+    #[test]
+    fn remembered_downloads_enforce_allowlist_and_capacity() {
+        let mut downloads = VecDeque::new();
+        for i in 0..(MAX_REMEMBERED_DOWNLOADS + 3) {
+            remember_download(&mut downloads, PathBuf::from(format!(r"C:\tmp\file-{i}.txt")));
+        }
+        assert_eq!(downloads.len(), MAX_REMEMBERED_DOWNLOADS);
+        assert!(find_remembered_download(&downloads, r"C:\tmp\file-0.txt").is_none());
+        assert_eq!(
+            find_remembered_download(&downloads, &format!(r"C:\tmp\file-{}.txt", MAX_REMEMBERED_DOWNLOADS + 2)),
+            Some(PathBuf::from(format!(r"C:\tmp\file-{}.txt", MAX_REMEMBERED_DOWNLOADS + 2)))
+        );
+        assert!(find_remembered_download(&downloads, r"C:\Windows\System32\cmd.exe").is_none());
+    }
 
     #[test]
     fn minimize_before_first_restore_keeps_normal_window_size() {

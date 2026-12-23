@@ -214,6 +214,18 @@ test('chat_quote_cards_render_nested_quotes_without_jump_controls', async ({ pag
       };
     }),
   );
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-avatar')).toHaveCSS(
+    'width',
+    '26px',
+  );
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-avatar')).toHaveCSS(
+    'height',
+    '26px',
+  );
+  await expect(msg103.locator('.quote-block').nth(0).locator('.quote-sender')).toHaveCSS(
+    'font-size',
+    '14px',
+  );
   expect(quoteStyles[0].fontSize).toBe('15px');
   expect(quoteStyles[1].fontSize).toBe('15px');
   expect(quoteStyles[0].color).toBe(bubbleColor);

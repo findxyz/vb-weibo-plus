@@ -2078,9 +2078,62 @@ select:focus-visible,
 }
 
 .download-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.download-notice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.download-notice-name {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-notice-reveal {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.download-notice-reveal:hover {
+  background: var(--surface-muted);
+}
+
+.download-notice-reveal:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.download-notice-dir {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .reading-more {

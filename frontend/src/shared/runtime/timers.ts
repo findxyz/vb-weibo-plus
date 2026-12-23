@@ -60,39 +60,33 @@ export function useTransientState<T>(emptyValue: T, durationMs: number) {
   const emptyRef = useRef(emptyValue);
   emptyRef.current = emptyValue;
 
-  const clear = useCallback(() => {
+  const pause = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    setValue(emptyRef.current);
   }, []);
+
+  const clear = useCallback(() => {
+    pause();
+    setValue(emptyRef.current);
+  }, [pause]);
 
   const show = useCallback(
     (next: T, customDurationMs?: number) => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
+      pause();
       setValue(next);
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
         setValue(emptyRef.current);
       }, customDurationMs ?? durationMs);
     },
-    [durationMs],
+    [durationMs, pause],
   );
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    },
-    [],
-  );
+  useEffect(() => pause, [pause]);
 
-  return [value, show, clear] as const;
+  return [value, show, clear, pause] as const;
 }
 
 export function useTimerSequence() {
