@@ -5,7 +5,7 @@ A single-user, locally run tool that connects one Weibo account to a shared web 
 ## Language
 
 **Credential**:
-The login cookies obtained from QR login and persisted in `.weibo_cookie.txt`: the four core `.weibo.com` tokens (`SUB` and `SUBP` as login tokens, `SSOLoginState` as login timestamp, `ALF` as expiry timestamp) plus multi-domain Sina/Weibo SSO cookies (including `ALC` on `login.sina.com.cn`, `SUB`/`SUBP` on `.sina.com.cn`, and `WBPSESS` with expiry metadata) used for sandboxed HTTP renewal; legacy plain-text four-field files remain readable.
+The four cookies obtained from QR login: SUB and SUBP are the login tokens; SSOLoginState is the login timestamp and ALF the expiry timestamp.
 _Avoid_: cookie, token, session
 
 **Blogger Blog**:

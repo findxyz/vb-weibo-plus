@@ -9,7 +9,6 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -37,23 +36,12 @@ public class WeiboHttpClient {
     private final RestTemplate restTemplate;
     private final WeiboCookieHolder cookieHolder;
     private final ObjectMapper objectMapper;
-    private final WeiboCookieRefresher cookieRefresher;
 
     public WeiboHttpClient(
             RestTemplate restTemplate, WeiboCookieHolder cookieHolder, ObjectMapper objectMapper) {
-        this(restTemplate, cookieHolder, objectMapper, null);
-    }
-
-    @Autowired
-    public WeiboHttpClient(
-            RestTemplate restTemplate,
-            WeiboCookieHolder cookieHolder,
-            ObjectMapper objectMapper,
-            WeiboCookieRefresher cookieRefresher) {
         this.restTemplate = restTemplate;
         this.cookieHolder = cookieHolder;
         this.objectMapper = objectMapper;
-        this.cookieRefresher = cookieRefresher;
     }
 
     public ResponseEntity<String> getForString(
@@ -62,15 +50,11 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, params);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    HttpEntity<?> entity = new HttpEntity<>(buildHeaders(headers, withCookie));
-                    return withRateLimitRetry(
-                            uri,
-                            entity.getHeaders(),
-                            () -> executeAndCheck(uri, HttpMethod.GET, entity, String.class));
-                });
+        HttpEntity<?> entity = new HttpEntity<>(buildHeaders(headers, withCookie));
+        return withRateLimitRetry(
+                uri,
+                entity.getHeaders(),
+                () -> executeAndCheck(uri, HttpMethod.GET, entity, String.class));
     }
 
     public ResponseEntity<byte[]> getForBytes(
@@ -79,15 +63,11 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, params);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    HttpEntity<?> entity = new HttpEntity<>(buildHeaders(headers, withCookie));
-                    return withRateLimitRetry(
-                            uri,
-                            entity.getHeaders(),
-                            () -> executeAndCheck(uri, HttpMethod.GET, entity, byte[].class));
-                });
+        HttpEntity<?> entity = new HttpEntity<>(buildHeaders(headers, withCookie));
+        return withRateLimitRetry(
+                uri,
+                entity.getHeaders(),
+                () -> executeAndCheck(uri, HttpMethod.GET, entity, byte[].class));
     }
 
     public ResponseEntity<String> postForm(
@@ -96,15 +76,11 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, null);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    HttpEntity<?> entity = formEntity(params, headers, withCookie);
-                    return withRateLimitRetry(
-                            uri,
-                            entity.getHeaders(),
-                            () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
-                });
+        HttpEntity<?> entity = formEntity(params, headers, withCookie);
+        return withRateLimitRetry(
+                uri,
+                entity.getHeaders(),
+                () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
     }
 
     public ResponseEntity<String> postFormOnce(
@@ -113,21 +89,14 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, null);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    try {
-                        return executeAndCheck(
-                                uri,
-                                HttpMethod.POST,
-                                formEntity(params, headers, withCookie),
-                                String.class);
-                    } catch (RateLimitedResponseException e) {
-                        throw new WeiboRateLimitException("微博接口限流，请稍后重试。", e);
-                    } catch (RestClientException e) {
-                        throw new WeiboException("微博请求超时或连接失败，请稍后重试。", -1, e);
-                    }
-                });
+        try {
+            return executeAndCheck(
+                    uri, HttpMethod.POST, formEntity(params, headers, withCookie), String.class);
+        } catch (RateLimitedResponseException e) {
+            throw new WeiboRateLimitException("微博接口限流，请稍后重试。", e);
+        } catch (RestClientException e) {
+            throw new WeiboException("微博请求超时或连接失败，请稍后重试。", -1, e);
+        }
     }
 
     private HttpEntity<?> formEntity(
@@ -155,18 +124,14 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, queryParams);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    @SuppressWarnings("PMD.LooseCoupling")
-                    HttpHeaders httpHeaders = buildHeaders(headers, withCookie);
-                    httpHeaders.setContentType(MediaType.MULTIPART_FORM_DATA);
-                    HttpEntity<?> entity = new HttpEntity<>(body, httpHeaders);
-                    return withRateLimitRetry(
-                            uri,
-                            httpHeaders,
-                            () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
-                });
+        @SuppressWarnings("PMD.LooseCoupling")
+        HttpHeaders httpHeaders = buildHeaders(headers, withCookie);
+        httpHeaders.setContentType(MediaType.MULTIPART_FORM_DATA);
+        HttpEntity<?> entity = new HttpEntity<>(body, httpHeaders);
+        return withRateLimitRetry(
+                uri,
+                httpHeaders,
+                () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
     }
 
     public ResponseEntity<String> postOctetStream(
@@ -176,18 +141,14 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCookie) {
         URI uri = buildUri(url, queryParams);
-        return executeWithCookieRecovery(
-                withCookie,
-                () -> {
-                    @SuppressWarnings("PMD.LooseCoupling")
-                    HttpHeaders httpHeaders = buildHeaders(headers, withCookie);
-                    httpHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-                    HttpEntity<?> entity = new HttpEntity<>(body, httpHeaders);
-                    return withRateLimitRetry(
-                            uri,
-                            httpHeaders,
-                            () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
-                });
+        @SuppressWarnings("PMD.LooseCoupling")
+        HttpHeaders httpHeaders = buildHeaders(headers, withCookie);
+        httpHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
+        HttpEntity<?> entity = new HttpEntity<>(body, httpHeaders);
+        return withRateLimitRetry(
+                uri,
+                httpHeaders,
+                () -> executeAndCheck(uri, HttpMethod.POST, entity, String.class));
     }
 
     public <T> T getForStream(
@@ -204,39 +165,23 @@ public class WeiboHttpClient {
             Map<String, String> headers,
             boolean withCredential,
             ResponseExtractor<T> responseExtractor) {
-        return executeWithCookieRecovery(
-                withCredential,
-                () -> {
-                    @SuppressWarnings("PMD.LooseCoupling")
-                    HttpHeaders httpHeaders = buildHeaders(headers, withCredential);
-                    return withRateLimitRetry(
-                            uri,
-                            httpHeaders,
-                            () ->
-                                    restTemplate.execute(
-                                            uri,
-                                            HttpMethod.GET,
-                                            request -> request.getHeaders().putAll(httpHeaders),
-                                            response -> {
-                                                int statusCode = response.getStatusCode().value();
-                                                log.debug("微博响应：{} status={}", uri, statusCode);
-                                                checkRateLimit(statusCode);
-                                                checkResponseStatus(
-                                                        statusCode, response.getHeaders(), uri);
-                                                return responseExtractor.extractData(response);
-                                            }));
-                });
-    }
-
-    private <T> T executeWithCookieRecovery(boolean withCookie, Supplier<T> action) {
-        try {
-            return action.get();
-        } catch (WeiboCookieExpiredException e) {
-            if (withCookie && cookieRefresher != null && cookieRefresher.refreshOnExpired()) {
-                return action.get();
-            }
-            throw e;
-        }
+        @SuppressWarnings("PMD.LooseCoupling")
+        HttpHeaders httpHeaders = buildHeaders(headers, withCredential);
+        return withRateLimitRetry(
+                uri,
+                httpHeaders,
+                () ->
+                        restTemplate.execute(
+                                uri,
+                                HttpMethod.GET,
+                                request -> request.getHeaders().putAll(httpHeaders),
+                                response -> {
+                                    int statusCode = response.getStatusCode().value();
+                                    log.debug("微博响应：{} status={}", uri, statusCode);
+                                    checkRateLimit(statusCode);
+                                    checkResponseStatus(statusCode, response.getHeaders(), uri);
+                                    return responseExtractor.extractData(response);
+                                }));
     }
 
     private <T> ResponseEntity<T> executeAndCheck(

@@ -1,8 +1,7 @@
 mod analysis;
 mod chat;
 mod config;
-pub mod cookie_refresh;
-pub mod credential;
+mod credential;
 mod db;
 pub mod login;
 mod media;
@@ -32,7 +31,6 @@ pub struct AppState {
     pub(crate) ai_http: reqwest::Client,
     pub(crate) release_http: reqwest::Client,
     pub(crate) release_cache: Arc<tokio::sync::Mutex<Option<release::CachedRelease>>>,
-    pub(crate) cookie_refresh: Arc<cookie_refresh::RefreshGate>,
     pub(crate) post_history: Arc<Mutex<Option<post::HistoryStatus>>>,
     pub(crate) qa: Arc<qa::QaRuntime>,
 }
@@ -94,7 +92,6 @@ impl AppState {
             ai_http,
             release_http,
             release_cache: Arc::default(),
-            cookie_refresh: Arc::default(),
             post_history: Arc::default(),
             qa,
         })
@@ -118,6 +115,5 @@ pub fn app(state: AppState) -> Router {
 pub fn start_background(state: AppState) {
     chat::start_background(state.clone());
     post::spawn_background(state.clone());
-    cookie_refresh::start_background(state.clone());
     qa::start_background(state);
 }

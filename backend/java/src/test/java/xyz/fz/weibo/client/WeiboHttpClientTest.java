@@ -354,7 +354,7 @@ class WeiboHttpClientTest {
         WeiboCookieHolder credentialHolder = new WeiboCookieHolder();
         ReflectionTestUtils.setField(
                 credentialHolder, "cookieFile", tempDir.resolve("credential.txt").toString());
-        credentialHolder.setCookies(WeiboCookieJar.fromRawHeader("SUB=credential").snapshot());
+        credentialHolder.set("SUB=credential");
         return new WeiboHttpClient(restTemplate, credentialHolder, new ObjectMapper());
     }
 

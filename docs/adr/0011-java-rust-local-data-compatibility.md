@@ -6,7 +6,7 @@
 
 **兼容约束**
 
-- 两个后端共享相同的 SQLite 表结构（9 张表）、字段编码、上海时区日期规则、标识符格式与 JSON 负载结构，以及相同的 Credential 文件格式：`.weibo_cookie.txt` 新版使用多域名 Cookie JSON 数组（`name`、`value`、`domain`、`path`、`expires`，支持纯 HTTP 沙箱自动续期），同时双向兼容旧版 `SUBP=...; ALF=...; SSOLoginState=...; SUB=...` 纯文本格式，对外业务请求仍仅发送 `.weibo.com` 域 Cookie。
+- 两个后端共享相同的 SQLite 表结构（9 张表）、字段编码、上海时区日期规则、标识符格式与 JSON 负载结构，以及相同的 Credential 文件格式。
 - 保持一致的 Captured Content 写入不变量，并对 `/post/*` 与 `/chat/*` 路由双向对齐 `backend/openapi.json`。
 - 自动化测试在隔离数据库与 Credential 下双向验证“Java 写／Rust 读”和“Rust 写／Java 读”。
 

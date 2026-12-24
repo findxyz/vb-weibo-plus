@@ -100,32 +100,19 @@ pub async fn request(
     prepare: impl Fn(RequestBuilder) -> RequestBuilder,
 ) -> Result<reqwest::Response, WeiboError> {
     let url = upstream_url(state, url)?;
+    let credential =
+        if authenticated {
+            Some(state.credential.get().ok_or_else(|| {
+                WeiboError::new(StatusCode::UNAUTHORIZED, "未登录，无可用 Cookie")
+            })?)
+        } else {
+            None
+        };
     let mut delays = match retry {
         Retry::RateLimit => [4, 16, 64].as_slice().iter(),
         Retry::Once => [].as_slice().iter(),
     };
-    let mut refreshed_after_expiry = false;
     loop {
-        let credential = if authenticated {
-            match state.credential.get() {
-                Some(value) => Some(value),
-                None => {
-                    if !refreshed_after_expiry
-                        && state.credential.has_sso_cookies()
-                        && crate::cookie_refresh::refresh_on_expired(state).await
-                    {
-                        refreshed_after_expiry = true;
-                        continue;
-                    }
-                    return Err(WeiboError::new(
-                        StatusCode::UNAUTHORIZED,
-                        "未登录，无可用 Cookie",
-                    ));
-                }
-            }
-        } else {
-            None
-        };
         let mut builder = headers.apply(state.http.request(method.clone(), url.clone()));
         if let Some(credential) = &credential {
             builder = builder.header(header::COOKIE, credential);
@@ -160,19 +147,8 @@ pub async fn request(
                 let location = response
                     .headers()
                     .get(header::LOCATION)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned);
-                if let Some(location) = location
-                    .as_ref()
-                    .filter(|location| is_login_redirect(location))
-                {
-                    if authenticated
-                        && !refreshed_after_expiry
-                        && crate::cookie_refresh::refresh_on_expired(state).await
-                    {
-                        refreshed_after_expiry = true;
-                        continue;
-                    }
+                    .and_then(|value| value.to_str().ok());
+                if let Some(location) = location.filter(|location| is_login_redirect(location)) {
                     return Err(WeiboError::new(
                         StatusCode::UNAUTHORIZED,
                         format!("Credential 失效，302 跳转登录：{location}"),
@@ -180,7 +156,7 @@ pub async fn request(
                 }
                 return Err(WeiboError::internal(format!(
                     "非预期的 302 重定向：{}",
-                    location.as_deref().unwrap_or("null")
+                    location.unwrap_or("null")
                 )));
             }
             _ => return Ok(response),
@@ -362,31 +338,8 @@ pub async fn request_json<T: DeserializeOwned>(
     retry: Retry,
     prepare: impl Fn(RequestBuilder) -> RequestBuilder,
 ) -> Result<T, WeiboError> {
-    let mut refreshed = false;
-    loop {
-        let response = request(
-            state,
-            method.clone(),
-            url,
-            headers,
-            authenticated,
-            retry,
-            &prepare,
-        )
-        .await?;
-        match json(response).await {
-            Ok(parsed) => return Ok(parsed),
-            Err(error)
-                if authenticated
-                    && !refreshed
-                    && error.status == StatusCode::UNAUTHORIZED
-                    && crate::cookie_refresh::refresh_on_expired(state).await =>
-            {
-                refreshed = true;
-            }
-            Err(error) => return Err(error),
-        }
-    }
+    let response = request(state, method, url, headers, authenticated, retry, prepare).await?;
+    json(response).await
 }
 
 pub async fn group_list(state: &AppState) -> Result<GroupList, WeiboError> {

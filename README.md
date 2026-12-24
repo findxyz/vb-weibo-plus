@@ -55,7 +55,7 @@ graph TB
         Service["Service<br/>chat · post · analysis · qa · release"]
         API["API 适配层<br/>11 个微博接口封装"]
         Push["GroupPushApi<br/>Bayeux WebSocket"]
-        Client["Client<br/>WeiboHttpClient · WeiboCookieRefresher<br/>AiClient · AcpAgentClient"]
+        Client["Client<br/>WeiboHttpClient · AiClient · AcpAgentClient"]
         Repo["Repository<br/>8 个 JPA Repository"]
         SyncTask["SyncTask<br/>启动任务 + 定时任务"]
     end
@@ -84,18 +84,16 @@ graph TB
     Service -->|开启 / 关闭| Push
     Service -->|只读检查| GitHub
     SyncTask -->|定时同步 / 维持连接| Service
-    SyncTask -->|定时续期| Client
     Push -->|推送事件| SyncTask
     Push -->|WebSocket + Credential| Weibo
     API --> Client
     API --> Playwright
-    Client -->|HTTP + Cookie / SSO 沙箱续期| Weibo
+    Client -->|HTTP + Cookie| Weibo
     Client -->|SSE / 同步| AiAPI
     Client -->|隐藏进程| AcpCli
     AcpCli -.->|只读查询 /chat/messages/brief| Controller
     Repo --> SQLite
     Playwright -.->|写入| CookieFile
-    Client -.->|续期原子回写| CookieFile
     CookieFile -.->|启动时恢复| Client
 ```
 
@@ -109,7 +107,6 @@ graph TB
 | 群消息增量同步 | 每 `weibo.chat.sync-group-fixed-delay`（默认 1 分钟），以及收到对应群的 WebSocket 推送时 | 开启自动同步的群 |
 | 群聊 WebSocket | 每 1 分钟检查，按需开启或维持连接 | 当前账号 |
 | 博主微博增量同步 | 每 10 分钟 | 全部已添加博主 |
-| Credential 自动续期 | 每 `weibo.cookie.refresh-fixed-delay`（默认 30 分钟），以及请求遇 401／302 失效时自动触发 SSO 救活 | 当前账号 |
 
 ## 后端
 
@@ -328,7 +325,6 @@ npm test
 | `server.address` | `SERVER_ADDRESS` | `127.0.0.1` |
 | `server.port` | - | `18080` |
 | `weibo.cookie-file` | - | `.weibo_cookie.txt` |
-| `weibo.cookie.refresh-fixed-delay` | - | `30m` |
 | `weibo.qr-timeout-seconds` | - | `300` |
 | `weibo.database-path` | `WEIBO_DATABASE_PATH` | `weibo.db` |
 | `weibo.chat.sync-group-fixed-delay` | `WEIBO_SYNC_GROUP_FIXED_DELAY` | `1m` |
